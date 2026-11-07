@@ -1460,7 +1460,10 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
     their scales are b * B / (B + 2X); N <= 2 is the same as with match_count_max=2, output for output.
     _best_collapsed_set() at scale (up to 90 placements, every set overlapping or not) is the best over
     every set; exact_profile=False (the default: N >= 3 searched only where N could be chosen) returns the same
-    alignment as exact_profile=True; a planted 3-subunit composite is recovered; lp_norm with p = 1 is sum_norm."""
+    alignment as exact_profile=True; a planted 3-subunit composite is recovered; lp_norm with p = 1 is sum_norm; and
+    more than 2 subunits with sum_norm warns that it is much slower (not 2, not collapse="none")."""
+    import warnings
+    warnings.filterwarnings("ignore", message=r".*searches sets of 3 or more subunits.*")  # Checked below
     rng = np.random.default_rng(seed)
     n_bad = n_runs = 0
     for i in range(n_cases):
@@ -1608,6 +1611,18 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
         if len(out[3]) != 3:
             n_bad += 1
             print(f"  [FAIL] planted 3 subunits: matched {len(out[3])}")
+    # The slowness warning: sum_norm above 2 subunits, not 2, not collapse="none"
+    target, stack = rng.normal(size=(8, 4)), np.abs(rng.normal(size=(2, 4, 4)))
+    for kw_w, expected in ((dict(match_count_max=3), True), (dict(match_count_max=2), False),
+                           (dict(match_count_max=3, collapse="none"), False)):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            new.run_modified_bellman_ford_composite(target, stack, **kw_w)
+        warned = any("searches sets of 3 or more subunits" in str(w.message) for w in caught)
+        n_runs += 1
+        if warned != expected:
+            n_bad += 1
+            print(f"  [FAIL] slowness warning with {kw_w}: {warned}, expected {expected}")
     print(f"p. sum_norm with 3 or more subunits: {n_runs - n_bad}/{n_runs} profiles from scratch (brute force over every "
           f"set), set searches at scale and planted composites {'ok' if n_bad == 0 else f'FAIL ({n_bad})'}")
     return n_bad
