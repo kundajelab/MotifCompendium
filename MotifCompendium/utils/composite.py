@@ -100,8 +100,9 @@ def run_modified_bellman_ford_composite(
             subtracted from the squared score; the collapsed score scores overlaps by itself, so 0
             (the default) adds nothing - float >= 0
         match_count_max: Most subunits matched (default: 2) - 1 or 2; with collapse="sum_norm" (or
-            "lp_norm" with p = 1), any positive int; with "none", any positive int, or None for no
-            limit
+            "lp_norm" with p = 1), any positive int, but above 2 much slower (a warning says so;
+            collapse="none" with an overlap penalty is fast for any number); with "none", any
+            positive int, or None for no limit
         match_count_penalty: Penalty per subunit matched, in cosine units: keeps the alignment with
             the N that maximizes its best score with N matches - match_count_penalty * N, and
             subtracts match_count_penalty * N from mbf_score; a second subunit is kept only if it
@@ -195,6 +196,12 @@ def run_modified_bellman_ford_composite(
         if match_count_max is None:
             raise ValueError(f"match_count_max must be a positive integer with collapse={collapse!r}, got None")
         _check_match_count_max(match_count_max)
+        if match_count_max > 2:
+            warnings.warn(
+                f"collapse={collapse!r} with match_count_max={match_count_max} searches sets of 3 or more subunits exactly, "
+                f"by branch and bound, which is much slower than 2 subunits (HDMA: about 6x for 3 and 60x for 4). For 3 or "
+                f"more subunits, consider collapse='none' with an overlap penalty (overlap_penalty_fraction, masked by "
+                f"default), which aligns any number of subunits by the chain DP.", stacklevel=2)
     elif isinstance(match_count_max, (bool, np.bool_)) or match_count_max not in (1, 2):
         raise ValueError(f"match_count_max must be 1 or 2 with collapse={collapse!r} (any number with 'sum_norm' "
                          f"or 'none'), got {match_count_max!r}")
