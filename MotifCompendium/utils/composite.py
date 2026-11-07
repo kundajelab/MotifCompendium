@@ -83,11 +83,13 @@ def run_modified_bellman_ford_composite(
             Its window similarity, over its whole window, still decides whether it is matchable
             (sim_threshold), but its match score b^2 = <motif, b u>, a sum over the positions of
             its window, loses overlap_penalty_fraction * b * <motif, u> summed over the positions
-            the previous candidate covers; b and u are not rescaled. With 1, the overlap is masked
-            from the incoming candidate's dot product: with collapse="none" it counts once, for the
-            earlier candidate, and a candidate inside the previous one adds nothing
-        "energy": that fraction of the motif energy of the positions both cover (the overlap
-            penalty until 2026-11-03)
+            the earlier candidates cover (any of them; their windows' union); b and u are not
+            rescaled. With 1, the overlap is masked from the incoming candidate's dot product: with
+            collapse="none" each position counts once, for the first candidate covering it, and a
+            candidate inside earlier ones adds nothing (see _chain_composite_union())
+        "energy": that fraction of the motif energy of the positions the candidate and the previous
+            one both cover (the overlap penalty until 2026-11-03; with sum_norm and 3 or more
+            subunits, the positions any earlier one covers)
     Exact with every collapse (see _chain_composite() and the pair searches).
 
     Arguments:
@@ -284,8 +286,11 @@ def run_modified_bellman_ford_composite(
         # masked: The cost of an overlap of j positions is p * b * prefix[..., j], b the candidate's projection
         costs = (overlap_penalty_fraction * (np.sqrt(energy) * np.maximum(sim, 0.0))[:, :, None] * prefix
                  if masked else None)  # (C, S, max(cand_len)+1)
-        explained, trace = _chain_composite(energy * sim ** 2, matchable, cand_len, overlap_penalty_fraction,
-                                            position_energy, match_count_max, overlap_costs=costs)
+        if masked:  # Charged for what any earlier subunit covers (their windows' union, up to the furthest end)
+            explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, costs, match_count_max)
+        else:
+            explained, trace = _chain_composite(energy * sim ** 2, matchable, cand_len, overlap_penalty_fraction,
+                                                position_energy, match_count_max)
         index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
         best = {N: ([index[m] for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
     else:
@@ -323,8 +328,8 @@ def run_modified_bellman_ford_composite(
             index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
             W = np.concatenate([[0.0], np.cumsum(position_energy)])
 
-            def pair_cost(a, b):  # The overlap penalty of placements b after placements a
-                hi = np.minimum(ends[a], ends[b])
+            def member_cost(E_before, b):  # The overlap penalty of placements b, the earlier members reaching E_before
+                hi = np.minimum(E_before, ends[b])
                 j = hi - pairs_l[b]
                 if masked:
                     c = cost[b, np.clip(j, 0, cost.shape[1] - 1)]
@@ -348,7 +353,7 @@ def run_modified_bellman_ford_composite(
                 value, chosen, scale = _best_collapsed_set(
                     proj, pairs_l, ends, pairs_c, unit, N, value, chosen,
                     seed=best[N - 1][0] if N - 1 in best else None,
-                    pair_cost=pair_cost if overlap_penalty_fraction > 0 else None, floor=floor)
+                    member_cost=member_cost if overlap_penalty_fraction > 0 else None, floor=floor)
                 if not chosen:
                     break  # No set of N, nor of more
                 explained[N], best[N] = value, (chosen, scale)
@@ -382,9 +387,9 @@ def run_modified_bellman_ford_composite(
         sim_score = 0.0
     else:
         collapsed = aligned_subunit_stack.sum(axis=0)
-        if masked and collapse == "none":  # The incoming subunit loses, by the fraction, what it covers of the previous one
+        if masked and collapse == "none":  # Each incoming subunit loses, by the fraction, what earlier subunits cover
             for i in range(1, n):
-                lo, hi = pairs_l[matches[i]], min(ends[matches[i - 1]], ends[matches[i]])
+                lo, hi = pairs_l[matches[i]], min(max(ends[matches[x]] for x in range(i)), ends[matches[i]])
                 if hi > lo:
                     collapsed[lo:hi] -= overlap_penalty_fraction * aligned_subunit_stack[i, lo:hi]
         if collapse == "mean_norm" and n == 2:
@@ -616,6 +621,92 @@ def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction
             k, n = previous[k, n], n - 1
         return chain[::-1]
     return mbf_profile, trace
+
+
+def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max_count):
+    """
+    Best chain of candidates with exactly N matches, for every N, exactly, when an incoming candidate
+    is charged for the positions any earlier candidate covers (the masked overlap penalty). Starts
+    strictly increase, so to the right of a candidate's start l the earlier windows cover exactly
+    [l, E), E the furthest end so far: the chain DP runs over states (E, n). A candidate c at l,
+    ending at t, after a chain reaching E costs overlap_costs[c, l, min(E, t) - l] (nothing if
+    E <= l), and the chain then reaches max(E, t):
+        E <= l: no overlap - a running maximum over E; the chain reaches t
+        l < E <= t: its first E - l positions charged; the chain reaches t
+        E > t: covered, all its positions charged; the chain still reaches E (each E apart)
+    Each chain records the chain before it when it is made, for the traceback.
+
+    Arguments:
+        match_scores, matchable, cand_len, max_count: As _chain_composite()
+        overlap_costs: Cost of an overlap of the first j positions of each candidate at each start
+            - np.array (C, S, >= max(cand_len)+1)
+    Returns:
+        msw_profile, trace: As _chain_composite()
+    """
+    C, S = match_scores.shape
+    pairs_c, pairs_l = np.nonzero(matchable.T)[::-1]  # (K,), (K,): Matchable (candidate, start), by start
+    starts = np.unique(pairs_l)
+    num_n = len(starts) if max_count is None else min(len(starts), max_count)
+    ends = pairs_l + cand_len[pairs_c]
+    P = S + 1 + int(cand_len.max())
+    best = np.full((P, num_n + 1), -np.inf)  # (P, num_n+1): Best chain by the furthest end it reaches, and n
+    best_node = {}  # (E, n) -> (k, E): Its last candidate (pair index) and state
+    link = {}  # (k, n, E) -> (k, E) of the chain before it (None for n = 1)
+    order = np.argsort(pairs_l, kind="stable")
+    bounds = np.searchsorted(pairs_l[order], starts)
+    Es = np.arange(P)
+    for s_i, l in enumerate(starts):
+        ks = order[bounds[s_i]:bounds[s_i + 1] if s_i + 1 < len(starts) else len(order)]  # (K_l,)
+        t = ends[ks]
+        scores = match_scores[pairs_c[ks], l]
+        lens = t - l
+        J = int(lens.max())
+        cost = overlap_costs[pairs_c[ks], l]  # (K_l, >= J+1)
+        cost_full = cost[np.arange(len(ks)), lens]  # (K_l,): Covered
+        updates = [(1, t, scores, ks, np.full(len(ks), -1))]  # (n, E reached, value, candidate, E before)
+        for n in range(2, num_n + 1):
+            prior = best[:, n - 1]  # (P,): Chains with an earlier start only (updates at l come after)
+            pre_max, pre_arg = _first_running_max(prior)
+            a_val, a_from = np.full(len(ks), pre_max[l]), np.full(len(ks), pre_arg[l])  # E <= l
+            inner = np.where(np.arange(1, J + 1)[None, :] <= lens[:, None],
+                             prior[l + 1:l + 1 + J][None, :] - cost[:, 1:J + 1], -np.inf)  # (K_l, J): l < E <= t
+            b_arg = inner.argmax(axis=1)
+            b_val, b_from = inner[np.arange(len(ks)), b_arg], b_arg + l + 1
+            pick = b_val > a_val  # Ties: no overlap first
+            val_t, from_t = np.where(pick, b_val, a_val), np.where(pick, b_from, a_from)
+            ok = np.isfinite(val_t)
+            updates.append((n, t[ok], (val_t + scores)[ok], ks[ok], from_t[ok]))
+            cov = np.where(Es[None, :] > t[:, None], prior[None, :] - cost_full[:, None] + scores[:, None], -np.inf)  # (K_l, P)
+            k_best = cov.argmax(axis=0)  # (P,): The best candidate covered by a chain reaching each E
+            v_best = cov[k_best, Es]
+            okE = np.isfinite(v_best)
+            updates.append((n, Es[okE], v_best[okE], ks[k_best[okE]], Es[okE]))
+        new = []
+        for n, E, v, k, fr in updates:  # The chain before each, as best holds it now (earlier starts only)
+            for e_, v_, k_, f_ in zip(E.tolist(), v.tolist(), k.tolist(), fr.tolist()):
+                if v_ > best[e_, n]:
+                    new.append((n, e_, v_, k_, best_node[(f_, n - 1)] if n > 1 else None))
+        for n, e_, v_, k_, before in new:
+            if v_ > best[e_, n]:
+                best[e_, n], best_node[(e_, n)] = v_, (k_, e_)
+                link[(k_, n, e_)] = before
+
+    msw_profile = np.full(num_n + 1, -np.inf)
+    msw_profile[0] = 0.0
+    found = [None] * (num_n + 1)
+    for n in range(1, num_n + 1):
+        if np.isfinite(best[:, n]).any():
+            e = int(best[:, n].argmax())
+            found[n], msw_profile[n] = best_node[(e, n)], best[e, n]
+
+    def trace(n):
+        chain, node = [], found[n] if n > 0 else None
+        while n > 0:
+            k, e = node
+            chain.append((int(pairs_c[k]), int(pairs_l[k])))
+            node, n = link[(k, n, e)], n - 1
+        return chain[::-1]
+    return msw_profile, trace
 
 
 def _best_disjoint_pair(m, starts, ends, groups=None):
@@ -1009,24 +1100,18 @@ def _placed_units(rows, starts, ends, cands, unit, P):
     return U.reshape(len(rows), P * D)
 
 
-def _set_penalty(pre, js, starts, pair_cost):
+def _set_penalty(pre, js, starts, ends, member_cost):
     """
-    Overlap penalty of each set pre + [j], j in js (placements): the pair_cost of each placement
-    after the previous one, by start (pre without j, then j put in its place).
+    Overlap penalty of each set pre + [j], j in js (placements): each member after the first, by
+    start, charged by member_cost for the positions the earlier members cover (up to their furthest end).
     """
-    po = np.asarray(pre)[np.argsort(starts[np.asarray(pre)], kind="stable")]
-    base = float(pair_cost(po[:-1], po[1:]).sum()) if len(po) > 1 else 0.0
-    q = np.searchsorted(starts[po], starts[js])  # Where each j goes, by start
-    left, right = po[np.clip(q - 1, 0, len(po) - 1)], po[np.clip(q, 0, len(po) - 1)]
-    has_left, has_right = q > 0, q < len(po)
-    pen = np.full(len(js), base)
-    pen -= np.where(has_left & has_right, pair_cost(left, right), 0.0)
-    pen += np.where(has_left, pair_cost(left, js), 0.0)
-    pen += np.where(has_right, pair_cost(js, right), 0.0)
-    return pen
+    sets = np.concatenate([np.repeat(np.asarray(pre)[None, :], len(js), axis=0), np.asarray(js)[:, None]], axis=1)
+    sets = np.take_along_axis(sets, np.argsort(starts[sets], axis=1, kind="stable"), axis=1)  # (len(js), N), by start
+    reach = np.maximum.accumulate(ends[sets], axis=1)  # Furthest end up to each member
+    return sum(member_cost(reach[:, x - 1], sets[:, x]) for x in range(1, sets.shape[1]))
 
 
-def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=None, pair_cost=None, floor=-np.inf):
+def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=None, member_cost=None, floor=-np.inf):
     """
     Best set of n >= 3 placements with distinct starts, by the energy their collapsed alignment, the
     sum (sum_norm), explains once L2-normalized (its squared cosine to the motif), exactly:
@@ -1034,7 +1119,7 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
         B^2 / (B + 2X) - the overlap penalty,    B = sum_k b_k^2,    X = sum_{i<j} b_i b_j g_ij
 
     with g_ij = <u_i, u_j> >= 0 (nonzero only where the windows overlap) and the overlap penalty
-    pair_cost summed over consecutive placements, by start. By branch and bound: X only grows as
+    member_cost of each placement after the first, by start, for what the earlier ones cover. By branch and bound: X only grows as
     placements are added, and B^2 / (B + 2X) grows with B, so a set beginning with some placements
     scores at most B'^2 / (B' + 2X), X theirs and B' their B plus the largest b^2 still allowed (at
     most B'). Placements are taken by decreasing b^2, the last one for all candidates at once, from
@@ -1046,8 +1131,8 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
         n: Number of placements - int >= 3
         value, chosen: Best squared score so far and its placements - float (-inf: none), list of int
         seed: The best set of n - 1 placements (None: none) - list of int
-        pair_cost: Overlap penalty of placements b after placements a (a starts first), vectorized
-            (None: no penalty) - function (a, b) -> np.array
+        member_cost: Overlap penalty of placements b, the earlier members of the set reaching E_before
+            at the furthest, vectorized (None: no penalty) - function (E_before, b) -> np.array
         floor: Search only for sets scoring above it (-inf: every set): the best is then exact if it
             scores above floor, and otherwise the best feasible set found (value and chosen, the
             seed's extension) - float
@@ -1068,8 +1153,8 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
     def score(pre, js, U_pre, U_js, B, X):  # Squared score of each set pre + [j], j in js
         Xn = X + proj[js] * (proj[pre] @ (U_pre @ U_js.T)) if len(pre) else np.zeros(len(js))
         val = h(B + m[js], Xn)
-        if pair_cost is not None:
-            val = val - _set_penalty(pre, js, starts, pair_cost)
+        if member_cost is not None:
+            val = val - _set_penalty(pre, js, starts, ends, member_cost)
         return val
 
     # The seed with its best extra placement (among the top ones by b^2, with a start of its own)

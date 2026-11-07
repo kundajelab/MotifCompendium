@@ -1244,16 +1244,18 @@ def test_pooled_search(new, n_cases=14, seed=31):
     return n_bad
 
 
-def masked_cost(prev, cur, starts, ends, proj, q, penalty):
-    """The masked overlap penalty of placement cur after prev: penalty * b_cur times cur's own
-    <motif, candidate>, summed over the positions of cur that prev covers (q: per position of cur)."""
-    j = min(ends[prev], ends[cur]) - starts[cur]
+def masked_cost(prev, cur, starts, ends, proj, q, penalty, reach=None):
+    """The masked overlap penalty of placement cur after the earlier ones (prev the one before it,
+    reach their furthest end; default: prev's end): penalty * b_cur times cur's own <motif,
+    candidate>, summed over the positions of cur the earlier ones cover (q: per position of cur)."""
+    j = min(ends[prev] if reach is None else reach, ends[cur]) - starts[cur]
     return penalty * proj[cur] * float(q[cur][:j].sum()) if j > 0 else 0.0
 
 
 def brute_force_masked(proj, q, starts, ends, penalty, max_count):
     """Best squared score with exactly N matches, by N, and its chain, over every chain of placements with
-    strictly increasing starts: the sum of b^2, minus the masked overlap penalty of each placement after the first."""
+    strictly increasing starts: the sum of b^2, minus the masked overlap penalty of each placement after the first
+    (for what any earlier placement covers)."""
     order = sorted(range(len(proj)), key=lambda k: starts[k])
     n_starts = len({int(s) for s in starts})
     top = n_starts if max_count is None else min(n_starts, max_count)
@@ -1268,7 +1270,8 @@ def brute_force_masked(proj, q, starts, ends, penalty, max_count):
         for k in order:
             if chain and starts[k] <= starts[chain[-1]]:
                 continue
-            extend(chain + [k], v + proj[k] ** 2 - (masked_cost(chain[-1], k, starts, ends, proj, q, penalty) if chain else 0.0))
+            reach = max(ends[x] for x in chain) if chain else None  # The earlier placements cover up to here
+            extend(chain + [k], v + proj[k] ** 2 - (masked_cost(chain[-1], k, starts, ends, proj, q, penalty, reach) if chain else 0.0))
     extend([], 0.0)
     return profile, chains
 
@@ -1356,7 +1359,8 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
             matches = [placements.index((2 * int(f) + int(rc), int(h))) for f, rc, h in zip(out[3], out[4], out[5])]
             if chain_case or len(matches) < 2:
                 energy = sum(proj[k] ** 2 for k in matches) - sum(
-                    masked_cost(a, b, starts, ends, proj, q, penalty) for a, b in zip(matches, matches[1:]))
+                    masked_cost(matches[x - 1], matches[x], starts, ends, proj, q, penalty, max(ends[y] for y in matches[:x]))
+                    for x in range(1, len(matches)))
                 scales = [proj[k] for k in matches]
             else:
                 k_i, k_j = matches
@@ -1369,13 +1373,13 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
                 problems.append(f"matches {matches} re-score to {rescored!r}, mbf_score {out[0]!r}")
             if not np.allclose(out[6], scales, rtol=0, atol=1e-9):
                 problems.append(f"scales {out[6]} vs {scales}")
-            if chain_case and matches:  # sim_score: The reconstruction, each incoming subunit masked where it covers the previous one
+            if chain_case and matches:  # sim_score: The reconstruction, each incoming subunit masked where earlier ones cover
                 recon = np.zeros_like(padded)
                 for n_i, k in enumerate(matches):
                     placed = np.zeros_like(padded)
                     placed[starts[k]:ends[k]] = candidates[placements[k][0]] * proj[k]
                     if n_i:
-                        hi = min(ends[matches[n_i - 1]], ends[k])
+                        hi = min(max(ends[y] for y in matches[:n_i]), ends[k])
                         if hi > starts[k]:
                             placed[starts[k]:hi] *= 1 - penalty
                     recon += placed
@@ -1391,6 +1395,45 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
             if n_bad <= 5:
                 print(f"  [FAIL] masked {collapse} (p={collapse_p}) F={F} M={M} L={L} signed={signed} penalty={penalty} "
                       f"trim={trim} thr={sim_threshold} max={max_count}: {problems[:2]}")
+
+    # The chain DP behind it (_chain_composite_union): random scores, lengths and cost tables, against brute force over
+    # every chain, each placement charged for what any earlier one covers (the furthest end so far); traces re-scored
+    for i in range(200):
+        C, S = int(rng.integers(1, 5)), int(rng.integers(4, 10))
+        lengths = rng.integers(1, 7, size=C)
+        scores, matchable = rng.random((C, S)), rng.random((C, S)) < 0.6
+        costs = np.concatenate([np.zeros((C, S, 1)), np.cumsum(rng.random((C, S, int(lengths.max()))) * 0.3, axis=2)], axis=2)
+        max_count = (2, 3, 4, None)[i % 4]
+        profile, trace = new._chain_composite_union(scores, matchable, lengths, costs, max_count)
+        pl = sorted([(int(c), int(l)) for c, l in zip(*np.nonzero(matchable))], key=lambda x: x[1])
+        top = len({l for _, l in pl}) if max_count is None else min(len({l for _, l in pl}), max_count)
+        expected = np.full(top + 1, -np.inf)
+        expected[0] = 0.0
+        def chain_value(chain):
+            v, reach = 0.0, None
+            for c, l in chain:
+                j = 0 if reach is None else min(reach, l + lengths[c]) - l
+                v += scores[c, l] - (costs[c, l, j] if j > 0 else 0.0)
+                reach = l + lengths[c] if reach is None else max(reach, l + lengths[c])
+            return v
+        def extend(chain):
+            n = len(chain)
+            if n:
+                expected[n] = max(expected[n], chain_value(chain))
+            if n == top:
+                return
+            for c, l in pl:
+                if not chain or l > chain[-1][1]:
+                    extend(chain + [(c, l)])
+        extend([])
+        n_runs += 1
+        traced = [chain_value(trace(n)) if np.isfinite(profile[n]) else -np.inf for n in range(1, len(profile))]
+        if profile.shape != expected.shape or not np.allclose(profile, expected, rtol=0, atol=1e-12) \
+                or not np.allclose(traced, profile[1:], rtol=0, atol=1e-12):
+            n_bad += 1
+            if n_bad <= 5:
+                print(f"  [FAIL] union chain DP C={C} S={S} max={max_count}: {np.round(profile, 4)} vs brute force "
+                      f"{np.round(expected, 4)}, traces {np.round(traced, 4)}")
 
     # Penalty 0: The energy mode, output for output, with every collapse
     for n_i in range(12):
@@ -1421,14 +1464,15 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
         n_bad += 1
         print("  [FAIL] accepted overlap_penalty_mode='mask'")
     print(f"n. masked overlap penalty: {n_runs - n_bad}/{n_runs} profiles from scratch (brute force; chains with none, "
-          f"pairs with every other collapse), matches re-scored, scales and sim_score; penalty 0, defaults and "
-          f"validation {'ok' if n_bad == 0 else f'FAIL ({n_bad})'}")
+          f"pairs with every other collapse; the union chain DP on random tables), matches re-scored, scales and sim_score; "
+          f"penalty 0, defaults and validation {'ok' if n_bad == 0 else f'FAIL ({n_bad})'}")
     return n_bad
 
 
-def brute_force_sets(proj, starts, ends, vectors, N, pair_cost=None):
+def brute_force_sets(proj, starts, ends, vectors, N, member_cost=None):
     """Best squared score over every set of N placements with distinct starts: B^2 / (B + 2X) of their
-    sum, minus pair_cost(a, b) of each placement b after the previous one a, by start; and the set."""
+    sum, minus member_cost(E, b) of each placement b after the first, by start, E the earlier ones'
+    furthest end; and the set."""
     K = len(proj)
     if K < N:
         return -np.inf, None
@@ -1444,9 +1488,10 @@ def brute_force_sets(proj, starts, ends, vectors, N, pair_cost=None):
     B = (b * b).sum(axis=1)
     X = sum(b[:, x] * b[:, y] * G[combos[:, x], combos[:, y]] for x in range(N) for y in range(x + 1, N))
     val = B * B / np.maximum(B + 2 * X, 1e-300)
-    if pair_cost is not None:
+    if member_cost is not None:
         by_start = np.take_along_axis(combos, np.argsort(starts[combos], axis=1), axis=1)
-        val = val - sum(pair_cost(by_start[:, x], by_start[:, x + 1]) for x in range(N - 1))
+        reach = np.maximum.accumulate(ends[by_start], axis=1)
+        val = val - sum(member_cost(reach[:, x - 1], by_start[:, x]) for x in range(1, N))
     a = int(np.argmax(val))
     return float(val[a]), sorted(combos[a].tolist(), key=lambda k: starts[k])
 
@@ -1501,9 +1546,9 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
                     vectors.append(placed); q.append(np.concatenate([[0.0], np.cumsum(per_position)]))
         proj, starts, ends = np.array(proj), np.array(starts), np.array(ends)
 
-        def pair_cost(a, b):
-            a, b = np.atleast_1d(a), np.atleast_1d(b)
-            hi = np.minimum(ends[a], ends[b])
+        def member_cost(E, b):  # Placements b, the earlier members reaching E at the furthest
+            E, b = np.atleast_1d(E), np.atleast_1d(b)
+            hi = np.minimum(E, ends[b])
             j = hi - starts[b]
             if mode == "masked":
                 c = np.array([penalty * proj[bb] * q[bb][max(jj, 0)] for bb, jj in zip(b, j)])
@@ -1515,7 +1560,7 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
         expected[0] = 0.0
         sets = {}
         for N in range(1, max_count + 1):
-            value, chosen = brute_force_sets(proj, starts, ends, vectors, N, pair_cost if penalty > 0 else None)
+            value, chosen = brute_force_sets(proj, starts, ends, vectors, N, member_cost if penalty > 0 else None)
             if chosen is not None:
                 expected[N], sets[N] = np.sqrt(max(value, 0.0)), chosen
         profile = out[7]
@@ -1531,7 +1576,8 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
                 bm = proj[matches]
                 flat = np.stack([vectors[k].ravel() for k in matches])
                 B, X = float((bm * bm).sum()), float(sum(bm[x] * bm[y] * (flat[x] @ flat[y]) for x in range(len(matches)) for y in range(x + 1, len(matches))))
-                pen = float(sum(pair_cost(a, b)[0] for a, b in zip(matches, matches[1:]))) if penalty > 0 else 0.0
+                pen = float(sum(member_cost(max(ends[y] for y in matches[:x]), matches[x])[0]
+                                for x in range(1, len(matches)))) if penalty > 0 else 0.0
                 rescored, scales = np.sqrt(max(B * B / (B + 2 * X) - pen, 0.0)), bm * B / (B + 2 * X)
             else:
                 rescored, scales = 0.0, []
@@ -1565,8 +1611,9 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
             v = np.zeros((P, D)); v[st[k]:en[k]] = u
             vecs.append(v)
             pj[k] = float((t[st[k]:en[k]] * u).sum())
-        rand_cost = rng.random((K, K)) * 0.05
-        costs = [None, lambda a, b: np.where(np.minimum(en[a], en[b]) > st[b], rand_cost[a, b], 0.0)]
+        rand_prefix = np.concatenate([np.zeros((K, 1)), np.cumsum(rng.random((K, int(lengths.max()))) * 0.01, axis=1)], axis=1)
+        costs = [None, lambda E, b: np.where(np.minimum(E, en[b]) > st[b],
+                                             rand_prefix[b, np.clip(np.minimum(E, en[b]) - st[b], 0, None)], 0.0)]
         for cost_fn in costs:
             expected, _ = brute_force_sets(pj, st, en, vecs, N, cost_fn)
             for start_value in ("none", "seed"):
@@ -1574,7 +1621,7 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
                 if start_value == "seed":
                     _, seed_set = brute_force_sets(pj, st, en, vecs, N - 1, cost_fn)
                 value, chosen, _ = new._best_collapsed_set(pj, st, en, np.arange(K), unit, N, -np.inf, [], seed=seed_set,
-                                                           pair_cost=cost_fn)
+                                                           member_cost=cost_fn)
                 n_runs += 1
                 if abs(value - expected) > 1e-9 or (chosen and len({int(st[k]) for k in chosen}) != N):
                     n_bad += 1
