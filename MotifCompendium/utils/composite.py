@@ -39,6 +39,7 @@ def run_modified_bellman_ford_composite(
     collapse_p=None,
     overlap_penalty_mode="masked",
     subunit_groups=None,
+    exact_profile=False,
 ):
     '''
     Aligns a composite of subunit motifs of any lengths against a motif: each subunit is trimmed
@@ -47,8 +48,10 @@ def run_modified_bellman_ford_composite(
     A candidate is a subunit, as given or reverse complemented (allow_reverse_comp), placed at a
     start on the motif; it may overhang either end, overlapping the motif by as little as 1 bp. Its
     window must have a similarity (cosine) above sim_threshold. An alignment is up to
-    match_count_max (1 or 2) candidates with strictly increasing starts: any subunits, in any
-    orientation, repeated or not. With subunit_groups, exactly two: one subunit of each group (e.g.
+    match_count_max candidates (1 or 2; any number with "sum_norm" and "none") with strictly
+    increasing starts: any subunits, in any orientation, repeated or not. The best alignment is
+    found exactly for each number of matches, N = 1 to match_count_max (mbf_profile), and the
+    number kept is chosen among them (match_count_penalty, target_similarity). With subunit_groups, exactly two: one subunit of each group (e.g.
     a composite's core motifs and its flank motifs), the best such pair, exactly.
 
     Each candidate is scaled by its least-squares weight, b = <motif, candidate>, the cosine of the
@@ -58,7 +61,8 @@ def run_modified_bellman_ford_composite(
     and candidates that do not overlap score sqrt(sum_k b_k^2), whatever the collapse. Where two
     candidates overlap, collapse sets r there:
         "sum_norm": the sum of the two (the collapsed alignment returned): a subunit placed over
-            another adds only what it explains in addition. Exact (see _best_collapsed_pair())
+            another adds only what it explains in addition. Exact: 2 subunits by a pair search
+            (see _best_collapsed_pair()), 3 or more by branch and bound (see _best_collapsed_set())
         "lsq_norm": the sum of the two with both scales refit together by non-negative least
             squares (r is then the best fit of the two, already at its least-squares scale), in
             place of each subunit's own b. Exact (see _best_collapsed_pair())
@@ -95,8 +99,9 @@ def run_modified_bellman_ford_composite(
         overlap_penalty_fraction: Fraction of what overlap_penalty_mode charges for an overlap,
             subtracted from the squared score; the collapsed score scores overlaps by itself, so 0
             (the default) adds nothing - float >= 0
-        match_count_max: Most subunits matched (default: 2) - 1 or 2; with collapse="none", any
-            positive int, or None for no limit
+        match_count_max: Most subunits matched (default: 2) - 1 or 2; with collapse="sum_norm" (or
+            "lp_norm" with p = 1), any positive int; with "none", any positive int, or None for no
+            limit
         match_count_penalty: Penalty per subunit matched, in cosine units: keeps the alignment with
             the N that maximizes its best score with N matches - match_count_penalty * N, and
             subtracts match_count_penalty * N from mbf_score; a second subunit is kept only if it
@@ -135,6 +140,12 @@ def run_modified_bellman_ford_composite(
             match_count_penalty); only if no such pair is matchable, the usual choice among fewer.
             Needs match_count_max=2 and a collapse other than "none" (default: None)
             - np.array of shape (F,) of int, or None
+        exact_profile: With collapse="sum_norm" and 3 or more subunits, find the best alignment of
+            every N (mbf_profile exact for all N). If False (the default), N >= 3 is searched only for
+            alignments that could change the choice: beating the smaller N's best penalized score (plus
+            match_count_penalty * N), or, while no smaller N reaches target_similarity, reaching it.
+            The alignment returned is the same; mbf_profile[N] is then exact where it clears that bar,
+            and a lower bound (the best alignment found) where it does not - bool
 
     Returns:
         mbf_score: Score of the optimal alignment (cosine), minus match_count_penalty * N - float
@@ -155,7 +166,8 @@ def run_modified_bellman_ford_composite(
             so that the summed aligned subunits are the best fit of the collapsed alignment to the
             target - np.array of shape (N,)
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
-            -inf: impossible), before match_count_penalty - np.array, only if return_match_profile
+            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile) -
+            np.array, only if return_match_profile
     '''
     ## Check arguments
     F, M, D = subunit_motif_stack.shape
@@ -179,8 +191,13 @@ def run_modified_bellman_ford_composite(
     masked = overlap_penalty_mode == "masked" and overlap_penalty_fraction > 0
     if collapse == "none":
         _check_match_count_max(match_count_max)
+    elif pool_p == 1:  # sum_norm (or lp_norm with p = 1): any number of subunits
+        if match_count_max is None:
+            raise ValueError(f"match_count_max must be a positive integer with collapse={collapse!r}, got None")
+        _check_match_count_max(match_count_max)
     elif isinstance(match_count_max, (bool, np.bool_)) or match_count_max not in (1, 2):
-        raise ValueError(f"match_count_max must be 1 or 2 with collapse={collapse!r}, got {match_count_max!r}")
+        raise ValueError(f"match_count_max must be 1 or 2 with collapse={collapse!r} (any number with 'sum_norm' "
+                         f"or 'none'), got {match_count_max!r}")
     if subunit_groups is not None:
         subunit_groups = np.asarray(subunit_groups)
         if subunit_groups.shape != (F,) or not np.isin(subunit_groups, (0, 1)).all():
@@ -290,6 +307,44 @@ def run_modified_bellman_ford_composite(
                                                        groups=groups)
             if pair is not None:
                 explained[2], best[2] = value, (pair, scale)
+        if len(proj) and match_count_max >= 3 and 2 in best:  # sum_norm, 3 or more: exactly (see _best_collapsed_set())
+            # Lower bounds: The best sets without overlaps (the chain DP, overlaps forbidden), and the seed + 1
+            no_overlap = np.full((len(cand_motif), num_starts, int(cand_len.max()) + 1), np.inf)
+            no_overlap[:, :, 0] = 0.0
+            disjoint, disjoint_trace = _chain_composite(energy * sim ** 2, matchable, cand_len, 0.0, position_energy,
+                                                        match_count_max, overlap_costs=no_overlap)
+            index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
+            W = np.concatenate([[0.0], np.cumsum(position_energy)])
+
+            def pair_cost(a, b):  # The overlap penalty of placements b after placements a
+                hi = np.minimum(ends[a], ends[b])
+                j = hi - pairs_l[b]
+                if masked:
+                    c = cost[b, np.clip(j, 0, cost.shape[1] - 1)]
+                else:
+                    c = overlap_penalty_fraction * (W[np.maximum(hi, pairs_l[b])] - W[pairs_l[b]])
+                return np.where(j > 0, c, 0.0)
+
+            for N in range(3, match_count_max + 1):
+                floor = -np.inf  # Only sets above it matter (exact_profile=False)
+                if not exact_profile:
+                    # N matters only if it beats the smaller N's best penalized score (it can then be chosen, or set the
+                    # maximum the choice compares with), or, while no smaller N reaches target_similarity, if it reaches it
+                    cos_prev = np.where(np.isfinite(explained[:N]), np.sqrt(np.maximum(explained[:N], 0.0)), -np.inf)
+                    bar = (cos_prev - match_count_penalty * np.arange(N)).max() + match_count_penalty * N
+                    if target_similarity is not None and cos_prev.max() < target_similarity:
+                        bar = min(bar, target_similarity)
+                    floor = np.nextafter(bar * bar, -np.inf) if bar > 0 else -np.inf  # Reaching the bar counts (target_similarity: >=)
+                value, chosen = -np.inf, []
+                if N < len(disjoint) and np.isfinite(disjoint[N]):
+                    value, chosen = float(disjoint[N]), [index[x] for x in disjoint_trace(N)]
+                value, chosen, scale = _best_collapsed_set(
+                    proj, pairs_l, ends, pairs_c, unit, N, value, chosen,
+                    seed=best[N - 1][0] if N - 1 in best else None,
+                    pair_cost=pair_cost if overlap_penalty_fraction > 0 else None, floor=floor)
+                if not chosen:
+                    break  # No set of N, nor of more
+                explained[N], best[N] = value, (chosen, scale)
     mbf_profile = np.where(np.isfinite(explained), np.sqrt(np.maximum(explained, 0.0)), -np.inf)  # Cosines
 
     ## Number of matches: The penalized best, then the fewest reaching target_similarity (subunit_groups: the pair)
@@ -936,6 +991,141 @@ def _best_collapsed_pair(proj, starts, ends, cands, unit, position_energy, overl
                 else:
                     scale = float(B[a, c] / (B[a, c] + 2 * X[a, c]))
     return value, pair, scale
+
+
+def _placed_units(rows, starts, ends, cands, unit, P):
+    """Each placement of rows as its unit candidate placed at its start, flattened - np.array (len(rows), P * D')."""
+    D = unit[0].shape[1]
+    U = np.zeros((len(rows), P, D))
+    for r, k in enumerate(rows):
+        U[r, starts[k]:ends[k]] = unit[cands[k]]
+    return U.reshape(len(rows), P * D)
+
+
+def _set_penalty(pre, js, starts, pair_cost):
+    """
+    Overlap penalty of each set pre + [j], j in js (placements): the pair_cost of each placement
+    after the previous one, by start (pre without j, then j put in its place).
+    """
+    po = np.asarray(pre)[np.argsort(starts[np.asarray(pre)], kind="stable")]
+    base = float(pair_cost(po[:-1], po[1:]).sum()) if len(po) > 1 else 0.0
+    q = np.searchsorted(starts[po], starts[js])  # Where each j goes, by start
+    left, right = po[np.clip(q - 1, 0, len(po) - 1)], po[np.clip(q, 0, len(po) - 1)]
+    has_left, has_right = q > 0, q < len(po)
+    pen = np.full(len(js), base)
+    pen -= np.where(has_left & has_right, pair_cost(left, right), 0.0)
+    pen += np.where(has_left, pair_cost(left, js), 0.0)
+    pen += np.where(has_right, pair_cost(js, right), 0.0)
+    return pen
+
+
+def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=None, pair_cost=None, floor=-np.inf):
+    """
+    Best set of n >= 3 placements with distinct starts, by the energy their collapsed alignment, the
+    sum (sum_norm), explains once L2-normalized (its squared cosine to the motif), exactly:
+
+        B^2 / (B + 2X) - the overlap penalty,    B = sum_k b_k^2,    X = sum_{i<j} b_i b_j g_ij
+
+    with g_ij = <u_i, u_j> >= 0 (nonzero only where the windows overlap) and the overlap penalty
+    pair_cost summed over consecutive placements, by start. By branch and bound: X only grows as
+    placements are added, and B^2 / (B + 2X) grows with B, so a set beginning with some placements
+    scores at most B'^2 / (B' + 2X), X theirs and B' their B plus the largest b^2 still allowed (at
+    most B'). Placements are taken by decreasing b^2, the last one for all candidates at once, from
+    the best feasible set given (the best without overlaps, from the chain DP), and from the seed
+    (the best set of n - 1) with its best extra placement, which is often close to the best.
+
+    Arguments:
+        proj, starts, ends, cands, unit: As _best_collapsed_pair()
+        n: Number of placements - int >= 3
+        value, chosen: Best squared score so far and its placements - float (-inf: none), list of int
+        seed: The best set of n - 1 placements (None: none) - list of int
+        pair_cost: Overlap penalty of placements b after placements a (a starts first), vectorized
+            (None: no penalty) - function (a, b) -> np.array
+        floor: Search only for sets scoring above it (-inf: every set): the best is then exact if it
+            scores above floor, and otherwise the best feasible set found (value and chosen, the
+            seed's extension) - float
+    Returns:
+        value: Best squared score (-inf: no set) - float
+        chosen: Its placements, by start - list of int
+        scale: Least-squares weight of its collapsed alignment, B / (B + 2X) - float
+    """
+    K = len(proj)
+    m = proj * proj
+    P = int(ends.max()) + 1
+    order = np.argsort(-m, kind="stable")
+    ms = m[order]
+    top = np.concatenate([[0.0], np.cumsum(ms)])  # top[k]: The k largest b^2, summed
+    best = [value, list(chosen)]
+    h = lambda B, X: B * B / np.maximum(B + 2 * X, 1e-300)
+
+    def score(pre, js, U_pre, U_js, B, X):  # Squared score of each set pre + [j], j in js
+        Xn = X + proj[js] * (proj[pre] @ (U_pre @ U_js.T)) if len(pre) else np.zeros(len(js))
+        val = h(B + m[js], Xn)
+        if pair_cost is not None:
+            val = val - _set_penalty(pre, js, starts, pair_cost)
+        return val
+
+    # The seed with its best extra placement (among the top ones by b^2, with a start of its own)
+    if seed is not None and len(seed) == n - 1:
+        js = order[:min(K, 4096)]
+        js = js[~np.isin(starts[js], starts[seed])]
+        if len(js):
+            U_seed = _placed_units(seed, starts, ends, cands, unit, P)
+            Xs = sum(proj[a] * proj[c] * float(U_seed[x] @ U_seed[y]) for x, a in enumerate(seed)
+                     for y, c in enumerate(seed) if x < y)
+            val = score(np.asarray(seed), js, U_seed, _placed_units(js, starts, ends, cands, unit, P), m[seed].sum(), Xs)
+            a = int(np.argmax(val))
+            if val[a] > best[0]:
+                best[0], best[1] = float(val[a]), list(seed) + [int(js[a])]
+
+    # Branch and bound over the placements that can be in a set beating the best and floor (b^2 + the n - 1 largest others);
+    # none if the floor is 1 or more (a squared cosine is at most 1)
+    bar = lambda: max(best[0], floor)
+    n_cand = (0 if floor >= 1.0 else K if not np.isfinite(bar())
+              else int(np.searchsorted(-ms, -(bar() - top[n - 1]), side="left")))
+    if n_cand >= n:
+        I = order[:n_cand]
+        U = _placed_units(I, starts, ends, cands, unit, P)
+        mI, lI = ms[:n_cand], starts[I]
+        cs = top[:n_cand + 1]
+
+        def rec(pre, B, X, begin):
+            r = n - len(pre)
+            if r == 1:  # The last placement: Every candidate left, at once
+                J = n_cand if not np.isfinite(bar()) else int(np.searchsorted(-mI, -(bar() - B), side="left"))
+                if J <= begin:
+                    return
+                js = np.arange(begin, J)
+                js = js[~np.isin(lI[js], lI[pre])]
+                if len(js) == 0:
+                    return
+                val = score(I[pre], I[js], U[pre], U[js], B, X)
+                a = int(np.argmax(val))
+                if val[a] > bar():
+                    best[0], best[1] = float(val[a]), [int(I[x]) for x in pre] + [int(I[js[a]])]
+                return
+            taken = set(lI[pre].tolist())
+            for i in range(begin, n_cand - r + 1):
+                B_max = B + cs[i + r] - cs[i]  # This and the r - 1 largest after it
+                if np.isfinite(bar()) and B_max <= bar():
+                    break  # Placements further on only have smaller b^2
+                if int(lI[i]) in taken:
+                    continue
+                X_i = X + (proj[I[i]] * float(proj[I[pre]] @ (U[pre] @ U[i])) if pre else 0.0)
+                if np.isfinite(bar()) and h(B_max, X_i) <= bar():
+                    continue
+                rec(pre + [i], B + mI[i], X_i, i + 1)
+
+        rec([], 0.0, 0.0, 0)
+
+    value, chosen = best
+    if not chosen:
+        return value, [], 1.0
+    chosen = sorted(chosen, key=lambda k: starts[k])
+    U_c = _placed_units(chosen, starts, ends, cands, unit, P)
+    B = float(m[chosen].sum())
+    X = float(sum(proj[a] * proj[c] * (U_c[x] @ U_c[y]) for x, a in enumerate(chosen) for y, c in enumerate(chosen) if x < y))
+    return value, chosen, B / (B + 2 * X) if B + 2 * X > 0 else 1.0
 
 
 def run_modified_bellman_ford_alignment(
