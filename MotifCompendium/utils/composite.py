@@ -323,8 +323,8 @@ def run_modified_bellman_ford_composite(
             # Lower bounds: The best sets without overlaps (the chain DP, overlaps forbidden), and the seed + 1
             no_overlap = np.full((len(cand_motif), num_starts, int(cand_len.max()) + 1), np.inf)
             no_overlap[:, :, 0] = 0.0
-            disjoint, disjoint_trace = _chain_composite(energy * sim ** 2, matchable, cand_len, 0.0, position_energy,
-                                                        match_count_max, overlap_costs=no_overlap)
+            disjoint, disjoint_trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, no_overlap,
+                                                              match_count_max)
             index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
             W = np.concatenate([[0.0], np.cumsum(position_energy)])
 
@@ -495,8 +495,7 @@ def _first_running_max(values):
     return running, np.maximum.accumulate(np.where(new, np.arange(len(values)), 0))
 
 
-def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction, overlap_weight, max_count,
-                     overlap_costs=None):
+def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction, overlap_weight, max_count):
     '''
     Best chain of candidates (variable-length subunits at starts) with exactly N matches, for
     every N, exactly: starts strictly increase, and an overlap with the previous candidate costs
@@ -514,12 +513,8 @@ def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction
             plus p*W[l]
         at e > t: the candidate is covered, a cost of p * (W[t] - W[l]) - a running maximum of
             best, from the right
-    and is added to best once every candidate at l is scored.
-
-    overlap_costs, if given, replaces p * (W[min(e, t)] - W[l]) by a cost of the candidate's own:
-    overlap_costs[c, l, j] for an overlap of its first j = min(e, t) - l positions (the masked
-    overlap penalty). Each candidate then takes the best of best[e] - overlap_costs[c, l, e - l]
-    over l < e <= t itself (at most M_c ends), and overlap_costs[c, l, M_c] when covered.
+    and is added to best once every candidate at l is scored. (The masked overlap penalty, charged
+    for what any earlier candidate covers: _chain_composite_union().)
 
     Arguments:
         match_scores: Match score of each candidate at each start - np.array (C, S)
@@ -528,8 +523,6 @@ def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction
         overlap_penalty_fraction: Penalty on the weight of the overlapping positions - float >= 0
         overlap_weight: Weight of each start position (the motif energy) - np.array (S,)
         max_count: Most matches (None: no limit) - int or None
-        overlap_costs: Cost of an overlap of the first j positions of each candidate at each
-            start, in place of the weight's (None: the weight's) - np.array (C, S, >= max(cand_len)+1)
     Returns:
         mbf_profile: Best score with exactly N matches, by N (0: the empty alignment; -inf:
             impossible) - np.array
@@ -564,27 +557,15 @@ def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction
             # e <= l: No overlap
             pre_max, pre_arg = _first_running_max(prior)  # (P,), (P,)
             options = [np.full(len(ks), pre_max[l]), np.full(len(ks), pre_arg[l])]  # [(K_l,), (K_l,)]
+            # l < e <= t: Overlap of e - l bp
+            inner = prior[l + 1:] - penalty * W[l + 1:len(prior)]  # (P-l-1,)
+            in_max, in_arg = _first_running_max(inner)  # (P-l-1,), (P-l-1,)
+            in_val, in_e = in_max[t - l - 1] + penalty * W[l], in_arg[t - l - 1] + l + 1  # (K_l,), (K_l,)
+            # e > t: The candidate is covered (overlap of M_c bp)
             rev_max, rev_arg = _first_running_max(prior[::-1])  # (P,), (P,): rev index j: e = len-1-j
             j = len(prior) - 1 - (t + 1)  # (K_l,)
+            out_val = np.where(j >= 0, rev_max[np.maximum(j, 0)] - penalty * (W[t] - W[l]), -np.inf)  # (K_l,)
             out_e = len(prior) - 1 - rev_arg[np.maximum(j, 0)]  # (K_l,)
-            if overlap_costs is None:
-                # l < e <= t: Overlap of e - l bp
-                inner = prior[l + 1:] - penalty * W[l + 1:len(prior)]  # (P-l-1,)
-                in_max, in_arg = _first_running_max(inner)  # (P-l-1,), (P-l-1,)
-                in_val, in_e = in_max[t - l - 1] + penalty * W[l], in_arg[t - l - 1] + l + 1  # (K_l,), (K_l,)
-                # e > t: The candidate is covered (overlap of M_c bp)
-                out_val = np.where(j >= 0, rev_max[np.maximum(j, 0)] - penalty * (W[t] - W[l]), -np.inf)  # (K_l,)
-            else:
-                # l < e <= t: Overlap of j_e = e - l bp, at the candidate's own cost (first maximum: less overlap)
-                lens = t - l  # (K_l,)
-                J = int(lens.max())
-                cost = overlap_costs[pairs_c[ks], l]  # (K_l, >= J+1)
-                inner = np.where(np.arange(1, J + 1)[None, :] <= lens[:, None],
-                                 prior[l + 1:l + 1 + J][None, :] - cost[:, 1:J + 1], -np.inf)  # (K_l, J)
-                in_arg = inner.argmax(axis=1)  # (K_l,)
-                in_val, in_e = inner[np.arange(len(ks)), in_arg], in_arg + l + 1  # (K_l,), (K_l,)
-                # e > t: The candidate is covered (overlap of M_c bp)
-                out_val = np.where(j >= 0, rev_max[np.maximum(j, 0)] - cost[np.arange(len(ks)), lens], -np.inf)  # (K_l,)
             # Ties: Less overlap first
             vals = np.stack([options[0], in_val, out_val])  # (3, K_l)
             es = np.stack([options[1], in_e, out_e])  # (3, K_l)
