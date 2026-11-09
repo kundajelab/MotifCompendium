@@ -168,7 +168,7 @@ def _compute_similarity_and_align_parallel(
             #     for c in calculations
             # ]
     else:
-        if utils_config.get_max_cpus() == 1 or len(calculations) == 1:
+        if utils_config.get_max_cpus() == 1 or len(to_do_calculations) == 1:
             # SINGLE CPU CALCULATIONS
             to_do_results = [
                 compute_similarity_and_align(

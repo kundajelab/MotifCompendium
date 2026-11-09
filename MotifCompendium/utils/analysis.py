@@ -1,3 +1,5 @@
+import warnings
+
 import h5py
 import matplotlib.pyplot as plt
 import numpy as np
@@ -200,6 +202,8 @@ def plot_unique_per_cluster(
         similarity_contrast_c_df = mc.get_similarity_slice(
             mc[group_by] == c, mc[group_by] != c
         )
+        if 0 in similarity_contrast_c_df.shape:
+            continue  # No motifs in c (e.g. NaN) or no motifs outside c (one cluster)
         c_best_similarities = similarity_contrast_c_df.max(axis=1)
         most_unique = c_best_similarities.idxmin()
         most_unique_similarity = c_best_similarities.min()
@@ -350,12 +354,13 @@ def export_compendium_clustered_modisco(
                 metapattern_group = f.create_group(f"{pos_neg}_patterns")
                 mc_avg_posneg = mc_avg[pos_neg_series == pos_neg]
                 avg_motifs = mc_avg_posneg.get_standard_motif_stack()
-                pattern_names = mc_avg_posneg["source_cluster"].tolist()
+                pattern_clusters = mc_avg_posneg["source_cluster"].tolist()
+                pattern_names = [f"{x}" for x in pattern_clusters]
                 if len(pattern_names) != len(set(pattern_names)):
                     raise ValueError("Cluster names must be unique!")
                 # Pattern
                 for i in range(len(mc_avg_posneg)):
-                    pattern_name = f"{pattern_names[i]}"
+                    pattern_name = pattern_names[i]
                     if "/" in pattern_name:
                         raise ValueError(
                             "Cluster names cannot have slashes (/) in them!"
@@ -365,7 +370,7 @@ def export_compendium_clustered_modisco(
                     pattern_group.create_dataset("contrib_scores", data=avg_motif)
                     # Subpatterns
                     if export_subpatterns:
-                        mc_i = mc[mc[cluster_name] == pattern_name]
+                        mc_i = mc[mc[cluster_name] == pattern_clusters[i]]
                         motifs_i = mc_i.get_standard_motif_stack()
                         subpattern_names_i = mc_i["name"].tolist()
                         if len(subpattern_names_i) != len(set(subpattern_names_i)):
@@ -390,6 +395,7 @@ def export_compendium_meme(
     save_loc: str,
     name_col: str = "name",
     trim_importance: float | int | None = 0,
+    probabilities: bool = False,
 ) -> None:
     """Exports MotifCompendium in the MEME file format.
 
@@ -400,6 +406,10 @@ def export_compendium_meme(
         mc: The MotifCompendium to export.
         name_col: The column in the MotifCompendium to name the motifs by.
         save_loc: The location to save the MEME file to.
+        probabilities: If True, write letter probabilities, as MEME-suite tools (Tomtom, FIMO)
+          expect: the absolute motif, normalized at each position (an all-zero position is
+          uniform). If False, the motif values as they are (signed CWMs), which load_pfm()
+          reads back unchanged.
 
     Notes:
         Assumes that there is a "num_seqlets" column in the MotifCompendium.
@@ -422,6 +432,15 @@ def export_compendium_meme(
             motif = motifs[i]
             # Trim motif
             motif = utils_motif.trim_motif(motif, trim_importance)
+            if motif is None:  # Entire motif trimmed (e.g. all-zero motif)
+                warnings.warn(f"Skipping motif {name} in MEME export: nothing left after trimming.")
+                continue
+            if probabilities:  # |motif| normalized at each position; all-zero positions uniform
+                motif = np.abs(motif)
+                position_totals = np.sum(motif, axis=1, keepdims=True)
+                motif = np.divide(
+                    motif, position_totals, out=np.full_like(motif, 0.25), where=position_totals > 0
+                )
             # Write motif
             f.write(f"\nMOTIF {name}\n")
             motif_size_line = f"letter-probability matrix: alength= {motif.shape[1]} w= {motif.shape[0]}"
@@ -547,64 +566,71 @@ def calculate_filters(
     mc_motifs_abs_norm = utils_motif.l1_norm_motif(
         np.abs(mc_motifs)
     )  # (N, L, 4)
+    # Motifs the metrics are defined for: entropies need a non-zero motif, and trimming
+    #   must leave something. The others get NaN.
+    trimmable = np.ones(mc_motifs.shape[0], dtype=bool)
+    if trim_importance is not None:
+        trimmable = np.array([
+            utils_motif.trim_motif(m, trim_importance) is not None
+            for m in mc_motifs_abs_norm
+        ], dtype=bool)
+    valid = trimmable & (np.abs(mc_motifs).sum(axis=(1, 2)) > 0)
+
+    def _on_valid(metric_func, valid_mask):
+        if valid_mask.all():
+            return metric_func(mc_motifs_abs_norm, trim_importance=trim_importance)
+        values = np.full(valid_mask.shape[0], np.nan, dtype=object)
+        if valid_mask.any():
+            values[valid_mask] = list(
+                metric_func(mc_motifs_abs_norm[valid_mask], trim_importance=trim_importance)
+            )
+        return pd.Series(values).infer_objects().to_numpy()
 
     # Calculate filters
     for filter_metric in metric_list:
         match filter_metric:
             case "motif_entropy":
-                mc["motif_entropy"] = utils_motif.calculate_full_motif_entropy(
-                    mc_motifs_abs_norm,
-                    trim_importance=trim_importance,
+                mc["motif_entropy"] = _on_valid(
+                    utils_motif.calculate_full_motif_entropy, valid
                 )
             case "weighted_base_entropy":
-                mc["weighted_base_entropy"] = (
-                    utils_motif.calculate_weighted_base_entropy(
-                        mc_motifs_abs_norm,
-                        trim_importance=trim_importance,
-                    )
+                mc["weighted_base_entropy"] = _on_valid(
+                    utils_motif.calculate_weighted_base_entropy, valid
                 )
             case "weighted_position_entropy":
-                mc["weighted_position_entropy"] = (
-                    utils_motif.calculate_weighted_position_entropy(
-                        mc_motifs_abs_norm,
-                        trim_importance=trim_importance,
-                    )
+                mc["weighted_position_entropy"] = _on_valid(
+                    utils_motif.calculate_weighted_position_entropy, valid
                 )
             case "posbase_entropy_score":
-                mc["posbase_entropy_score"] = (
-                    utils_motif.calculate_position_vs_base_entropy(
-                        mc_motifs_abs_norm,
-                        trim_importance=trim_importance,
-                    )
+                mc["posbase_entropy_score"] = _on_valid(
+                    utils_motif.calculate_position_vs_base_entropy, valid
                 )
             case "copair_entropy_score":
-                mc["copair_entropy_score"] = utils_motif.calculate_copair_entropy(
-                    mc_motifs_abs_norm,
-                    trim_importance=trim_importance,
+                mc["copair_entropy_score"] = _on_valid(
+                    utils_motif.calculate_copair_entropy, valid
                 )
             case "copair_composition":
-                mc["copair_composition"] = utils_motif.calculate_copair_composition(
-                    mc_motifs_abs_norm,
-                    trim_importance=trim_importance,
+                mc["copair_composition"] = _on_valid(
+                    utils_motif.calculate_copair_composition, valid
                 )
             case "dinuc_entropy_score":
-                mc["dinuc_entropy_score"] = utils_motif.calculate_dinucleotide_entropy(
-                    mc_motifs_abs_norm,
-                    trim_importance=trim_importance,
+                mc["dinuc_entropy_score"] = _on_valid(
+                    utils_motif.calculate_dinucleotide_entropy, valid
                 )
             case "dinuc_composition":
-                mc["dinuc_composition"] = (
-                    utils_motif.calculate_dinucleotide_alternating_composition(
-                        mc_motifs_abs_norm,
-                        trim_importance=trim_importance,
-                    )
+                mc["dinuc_composition"] = _on_valid(
+                    utils_motif.calculate_dinucleotide_alternating_composition, valid
                 )
             case "dinuc_score":
-                mc["dinuc_score"] = utils_motif.calculate_dinucleotide_score(
-                    mc_motifs_abs_norm,
-                    trim_importance=trim_importance,
+                mc["dinuc_score"] = _on_valid(
+                    utils_motif.calculate_dinucleotide_score, valid
                 )
             case "posneg_inverted":
+                if "posneg" not in mc.columns():  # e.g. from build() or cluster_averages()
+                    warnings.warn(
+                        "Skipping posneg_inverted: the MotifCompendium has no 'posneg' column."
+                    )
+                    continue
                 mc["posneg_inverted"] = (
                     utils_motif.motif_posneg_max(mc_motifs) != mc["posneg"]
                 )
@@ -621,9 +647,8 @@ def calculate_filters(
                     utils_motif.calculate_max_vs_mean(mc_motifs)
                 )
             case "truncated":
-                mc["truncated"] = utils_motif.calculate_truncated(
-                    mc_motifs_abs_norm,
-                    trim_importance=trim_importance,
+                mc["truncated"] = _on_valid(
+                    utils_motif.calculate_truncated, trimmable
                 )
             case _:
                 raise ValueError(f"Filter metric {filter_metric} is not implemented.")
@@ -641,7 +666,7 @@ def assign_label_from_pfms(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = 0,
+    logo_trimming: bool | float | int | None = None,
     logo_length: int | None = None,
 ) -> None:
     """Automatic labeling of motifs from a file containing PFMs.
@@ -684,10 +709,10 @@ def assign_label_from_pfms(
           the flanks with a standard threshold of 1/L. If a number is provided, that
           number must be in [0, 1], and will define the trimming threshold. At a value
           of 0, only zero positions are trimmed and at a value of 1, all positions would
-          be trimmed.
+          be trimmed. If None, 0 (or False when logo_length is given).
         logo_length: This argument is only relevant if save_images is True. An int or
           None indicating how the motif should be trimmed when plotting.
-        (Note: logo_trimming and logo_length cannot be used together.)
+        (Note: logo_trimming and logo_length cannot both be given.)
     """
     # Load PFM database, with same length as motifs
     pfm_motifs, pfm_names = utils_loader.load_pfm(
@@ -718,7 +743,7 @@ def assign_label_from_other_compendium(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = True,
+    logo_trimming: bool | float | int | None = None,
     logo_length: int | None = None,
 ) -> None:
     """Automatic labeling of motifs from another MotifCompendium.
@@ -764,10 +789,10 @@ def assign_label_from_other_compendium(
           the flanks with a standard threshold of 1/L. If a number is provided, that
           number must be in [0, 1], and will define the trimming threshold. At a value
           of 0, only zero positions are trimmed and at a value of 1, all positions would
-          be trimmed.
+          be trimmed. If None, True (or False when logo_length is given).
         logo_length: This argument is only relevant if save_images is True. An int or
           None indicating how the motif should be trimmed when plotting.
-        (Note: logo_trimming and logo_length cannot be used together.)
+        (Note: logo_trimming and logo_length cannot both be given.)
     """
     if not (
         isinstance(assign_to_mc, MotifCompendium)
@@ -782,8 +807,12 @@ def assign_label_from_other_compendium(
     else:
         raise KeyError(f"{from_label_col} not in other metadata.")
     reference_motifs = assign_from_mc.motifs
+    if logo_trimming is None:  # Default: trimmed at 1/L, unless a length is given
+        logo_trimming = True if logo_length is None else False
     # Check if forward logos in other MotifCompendium
-    if save_images and "logo (fwd)" in assign_from_mc.images():
+    if save_images and all(
+        logo in assign_from_mc.images() for logo in ["logo (fwd)", "logo (rev)"]
+    ):
         other_logos = {
             "logo (fwd)": assign_from_mc.get_images("logo (fwd)"),
             "logo (rev)": assign_from_mc.get_images("logo (rev)"),

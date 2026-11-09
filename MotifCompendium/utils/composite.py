@@ -175,7 +175,8 @@ def run_modified_bellman_ford_composite(
             so that the summed aligned subunits are the best fit of the collapsed alignment to the
             target (collapse="none": b) - np.array of shape (N,)
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
-            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile) -
+            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile; collapse
+            "none": only up to the most matches the target allows, not match_count_max) -
             np.array, only if return_match_profile
     '''
     ## Check arguments
@@ -379,6 +380,7 @@ def run_modified_bellman_ford_composite(
         with _ic_scale_off():
             sim_score, _, _ = utils_similarity.compute_similarities(
                 [collapsed[np.newaxis], target_padded[np.newaxis]], [(0, 1)])[0]
+        sim_score = float(np.asarray(sim_score).reshape(-1)[0])  # A float, not a (1, 1) array
 
     outputs = (mbf_score, sim_score, aligned_subunit_stack, aligned_subunit_idx,
                aligned_subunit_alignment_rc, aligned_subunit_alignment_h, aligned_subunit_scale)
@@ -458,7 +460,7 @@ def _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim):
     '''
     [start, end) of each subunit trimmed at threshold, all at once, as utils_motif.trim_motif() trims
     each: the first and last positions whose total absolute value is above threshold times the
-    subunit's total.
+    subunit's total (or at it, up to rounding: unlike trim_motif(), which then trims them all).
 
     Returns:
         spans - np.array of shape (F, 2) of int
@@ -466,7 +468,8 @@ def _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim):
     utils_motif.validate_motif_basic(subunit_motif_stack)
     M = subunit_motif_stack.shape[1]
     totals = np.sum(np.abs(subunit_motif_stack), axis=2)  # (F, M)
-    included = totals > threshold * np.sum(totals, axis=1, keepdims=True)  # (F, M)
+    # (F, M): A position at the threshold, up to rounding, is kept (positions of equal importance, at 1/M, are all kept)
+    included = totals > threshold * np.sum(totals, axis=1, keepdims=True) * (1 - 1e-12)
     empty = ~included.any(axis=1)
     if empty.any():
         raise ValueError(f"Subunit {int(np.argmax(empty))} is trimmed away entirely (subunit_motif_trim={subunit_motif_trim!r})")
@@ -1074,7 +1077,9 @@ def run_modified_bellman_ford_alignment(
     Aligns a chain of fixed-length finger motifs against a CWM, in the order and orientation
     given: unlike run_modified_bellman_ford_composite(), fingers keep their length and are not
     reordered, reverse complemented individually, or repeated. Each alignment pass matches every
-    finger in one orientation (mbf_orient).
+    finger in one orientation (mbf_orient): "rev" aligns the whole chain reverse complemented,
+    whose finger f is finger F-1-f reverse complemented; the finger indices of the results
+    (actions, alignment tracks, aligned_motif_fs, mbf_scale_f) are then those of that chain.
 
     Every finger length, including 3 bp B1H zinc fingers, uses the generalized recurrence
     (calculate_modified_bellman_ford).
@@ -1277,7 +1282,8 @@ def _run_modified_bellman_ford(
         sim_stack_cp = cp.asarray(utils_motif.motif_4_to_8(subunit_motif_stack_norm)) # (F, M, 8)
         sim_windows_cp = cp.asarray(utils_motif.motif_4_to_8(target_motif_norm_unroll)) # (L-M+1, M, 8)
     sims_ff = compute_aligned_similarity(sim_stack_cp, sim_windows_cp) # (F, L-M+1)
-    sims_fr = compute_aligned_similarity(sim_stack_cp, sim_windows_cp[:, ::-1, ::-1]) # (F, L-M+1)
+    # Reverse: The whole chain reverse complemented (finger f: finger F-1-f, reverse complemented)
+    sims_fr = compute_aligned_similarity(sim_stack_cp[::-1, ::-1, ::-1], sim_windows_cp) # (F, L-M+1)
 
     ## Run Modified Bellman-Ford: Local
     (mbf_score, mbf_orient, mbf_actions, mbf_state, H_final, state_final, mbf_profile) = calculate_modified_bellman_ford(
@@ -1347,7 +1353,7 @@ def _run_modified_bellman_ford(
     else:
         (aligned_motif_fs, mbf_scale_f, mbf_align_f, mbf_align_l) = get_alignment_modified_bellman_ford(
             matrix_l=target_motif_norm,
-            matrix_f=subunit_motif_stack_norm,
+            matrix_f=subunit_motif_stack_norm if mbf_orient == "for" else subunit_motif_stack_norm[::-1, ::-1, ::-1],
             scale_factor=target_motif_norm_unroll_importance,
             mbf_actions=mbf_actions,
         )
@@ -1360,6 +1366,7 @@ def _run_modified_bellman_ford(
                 [utils_motif.pad_motif(aligned_motif_fs_collapse[np.newaxis, :, :], max_len), utils_motif.pad_motif(target_motif[np.newaxis, :, :], max_len)],
                 [(0, 1)],
             )[0]
+        sim_score = float(np.asarray(sim_score).reshape(-1)[0])  # A float, not a (1, 1) array
 
     outputs = (mbf_score, sim_score, aligned_motif_fs, mbf_orient, mbf_align_f, mbf_align_l, mbf_scale_f, mbf_actions, H_final, state_final)
     return outputs + (mbf_profile,) if return_match_profile else outputs
