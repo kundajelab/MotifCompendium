@@ -1067,8 +1067,12 @@ class Encode_CompositeArgs:
     bellman_logo_col: str = "bellman_composite_logo"
 
     # utils_composite.run_modified_bellman_ford_composite() at its defaults since 3acaa1f (v27; v26 and before:
-    # sim threshold 0.5, overlap penalty 1.0, match count penalty 0.1, the old score)
-    bellman_sim_min_threshold: float = 0.0
+    # sim threshold 0.5, overlap penalty 1.0, match count penalty 0.1, the old score), but the similarity thresholds:
+    # bellman_sim_min_threshold: the decomposition that calls the composites (assign_mbf_composites(); user,
+    # 2026-11-09: 0.5, as v26; v27/v28: 0.0); subunit_sim_min_threshold: the core + flank subunits of each composite
+    # (identify_composites(): 0.0, every placement)
+    bellman_sim_min_threshold: float = 0.5
+    subunit_sim_min_threshold: float = 0.0
     bellman_subunit_motif_trim: bool = True  # Trim each reference subunit (as logo_trimming: True = 1/M)
     bellman_overlap_penalty_fraction: float = 0.0  # Of the incoming subunit's own match score where earlier subunits cover it (0: no penalty)
     bellman_match_count_max: int = 2
