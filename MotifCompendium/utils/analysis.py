@@ -395,6 +395,7 @@ def export_compendium_meme(
     save_loc: str,
     name_col: str = "name",
     trim_importance: float | int | None = 0,
+    probabilities: bool = False,
 ) -> None:
     """Exports MotifCompendium in the MEME file format.
 
@@ -405,6 +406,10 @@ def export_compendium_meme(
         mc: The MotifCompendium to export.
         name_col: The column in the MotifCompendium to name the motifs by.
         save_loc: The location to save the MEME file to.
+        probabilities: If True, write letter probabilities, as MEME-suite tools (Tomtom, FIMO)
+          expect: the absolute motif, normalized at each position (an all-zero position is
+          uniform). If False, the motif values as they are (signed CWMs), which load_pfm()
+          reads back unchanged.
 
     Notes:
         Assumes that there is a "num_seqlets" column in the MotifCompendium.
@@ -430,6 +435,12 @@ def export_compendium_meme(
             if motif is None:  # Entire motif trimmed (e.g. all-zero motif)
                 warnings.warn(f"Skipping motif {name} in MEME export: nothing left after trimming.")
                 continue
+            if probabilities:  # |motif| normalized at each position; all-zero positions uniform
+                motif = np.abs(motif)
+                position_totals = np.sum(motif, axis=1, keepdims=True)
+                motif = np.divide(
+                    motif, position_totals, out=np.full_like(motif, 0.25), where=position_totals > 0
+                )
             # Write motif
             f.write(f"\nMOTIF {name}\n")
             motif_size_line = f"letter-probability matrix: alength= {motif.shape[1]} w= {motif.shape[0]}"
