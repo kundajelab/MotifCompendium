@@ -481,9 +481,12 @@ def _load_meme_file_meme_format(
             if (not active_pfm) or (looking_for_motif_info and x.startswith("MOTIF")):
                 if x.startswith("MOTIF"):
                     active_pfm = True
-                    current_pfm_name = x.split()[
-                        -1
-                    ]  # MEME ALLOWS FOR ALTERNATE NAMES IN [2]
+                    # MOTIF identifier [alternate name]: the alternate name if it extends
+                    #   the identifier, else identifier.alternate (identifier alone if none)
+                    motif_tokens = x.split()
+                    current_pfm_name = motif_tokens[-1]
+                    if len(motif_tokens) > 2 and not motif_tokens[-1].startswith(motif_tokens[1]):
+                        current_pfm_name = f"{motif_tokens[1]}.{motif_tokens[-1]}"
                     looking_for_motif_info = True
             else:
                 if looking_for_motif_info:

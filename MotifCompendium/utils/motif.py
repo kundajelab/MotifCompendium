@@ -33,6 +33,12 @@ def single_or_many_motifs(func):
     return wrapper
 
 
+# Metrics whose result for a motif depends, in the last bits, on how many motifs are
+#   computed together (numpy sums their non-contiguous matmul/boolean-index intermediates
+#   in a stack-size dependent order). With trimming, they are computed one motif at a time.
+_PER_MOTIF_TRIMMED_METRICS = ("calculate_copair_entropy", "calculate_dinucleotide_entropy")
+
+
 def calculate_metrics(func):
     """Decorator to handle trimming and serial execution of motif metrics.
 
@@ -44,8 +50,9 @@ def calculate_metrics(func):
 
     @functools.wraps(func)
     def wrapper(motifs: np.ndarray, 
+            *args,
             trim_importance: float | int | None = None,
-            *args, **kwargs
+            **kwargs
         ):
         validate_motif_basic(motifs)
         if motifs.ndim not in (2, 3):
@@ -60,18 +67,35 @@ def calculate_metrics(func):
         if single:
             motifs = np.expand_dims(motifs, axis=0)  # (1, L, 4)
 
-        # Trim, normalize, and serialize (untrimmed if nothing is above the threshold)
-        trimmed = [
-            trim_motif(motif=motifs[i], importance=trim_importance)
-            for i in range(motifs.shape[0])
-        ]
-        results = np.stack([
-            decorated(
-                l1_norm_motif(
-                    motifs[i] if trimmed[i] is None else trimmed[i]
-                ), *args, **kwargs)
-            for i in range(motifs.shape[0])
-        ], axis=0)
+        # Trim every motif as trim_motif() does (untrimmed if nothing is above the
+        #   threshold), then normalize and compute all motifs of a trimmed length at once
+        if not (isinstance(trim_importance, (int, float)) and 0 <= trim_importance <= 1):
+            raise ValueError("importance must be a number in [0, 1].")
+        N, L, _ = motifs.shape
+        if N == 0:
+            raise ValueError("need at least one array to stack")  # As before, for no motifs
+        per_position_totals = np.sum(np.abs(motifs), axis=2)  # (N, L)
+        included_positions = per_position_totals > trim_importance * np.sum(
+            per_position_totals, axis=1, keepdims=True
+        )  # (N, L)
+        kept = included_positions.any(axis=1)
+        starts = np.where(kept, np.argmax(included_positions, axis=1), 0)
+        lengths = np.where(kept, L - np.argmax(included_positions[:, ::-1], axis=1), L) - starts
+        results = None
+        for length in np.unique(lengths):
+            idxs = np.flatnonzero(lengths == length)
+            trimmed = l1_norm_motif(
+                motifs[idxs[:, None], starts[idxs, None] + np.arange(length)]
+            )  # (n, length, 4)
+            if func.__name__ in _PER_MOTIF_TRIMMED_METRICS:
+                trimmed_results = np.stack([
+                    decorated(trimmed[j], *args, **kwargs) for j in range(trimmed.shape[0])
+                ], axis=0)
+            else:
+                trimmed_results = decorated(trimmed, *args, **kwargs)
+            if results is None:
+                results = np.empty(N, dtype=np.asarray(trimmed_results).dtype)
+            results[idxs] = trimmed_results
         return results[0] if single else results
 
     return wrapper
