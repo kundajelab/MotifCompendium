@@ -2491,7 +2491,7 @@ class MotifCompendium:
         max_submotifs: int = 1,
         label_unsigned: bool = True,
         save_images: bool = True,
-        logo_trimming: bool | float | int = 0,
+        logo_trimming: bool | float | int | None = None,
         logo_length: int | None = None,
         utf8_images: dict | None = None,
     ) -> None:
@@ -2537,10 +2537,11 @@ class MotifCompendium:
               trimmed at the flanks with a standard threshold of 1/L. If a number is
               provided, that number must be in [0, 1], and will define the trimming
               threshold. At a value of 0, only zero positions are trimmed and at a value
-              of 1, all positions would be trimmed.
+              of 1, all positions would be trimmed. If None, 0 (or False when logo_length is
+              given).
             logo_length: An int indicating the length of the motifs to be trimmed to, with the
               maximum importance. If None, no trimming is done. 
-            (Note: Cannot use logo_length and logo_trimming together.)
+            (Note: Cannot give both logo_length and logo_trimming.)
             utf8_images: A dict of utf8 images for each motif in reference_motifs, with keys
               "logo (fwd)" and "logo (rev)" for the forward and reverse complement logos.
               If saved_images is True and utf8_images is None, the logos will be generated
@@ -2557,6 +2558,8 @@ class MotifCompendium:
               - f"{save_col_prefix}_logo (fwd){i}": Forward logo of the matched motif
         """
         # Check arguments
+        if logo_trimming is None:  # Default: zero positions trimmed, unless a length is given
+            logo_trimming = 0 if logo_length is None else False
         if not (
             isinstance(max_submotifs, (int, np.integer))
             and (max_submotifs >= 1 or max_submotifs == -1)

@@ -655,7 +655,7 @@ def assign_label_from_pfms(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = 0,
+    logo_trimming: bool | float | int | None = None,
     logo_length: int | None = None,
 ) -> None:
     """Automatic labeling of motifs from a file containing PFMs.
@@ -698,10 +698,10 @@ def assign_label_from_pfms(
           the flanks with a standard threshold of 1/L. If a number is provided, that
           number must be in [0, 1], and will define the trimming threshold. At a value
           of 0, only zero positions are trimmed and at a value of 1, all positions would
-          be trimmed.
+          be trimmed. If None, 0 (or False when logo_length is given).
         logo_length: This argument is only relevant if save_images is True. An int or
           None indicating how the motif should be trimmed when plotting.
-        (Note: logo_trimming and logo_length cannot be used together.)
+        (Note: logo_trimming and logo_length cannot both be given.)
     """
     # Load PFM database, with same length as motifs
     pfm_motifs, pfm_names = utils_loader.load_pfm(
@@ -732,7 +732,7 @@ def assign_label_from_other_compendium(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = True,
+    logo_trimming: bool | float | int | None = None,
     logo_length: int | None = None,
 ) -> None:
     """Automatic labeling of motifs from another MotifCompendium.
@@ -778,10 +778,10 @@ def assign_label_from_other_compendium(
           the flanks with a standard threshold of 1/L. If a number is provided, that
           number must be in [0, 1], and will define the trimming threshold. At a value
           of 0, only zero positions are trimmed and at a value of 1, all positions would
-          be trimmed.
+          be trimmed. If None, True (or False when logo_length is given).
         logo_length: This argument is only relevant if save_images is True. An int or
           None indicating how the motif should be trimmed when plotting.
-        (Note: logo_trimming and logo_length cannot be used together.)
+        (Note: logo_trimming and logo_length cannot both be given.)
     """
     if not (
         isinstance(assign_to_mc, MotifCompendium)
@@ -796,6 +796,8 @@ def assign_label_from_other_compendium(
     else:
         raise KeyError(f"{from_label_col} not in other metadata.")
     reference_motifs = assign_from_mc.motifs
+    if logo_trimming is None:  # Default: trimmed at 1/L, unless a length is given
+        logo_trimming = True if logo_length is None else False
     # Check if forward logos in other MotifCompendium
     if save_images and all(
         logo in assign_from_mc.images() for logo in ["logo (fwd)", "logo (rev)"]
