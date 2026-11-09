@@ -564,7 +564,10 @@ def motif_to_string(
         )
         >= specificity
     )
-    meets_importance = per_position_totals >= importance
+    importance_threshold = importance * np.sum(per_position_totals, axis=1, keepdims=True)
+    meets_importance = (per_position_totals >= importance_threshold) | np.isclose(
+        per_position_totals, importance_threshold
+    )  # Relative to the motif's total, as trim_motif(); isclose for positions at exactly 1/L
     motif_to_str = meets_specificity * meets_importance
     assert (
         np.sum(motif_to_str, axis=2) <= 1
