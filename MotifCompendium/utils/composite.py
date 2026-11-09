@@ -240,50 +240,55 @@ def run_modified_bellman_ford_composite(
     sim = np.zeros((len(cand_motif), num_starts))
     energy = np.zeros((len(cand_motif), num_starts))
     valid = np.zeros((len(cand_motif), num_starts), dtype=bool)
-    # masked: prefix[c, l, j], the summed <motif, candidate> of the first j positions of candidate c at l (sums to b)
-    prefix = np.zeros((len(cand_motif), num_starts, int(cand_len.max()) + 1)) if masked else None
+    windows_sim_by_length = {}
     for m, cands, stack_m, stack_m_gpu in candidates.by_length:  # The candidates of length m, in the similarity space
         windows = _unroll_motif(target_norm, m, np)  # (L+2M-1-m, m, D)
         windows_sim = windows if label_unsigned else utils_motif.motif_4_to_8(windows)  # Signed: 8 channels
         sim[cands, :len(windows)] = compute_aligned_similarity(stack_m_gpu, cp.asarray(windows_sim))
         energy[cands, :len(windows)] = (windows * windows).sum(axis=(1, 2))[None, :]
         valid[cands, :len(windows)] = True
-        if masked:  # Per position, in the similarity space: (cands, windows, m)
-            per_position = np.einsum("cxd,lxd->clx", stack_m, windows_sim)
-            prefix[cands[:, None], np.arange(len(windows))[None, :], 1:m + 1] = np.cumsum(per_position, axis=2)
-            prefix[cands[:, None], np.arange(len(windows))[None, :], m + 1:] = prefix[cands, :len(windows), m:m + 1]
+        windows_sim_by_length[m] = windows_sim
     matchable = valid & (energy > 0) & (sim > sim_threshold)  # Not a window of padding only (sim 0)
     pairs_c, pairs_l = np.nonzero(matchable)  # (K,), (K,): The matchable placements
     proj = np.sqrt(energy[pairs_c, pairs_l]) * np.maximum(sim[pairs_c, pairs_l], 0.0)  # (K,): b = |w| * cosine
     ends = pairs_l + cand_len[pairs_c]  # (K,)
     groups = None if subunit_groups is None else subunit_groups[cand_subunit[pairs_c]]  # (K,): Group of each placement
 
+    ## Overlap costs: cost[k, j], the cost of placement k when earlier subunits cover its first j positions (None: no
+    ## penalty): p * b_k * its <motif, candidate> summed over those positions (the masked penalty), plus position_cost * j
+    covered = np.arange(int(cand_len.max()) + 1)  # j
+    cost = None
+    if masked or position_cost > 0:
+        cost = np.zeros((len(proj), len(covered)))
+        if masked:
+            prefix = np.zeros((len(proj), len(covered)))  # (K, max(cand_len)+1): Running <motif, candidate>, by position
+            for m, cands, stack_m, _ in candidates.by_length:  # In the similarity space
+                sel = np.flatnonzero(cand_len[pairs_c] == m)
+                if len(sel):
+                    per_position = np.einsum("kxd,kxd->kx", stack_m[np.searchsorted(cands, pairs_c[sel])],
+                                             windows_sim_by_length[m][pairs_l[sel]])  # (K_m, m)
+                    prefix[sel, 1:m + 1] = np.cumsum(per_position, axis=1)
+                    prefix[sel, m + 1:] = prefix[sel, m:m + 1]
+            cost = overlap_penalty_fraction * proj[:, None] * prefix
+        if position_cost > 0:
+            cost = cost + position_cost * covered  # (K, max(cand_len)+1)
+
     ## Align: The best alignment with each number of matches, as squared scores (explained energy)
     position_energy = (target_norm * target_norm).sum(axis=1)  # (L+2M-2,), sums to 1
-    covered = np.arange(int(cand_len.max()) + 1)  # j, the number of a candidate's first positions earlier ones cover
     if collapse == "none":
-        # Each candidate charged for what any earlier subunit covers (their windows' union, up to the furthest end): an
-        # overlap of j positions costs p * b * prefix[..., j] (b the candidate's projection), plus position_cost * j
-        costs = np.zeros((1, 1, len(covered)))
-        if masked:
-            costs = overlap_penalty_fraction * (np.sqrt(energy) * np.maximum(sim, 0.0))[:, :, None] * prefix
-        if position_cost > 0:
-            costs = costs + position_cost * covered
-        costs = np.broadcast_to(costs, (len(cand_motif), num_starts, len(covered)))  # (C, S, max(cand_len)+1)
-        explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, costs, match_count_max)
+        # Each candidate charged for what any earlier subunit covers (their windows' union, up to the furthest end)
+        cost_rows = np.zeros(matchable.shape, dtype=int)  # The row of cost of each placement (no penalty: zeros)
+        if cost is not None:
+            cost_rows[pairs_c, pairs_l] = np.arange(len(pairs_c))
+        explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len,
+                                                  cost if cost is not None else np.zeros((1, len(covered))),
+                                                  match_count_max, cost_rows=cost_rows)
         index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
         best = {N: ([index[m] for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
     else:
         explained = np.full(match_count_max + 1, -np.inf)
         explained[0] = 0.0
         best = {0: ([], 1.0)}  # N: (placements, least-squares weight of the collapsed alignment)
-        # cost[k, j]: The overlap cost of placement k when earlier ones cover its first j positions (None: no overlap
-        # penalty): p * b_k * prefix (masked), plus position_cost * j
-        cost = None
-        if masked or position_cost > 0:
-            cost = overlap_penalty_fraction * proj[:, None] * prefix[pairs_c, pairs_l] if masked else np.zeros((len(proj), len(covered)))
-            if position_cost > 0:
-                cost = cost + position_cost * covered  # (K, max(cand_len)+1)
         if len(proj):
             k1 = int(np.argmax(proj))
             explained[1], best[1] = proj[k1] ** 2, ([k1], 1.0)
@@ -300,10 +305,10 @@ def run_modified_bellman_ford_composite(
                 explained[2], best[2] = value, (pair, scale)
         if len(proj) and match_count_max >= 3 and 2 in best:  # sum_norm, 3 or more: exactly (see _best_collapsed_set())
             # Lower bounds: The best sets without overlaps (the chain DP, overlaps forbidden), and the seed + 1
-            no_overlap = np.full((len(cand_motif), num_starts, int(cand_len.max()) + 1), np.inf)
-            no_overlap[:, :, 0] = 0.0
+            no_overlap = np.full((1, len(covered)), np.inf)  # Every placement: no position may be covered
+            no_overlap[0, 0] = 0.0
             disjoint, disjoint_trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, no_overlap,
-                                                              match_count_max)
+                                                              match_count_max, cost_rows=np.zeros(matchable.shape, dtype=int))
             index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
 
             def member_cost(E_before, b):  # The overlap penalty of placements b, the earlier members reaching E_before
@@ -525,27 +530,30 @@ def _first_running_max(values):
     return running, np.maximum.accumulate(np.where(new, np.arange(len(values)), 0))
 
 
-def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max_count):
+def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max_count, cost_rows=None):
     """
     Best chain of candidates with exactly N matches, for every N, exactly, when an incoming candidate
     is charged for the positions any earlier candidate covers (the overlap penalty and match_pos_penalty;
-    an infinite cost forbids overlaps). Starts
-    strictly increase, so to the right of a candidate's start l the earlier windows cover exactly
-    [l, E), E the furthest end so far: the chain DP runs over states (E, n). A candidate c at l,
-    ending at t, after a chain reaching E costs overlap_costs[c, l, min(E, t) - l] (nothing if
-    E <= l), and the chain then reaches max(E, t):
+    an infinite cost forbids overlaps). Starts strictly increase, so to the right of a candidate's start l
+    the earlier windows cover exactly [l, E), E the furthest end so far: the chain DP runs over states
+    (E, n). A candidate c at l, ending at t, after a chain reaching E costs its overlap cost at
+    j = min(E, t) - l covered positions (nothing if E <= l), and the chain then reaches max(E, t):
         E <= l: no overlap - a running maximum over E; the chain reaches t
         l < E <= t: its first E - l positions charged; the chain reaches t
         E > t: covered, all its positions charged; the chain still reaches E (each E apart)
-    Each chain records the chain before it when it is made, for the traceback.
+    The chains of a start are offered at once, against the chains of earlier starts: each state keeps
+    the first best (as offered in order: n, then the three cases). Each chain kept is a record (its last
+    candidate and the record before it), for the traceback.
 
     Arguments:
         match_scores: Match score of each candidate at each start - np.array (C, S)
         matchable: Similarity above sim_threshold - np.array of bool (C, S)
         cand_len: Length of each candidate - np.array (C,) of int
         overlap_costs: Cost of an overlap of the first j positions of each candidate at each start
-            - np.array (C, S, >= max(cand_len)+1)
+            - np.array (C, S, >= max(cand_len)+1); with cost_rows, a table of rows - np.array (R, >= max(cand_len)+1)
         max_count: Most matches (None: no limit) - int or None
+        cost_rows: Row of overlap_costs of each candidate at each start (None: overlap_costs by
+            candidate and start) - np.array (C, S) of int, or None
     Returns:
         mbf_profile: Best score with exactly N matches, by N (0: the empty alignment; -inf:
             impossible) - np.array
@@ -559,8 +567,9 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
     ends = pairs_l + cand_len[pairs_c]
     P = S + 1 + int(cand_len.max())
     best = np.full((P, num_n + 1), -np.inf)  # (P, num_n+1): Best chain by the furthest end it reaches, and n
-    best_node = {}  # (E, n) -> (k, E): Its last candidate (pair index) and state
-    link = {}  # (k, n, E) -> (k, E) of the chain before it (None for n = 1)
+    best_record = np.full((P, num_n + 1), -1)  # Its record
+    record_k, record_before = [], []  # By record (in blocks): its last candidate (pair index), the record before it
+    num_records = 0
     order = np.argsort(pairs_l, kind="stable")
     bounds = np.searchsorted(pairs_l[order], starts)
     Es = np.arange(P)
@@ -570,11 +579,12 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
         scores = match_scores[pairs_c[ks], l]
         lens = t - l
         J = int(lens.max())
-        cost = overlap_costs[pairs_c[ks], l]  # (K_l, >= J+1)
+        cost = (overlap_costs[pairs_c[ks], l] if cost_rows is None
+                else overlap_costs[cost_rows[pairs_c[ks], l]])  # (K_l, >= J+1)
         cost_full = cost[np.arange(len(ks)), lens]  # (K_l,): Covered
-        updates = [(1, t, scores, ks, np.full(len(ks), -1))]  # (n, E reached, value, candidate, E before)
+        offers = [(np.ones(len(ks), dtype=int), t, scores, ks, np.full(len(ks), -1))]  # (n, E reached, value, candidate, E before)
         for n in range(2, num_n + 1):
-            prior = best[:, n - 1]  # (P,): Chains with an earlier start only (updates at l come after)
+            prior = best[:, n - 1]  # (P,): Chains with an earlier start only (this start's are offered after)
             pre_max, pre_arg = _first_running_max(prior)
             a_val, a_from = np.full(len(ks), pre_max[l]), np.full(len(ks), pre_arg[l])  # E <= l
             inner = np.where(np.arange(1, J + 1)[None, :] <= lens[:, None],
@@ -584,21 +594,29 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
             pick = b_val > a_val  # Ties: no overlap first
             val_t, from_t = np.where(pick, b_val, a_val), np.where(pick, b_from, a_from)
             ok = np.isfinite(val_t)
-            updates.append((n, t[ok], (val_t + scores)[ok], ks[ok], from_t[ok]))
+            offers.append((np.full(int(ok.sum()), n), t[ok], (val_t + scores)[ok], ks[ok], from_t[ok]))
             cov = np.where(Es[None, :] > t[:, None], prior[None, :] - cost_full[:, None] + scores[:, None], -np.inf)  # (K_l, P)
             k_best = cov.argmax(axis=0)  # (P,): The best candidate covered by a chain reaching each E
             v_best = cov[k_best, Es]
             okE = np.isfinite(v_best)
-            updates.append((n, Es[okE], v_best[okE], ks[k_best[okE]], Es[okE]))
-        new = []
-        for n, E, v, k, fr in updates:  # The chain before each, as best holds it now (earlier starts only)
-            for e_, v_, k_, f_ in zip(E.tolist(), v.tolist(), k.tolist(), fr.tolist()):
-                if v_ > best[e_, n]:
-                    new.append((n, e_, v_, k_, best_node[(f_, n - 1)] if n > 1 else None))
-        for n, e_, v_, k_, before in new:
-            if v_ > best[e_, n]:
-                best[e_, n], best_node[(e_, n)] = v_, (k_, e_)
-                link[(k_, n, e_)] = before
+            offers.append((np.full(int(okE.sum()), n), Es[okE], v_best[okE], ks[k_best[okE]], Es[okE]))
+        n_o, e_o, v_o, k_o, from_o = (np.concatenate(x) for x in zip(*offers))
+        better = np.flatnonzero(v_o > best[e_o, n_o])  # Than the chains of earlier starts
+        if len(better) == 0:
+            continue
+        key = e_o[better] * (num_n + 1) + n_o[better]
+        o = np.lexsort((better, -v_o[better], key))  # By state, the best first, then as offered
+        first = np.ones(len(o), dtype=bool)
+        first[1:] = key[o][1:] != key[o][:-1]
+        win = better[o[first]]  # The first best offer of each state
+        before = np.where(n_o[win] > 1, best_record[np.maximum(from_o[win], 0), np.maximum(n_o[win] - 1, 0)], -1)
+        best[e_o[win], n_o[win]] = v_o[win]
+        best_record[e_o[win], n_o[win]] = num_records + np.arange(len(win))
+        record_k.append(k_o[win])
+        record_before.append(before)
+        num_records += len(win)
+    record_k = np.concatenate(record_k) if record_k else np.zeros(0, dtype=int)
+    record_before = np.concatenate(record_before) if record_before else np.zeros(0, dtype=int)
 
     mbf_profile = np.full(num_n + 1, -np.inf)
     mbf_profile[0] = 0.0
@@ -606,14 +624,14 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
     for n in range(1, num_n + 1):
         if np.isfinite(best[:, n]).any():
             e = int(best[:, n].argmax())
-            found[n], mbf_profile[n] = best_node[(e, n)], best[e, n]
+            found[n], mbf_profile[n] = int(best_record[e, n]), best[e, n]
 
     def trace(n):
-        chain, node = [], found[n] if n > 0 else None
+        chain, r = [], found[n] if n > 0 else None
         while n > 0:
-            k, e = node
+            k = int(record_k[r])
             chain.append((int(pairs_c[k]), int(pairs_l[k])))
-            node, n = link[(k, n, e)], n - 1
+            r, n = int(record_before[r]), n - 1
         return chain[::-1]
     return mbf_profile, trace
 
@@ -1669,8 +1687,11 @@ def _offer(best, target, candidate, candidate_move, candidate_source):
     '''Takes a candidate for the target states where it is strictly better (earlier candidates win ties).'''
     value, parts, move, source = best
     candidate_value = _state_value(candidate)
-    better = candidate_value > value[target]
-    value[target] = np.where(better, candidate_value, value[target])
+    current = value[target]
+    better = candidate_value > current
+    if not better.any():
+        return
+    value[target] = np.where(better, candidate_value, current)
     parts[target] = np.where(better[..., None], candidate, parts[target])
     move[target] = np.where(better, candidate_move, move[target])
     source[target] = np.where(better, candidate_source, source[target])
@@ -1811,12 +1832,48 @@ def _fill_modified_bellman_ford(space, match_scores, matchable, initial_state, a
         if free_down and not matchable[f].any():
             parts[f + 1] = parts[f]
             continue
-        row = _row_candidates(space, parts, f + 1, M, M + L_M_1, match_scores[f], matchable[f])
-        for l in range(L_M_1):
-            best = _cell_candidates(space, parts, f + 1, l + M, match_scores[f, l], matchable[f, l],
-                                    allow_start, [x[l] for x in row])
-            parts[f + 1, l + M] = best[1]
+        value = _row_candidates(space, parts, f + 1, M, M + L_M_1, match_scores[f], matchable[f])[0]
+        parts[f + 1, M:M + L_M_1, ..., 0] = _complete_row(space, value, parts[f + 1, M - 1, ..., 0], match_scores[f],
+                                                          matchable[f], allow_start)
     return parts
+
+
+def _complete_row(space, value, left, match_scores, matchable, allow_start):
+    '''
+    The score H of every state of the DP cells of a row (columns M .. M+L-M), from their diagonal
+    and down candidates (value: see _row_candidates()) and the cell left of the row (left): with
+    the right moves and the starts of _cell_candidates(), for the whole row at once. A cell's H is
+    the maximum over its candidates, so the order they are taken in (the tie-break of moves, which
+    the traceback recomputes with _cell_candidates()) does not change it, and each H is computed
+    with the same operations as cell by cell: the right move is a running maximum (L_skip -1, or
+    untracked), a shift by one cell (L_skip + 1), and, for L_skip M+1 or more, skip_l2 added per
+    position, cell by cell.
+
+    Arguments:
+        space: DP states - see _state_space()
+        value: Best diagonal or down candidate of each state, by cell - np.array (L-M+1, *space.shape)
+        left: H of the cell left of the row (the initial state) - np.array (space.shape)
+        match_scores, matchable: Of the row's cells - np.array (L-M+1,)
+        allow_start: Local alignment - bool
+    Returns:
+        H - np.array (L-M+1, *space.shape)
+    '''
+    M = space.M
+    H = value.copy()
+    if allow_start:  # Start: A new local alignment at a match
+        n_1 = 1 if space.shape[2] > 1 else 0
+        H[:, space.d0, 0, n_1] = np.maximum(H[:, space.d0, 0, n_1], np.where(matchable, match_scores, -np.inf))
+    if space.shape[0] == 1:  # L_skip untracked: The right move keeps the state
+        return np.maximum.accumulate(np.concatenate([left[None], H]), axis=0)[1:]
+    H[:, 0] = np.maximum.accumulate(np.concatenate([left[None, 0], H[:, 0]]), axis=0)[1:]  # No match yet: stays
+    for d in range(2, M + 2):  # L_skip + 1, from the cell to the left (complete)
+        H[:, d] = np.maximum(H[:, d], np.concatenate([left[None, d - 1], H[:-1, d - 1]]))
+    entering = np.maximum(H[:, M + 2], np.concatenate([left[None, M + 1], H[:-1, M + 1]]))  # L_skip M+1 or more
+    current = left[M + 2]
+    for j in range(len(H)):  # Staying: The next gap grows by 1 bp (skip_l2), position by position
+        current = np.maximum(entering[j], current + space.skip_l2)
+        H[j, M + 2] = current
+    return H
 
 
 def _best_cell(score, local, finger_length, F, L_M_1):
