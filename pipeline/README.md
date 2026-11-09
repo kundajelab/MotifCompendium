@@ -388,7 +388,10 @@ encode/src launchers pass it); the later stages read the `_all` and `_filtered`
 ones. The encodecluster level (C5) is `encode/mc/motifcompendium_encode_filtered.mc`
 (no `_all`; `motifcompendium_encode.mc` until 2026-11-09); its removed compendium,
 `encode/mc/motifcompendium_encode_removed.mc` (+ HTML, MEME, metadata TSV;
-`--save-all`), holds the combine's filtered crossclusters it leaves out.
+`--save-all`), holds the combine's filtered crossclusters it leaves out. C5 is ordered as the
+crossclusters (pos before neg, then by seqlets, descending): its singles, then its
+composites (since 2026-11-09; before, the composites were in merge order); the
+removed compendium likewise, by flag type.
 
 Each stage writes some combination of `mc/`, `html/`, `export/`, `metadata/`,
 and `logs/`. Every stage records arguments/configuration in

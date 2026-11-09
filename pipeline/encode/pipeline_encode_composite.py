@@ -158,11 +158,34 @@ def align_columns(mcs):
                 mc.set_images(image_name=image_col, images=[None] * len(mc))
 
 
+def _combine_order(metadata, group):
+    """
+    Rows in the order the combine (pipeline_encode.py) sorts its crossclusters: by posneg (pos first), then
+    num_seqlets, both descending, within each group (group: one key per row, ascending, e.g. single before composite;
+    ties keep the given order). A merged composite of both signs (posneg "pos,neg") is with the negative ones, as its
+    name ("_neg_").
+
+    Returns:
+        order: Row positions - list of int
+    """
+    keys = pd.DataFrame({
+        "group": np.asarray(group),
+        "pos": (metadata[MetadataCols.posneg_col].astype(str) == "pos").to_numpy(),
+        "num_seqlets": pd.to_numeric(metadata[MetadataCols.num_seqlet_col], errors="coerce").to_numpy(),
+        "row": np.arange(len(metadata)),
+    })
+    keys = keys.sort_values(["group", "pos", "num_seqlets", "row"], ascending=[True, False, False, True],
+                            na_position="last")
+    return keys["row"].astype(int).tolist()
+
+
 def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_nosynergy,
                             mcid_prefix, safe):
     """
-    The encodecluster level (C5): the C5 clusters of mc_encode (the singles and the merged composites), numbered as
-    a clustering (source_cluster 0..N-1, in mc_encode's order), with C5 MCIDs (mcid_prefix + number), named as the
+    The encodecluster level (C5): the C5 clusters of mc_encode (the singles and the merged composites), ordered as the
+    combine orders its crossclusters (the singles, then the composites, each by posneg, pos first, then num_seqlets,
+    descending: _combine_order()), numbered as a clustering in that order (source_cluster 0..N-1), with C5 MCIDs
+    (mcid_prefix + number), named as the
     combine names its crossclusters ({prename}_{counter}; simple name: prename). The crossclusters of the combine (C4)
     in no encodecluster are its removed ones (mc_crosscluster_removed) and its filtered ones left out of C5 (the
     no-synergy composites, else the composites without subunits: the level's removed compendium,
@@ -183,6 +206,10 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     for mc_i in (mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed):
         mc_i.metadata.drop(columns=[encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
                                     VisualizeArgs.encodecluster_flag_col], errors="ignore", inplace=True)
+
+    # Order: the singles (already the combine's order), then the composites, each by posneg, then num_seqlets
+    is_composite = mc_encode[MetadataCols.composite_col].astype(str).str.lower().isin(["true", "1", "1.0"]).to_numpy()
+    mc_encode = mc_encode[_combine_order(mc_encode.metadata, is_composite.astype(int))]
 
     # C4 crossclusters of each C5 one: a composite's are its members' MCIDs; a single is its own C4 crosscluster,
     # found by its name (its MCID is the C5 one by now)
@@ -277,7 +304,8 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     final_encode_compendium() leaves out (its membership: flag types no-synergy and composite-unannotated), as the
     level's removed clusters: the no-synergy composites as they were merged (the rows of mc_encode_composite_nosynergy
     holding them, with their ISM evidence; their C4 MCIDs in CompositeArgs.duplicate_members_col), then the
-    composites without subunits (their C4 rows). As a combine names its removed crossclusters: flag_remove True, flag
+    composites without subunits (their C4 rows), each by posneg, then num_seqlets, descending (_combine_order()).
+    As a combine names its removed crossclusters: flag_remove True, flag
     type and prename (and simple name) the flag type, name {flag type}_{counter}, confidence flagged; numbered
     (source_cluster) and with C5 MCIDs after the encodeclusters (mc_encodecluster). The membership is not changed
     (the left-out crossclusters keep no encodecluster); the label columns stay the composites'.
@@ -337,6 +365,11 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     mc_removed = MotifCompendium.combine([mc_i for _, mc_i in parts], safe=safe) if len(parts) > 1 else parts[0][1]
     mc_removed.metadata.drop(columns=[VisualizeArgs.encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
                                       VisualizeArgs.encodecluster_flag_col], errors="ignore", inplace=True)
+    # Order: by flag type (as parts), then posneg, then num_seqlets
+    part_of = [k for k, (_, mc_i) in enumerate(parts) for _ in range(len(mc_i))]
+    order = _combine_order(mc_removed.metadata, part_of)
+    mc_removed = mc_removed[order]
+    flag_types = [flag_types[k] for k in order]
 
     # As the level's removed clusters: flagged, numbered after the encodeclusters, named by their flag type
     mc_removed[flag_col] = True
