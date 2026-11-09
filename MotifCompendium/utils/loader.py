@@ -222,22 +222,10 @@ def load_modisco(
                         seqlet_counts.append(seqlets.shape[0])
                         posnegs.append(pattern_posneg)
                         avgdist_summits.append(
-                            np.median(
-                                np.abs(
-                                    f[pattern_type][pattern][subpattern]["seqlets"][
-                                        "start"
-                                    ][
-                                        :
-                                    ]  # Start position
-                                    - (
-                                        modisco_region_width // 2
-                                    )  # Modisco region half-width
-                                    + np.unravel_index(
-                                        np.abs(motif_sim).argmax(), motif_sim.shape
-                                    )[
-                                        0
-                                    ]  # Motif peak
-                                )
+                            _median_peak_distance(
+                                f[pattern_type][pattern][subpattern]["seqlets"],
+                                motif_sim,
+                                modisco_region_width,
                             )
                         )
                 # Main patterns
@@ -250,20 +238,10 @@ def load_modisco(
                     seqlet_counts.append(seqlets.shape[0])
                     posnegs.append(pattern_posneg)
                     avgdist_summits.append(
-                        np.median(
-                            np.abs(
-                                f[pattern_type][pattern]["seqlets"]["start"][
-                                    :
-                                ]  # Start position
-                                - (
-                                    modisco_region_width // 2
-                                )  # Modisco region half-width
-                                + np.unravel_index(
-                                    np.abs(motif_sim).argmax(), motif_sim.shape
-                                )[
-                                    0
-                                ]  # Motif peak
-                            )
+                        _median_peak_distance(
+                            f[pattern_type][pattern]["seqlets"],
+                            motif_sim,
+                            modisco_region_width,
                         )
                     )
     motifs = np.stack(motifs, axis=0)
@@ -382,6 +360,21 @@ def load_pfm(
 #####################
 # PRIVATE FUNCTIONS #
 #####################
+def _median_peak_distance(
+    seqlets: h5py.Group, motif_sim: np.ndarray, modisco_region_width: int
+) -> float:
+    """Median distance of the motif peak from the Modisco region center, over seqlets.
+
+    Seqlets are stored oriented, so for a reverse complement seqlet the motif peak at
+      index p lies at position end - 1 - p of the region, not start + p.
+    """
+    peak = np.unravel_index(np.abs(motif_sim).argmax(), motif_sim.shape)[0]  # Motif peak
+    peak_pos = seqlets["start"][:] + peak
+    if "is_revcomp" in seqlets:
+        peak_pos = np.where(seqlets["is_revcomp"][:], seqlets["end"][:] - 1 - peak, peak_pos)
+    return np.median(np.abs(peak_pos - (modisco_region_width // 2)))  # Modisco region half-width
+
+
 def _sequence_importance_from_seqlets(seqlets: np.ndarray, ic: bool) -> np.ndarray:
     """Compute a sequence importance matrix representation of a motif from seqlets.
 
@@ -456,6 +449,14 @@ def _load_pfm_file_pfm_format(
                 active_pfm = True
                 current_pfm_name = x[1:]
                 current_pfm = {"A": [], "C": [], "G": [], "T": []}
+    # submit the last motif
+    if active_pfm and len(current_pfm["A"]) > 0:
+        current_pfm_np = pd.DataFrame(current_pfm).to_numpy()
+        if motif_length is not None:
+            current_pfm_np = utils_motif.resize_motif(current_pfm_np, motif_length)
+        longest_motif_length = max(longest_motif_length, current_pfm_np.shape[0])
+        pfms.append(current_pfm_np)
+        names.append(current_pfm_name)
     # Resize
     pfms = [utils_motif.pad_motif(x, longest_motif_length) for x in pfms]
     pfms = np.stack(pfms, axis=0)

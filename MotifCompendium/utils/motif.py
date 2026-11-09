@@ -612,7 +612,7 @@ def motif_posneg_sum(x: np.ndarray) -> str | list[str]:
 def motif_posneg_max(x: np.ndarray) -> str | list[str]:
     """Classifies each motif as being positive or negative based on max value."""
     validate_motif_stack_standard(x)
-    return ["pos" if np.max(m) > 0 else "neg" for m in np.sum(x, axis=(1, 2)) > 0]
+    return ["pos" if p else "neg" for p in np.max(x, axis=(1, 2)) >= -np.min(x, axis=(1, 2))]
 
 
 def compute_motif_scalar_projection(
@@ -712,9 +712,10 @@ def remove_motif_component(
         keepdims=True,
     )  # Project vector onto the main motif to match scale
     main_motifs_updated = main_motifs - scalar_projection * remove_motifs_aligned
+    motif_sign = np.where(np.sum(main_motifs, axis=(1, 2), keepdims=True) < 0, -1, 1)
     main_motifs_updated = np.clip(
-        main_motifs_updated, a_min=0, a_max=None
-    )  # Clip negative values
+        main_motifs_updated * motif_sign, a_min=0, a_max=None
+    ) * motif_sign  # Clip values of the opposite sign to the motif (negative values for positive motifs)
     return main_motifs_updated
 
 
@@ -1183,7 +1184,7 @@ def calculate_truncated(x: np.ndarray, threshold: float = 0.1) -> bool | np.ndar
     """
     max_pos = np.argmax(np.sum(np.abs(x), axis=2), axis=1)  # (N, )
     motif_length = x.shape[1]
-    return (max_pos < threshold * motif_length) | (max_pos > (1 - threshold) * motif_length)
+    return (max_pos < threshold * motif_length) | (motif_length - 1 - max_pos < threshold * motif_length)
 
 
 @calculate_metrics
@@ -1255,8 +1256,8 @@ def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
     """
     validate_motif_stack_standard(x)
 
-    max_positive = np.max(x, axis=(1, 2))        # (N,)
-    abs_min_negative = np.abs(np.min(x, axis=(1, 2)))       # (N,)
+    max_positive = np.maximum(np.max(x, axis=(1, 2)), 0)        # (N,)
+    abs_min_negative = np.maximum(-np.min(x, axis=(1, 2)), 0)       # (N,)
 
     pos_dominant = max_positive >= abs_min_negative
 
