@@ -1613,7 +1613,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
         mc=mc_crosscluster,
         name_col=MetadataCols.name_col,
         save_loc=paths.meme_crosscluster_path,
-        trim_importance=(1/(2*mc_crosscluster.motifs.shape[1])),
+        trim_importance=(1/(2*mc_crosscluster.motifs.shape[1])), probabilities=False,
     )
 
     os.makedirs(os.path.dirname(paths.meme_crosscluster_filtered_path), exist_ok=True)
@@ -1621,7 +1621,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
         mc=mc_crosscluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=paths.meme_crosscluster_filtered_path,
-        trim_importance=(1/(2*mc_crosscluster_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_crosscluster_filtered.motifs.shape[1])), probabilities=False,
     )
 
     if getattr(args, "save_all", False):
@@ -1630,7 +1630,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
             mc=mc_crosscluster_removed,
             name_col=MetadataCols.name_col,
             save_loc=paths.meme_crosscluster_removed_path,
-            trim_importance=(1/(2*mc_crosscluster_removed.motifs.shape[1])),
+            trim_importance=(1/(2*mc_crosscluster_removed.motifs.shape[1])), probabilities=False,
         )
 
     # Metadata TSV
@@ -1670,7 +1670,7 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
         mc=mc_level_flag,
         name_col=MetadataCols.name_col,
         save_loc=path,
-        trim_importance=(1/(2*mc_level_flag.motifs.shape[1])),
+        trim_importance=(1/(2*mc_level_flag.motifs.shape[1])), probabilities=False,
     )
     if args.verbose:
         logging.info(f'Saved at: {path}')
@@ -2157,7 +2157,7 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
         mc=mc_encodecluster,
         name_col=name_col,
         save_loc=cpaths.meme_encodecluster_filtered_path,
-        trim_importance=(1/(2*mc_encodecluster.motifs.shape[1])),
+        trim_importance=(1/(2*mc_encodecluster.motifs.shape[1])), probabilities=False,
     )
     mc_encodecluster.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(
         cpaths.metadata_encodecluster_filtered_path, sep="\t", index=False)
@@ -2187,7 +2187,7 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
             mc=mc_encodecluster_removed,
             name_col=name_col,
             save_loc=cpaths.meme_encodecluster_removed_path,
-            trim_importance=(1/(2*mc_encodecluster_removed.motifs.shape[1])),
+            trim_importance=(1/(2*mc_encodecluster_removed.motifs.shape[1])), probabilities=False,
         )
         mc_encodecluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(
             cpaths.metadata_encodecluster_removed_path, sep="\t", index=False)
