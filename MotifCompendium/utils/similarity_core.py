@@ -114,8 +114,9 @@ def _compute_similarity(motif_set_1, motif_set_2, xp):
     best_similarity = xp.full((N, M), -xp.inf, dtype=motif_set_1.dtype)
     best_alignments = xp.zeros((N, M), dtype=xp.int16)
     for h in shifts:
-        window_1 = motif_set_1[:, max(h, 0) : L + min(h, 0), :].reshape(N, -1)
-        window_2 = motif_set_2[:, max(-h, 0) : L - max(h, 0), :].reshape(M, -1)
+        width = (L - abs(h)) * K  # Explicit: reshape(-1) fails on an empty stack
+        window_1 = motif_set_1[:, max(h, 0) : L + min(h, 0), :].reshape(N, width)
+        window_2 = motif_set_2[:, max(-h, 0) : L - max(h, 0), :].reshape(M, width)
         sim_h = window_1 @ window_2.T  # (N, M)
         improved = sim_h > best_similarity
         xp.copyto(best_similarity, sim_h, where=improved)
