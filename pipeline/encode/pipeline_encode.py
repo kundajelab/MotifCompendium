@@ -1075,7 +1075,8 @@ def identify_composites(mc_crosscluster, mc_ref_direct_monomer, mc_ref_qc_cluste
     """
     The composites of mc_crosscluster (its filtered crossclusters), each with its two reference subunits placed by
     the modified Bellman-Ford (utils_composite.run_modified_bellman_ford_composite(), with the combine's Bellman
-    settings, CompositeArgs.bellman_*): the best pair of one reference motif of its core label and one of its flank
+    settings, CompositeArgs.bellman_*, but its similarity threshold CompositeArgs.subunit_sim_min_threshold): the best
+    pair of one reference motif of its core label and one of its flank
     label (subunit_groups; the same motif may be both, e.g. FOX::FOX). Per subunit (0: core, 1: flank): name,
     cluster, score (cosine to its window), orientation, start, end and motif string, as Bellman trims and places it
     (subunit_trim_spans(): no other trimming), and its logo; the spacing between the two; the pair's MotifCompendium
@@ -1135,7 +1136,7 @@ def identify_composites(mc_crosscluster, mc_ref_direct_monomer, mc_ref_qc_cluste
         (score_i, sim_score_i, aligned_i, idx_i, rc_i, h_i, _) = utils_composite.run_modified_bellman_ford_composite(
             target_motif=target_i,
             subunit_motif_stack=stack_i,
-            sim_threshold=CompositeArgs.bellman_sim_min_threshold,
+            sim_threshold=CompositeArgs.subunit_sim_min_threshold,
             overlap_penalty_fraction=CompositeArgs.bellman_overlap_penalty_fraction,
             match_count_max=2,
             match_count_penalty=CompositeArgs.bellman_match_count_penalty,
