@@ -21,7 +21,7 @@ composite/validate_composite_motifs.ipynb (after the ISM runs):
      the encodeclusters are named as pipeline_encode.py names its crossclusters ({prename}_{counter}). The
      composites left out are the level's removed compendium (--save-all; numbered and with C5 MCIDs after the
      encodeclusters, named by flag type as the combine names its removed crossclusters: no-synergy_0, ...).
-  4. Exported as a crosscluster level, in <composite-dir> (motifcompendium_encode: .mc, HTML, metadata TSV, MEME;
+  4. Exported as a crosscluster level, in <composite-dir> (motifcompendium_encode_filtered: .mc, HTML, metadata TSV, MEME;
      with --save-all motifcompendium_encode_removed, the same files; the membership), and (--update-constituents
      now; defer: later, --update-constituents only) added to the levels
      below, which keep their own names and flags: the crossclusters (C4) get their encodecluster's number, name
