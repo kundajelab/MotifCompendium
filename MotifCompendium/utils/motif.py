@@ -33,12 +33,6 @@ def single_or_many_motifs(func):
     return wrapper
 
 
-# Metrics whose result for a motif depends, in the last bits, on how many motifs are
-#   computed together (numpy sums their non-contiguous matmul/boolean-index intermediates
-#   in a stack-size dependent order). With trimming, they are computed one motif at a time.
-_PER_MOTIF_TRIMMED_METRICS = ("calculate_copair_entropy", "calculate_dinucleotide_entropy")
-
-
 def calculate_metrics(func):
     """Decorator to handle trimming and serial execution of motif metrics.
 
@@ -87,12 +81,7 @@ def calculate_metrics(func):
             trimmed = l1_norm_motif(
                 motifs[idxs[:, None], starts[idxs, None] + np.arange(length)]
             )  # (n, length, 4)
-            if func.__name__ in _PER_MOTIF_TRIMMED_METRICS:
-                trimmed_results = np.stack([
-                    decorated(trimmed[j], *args, **kwargs) for j in range(trimmed.shape[0])
-                ], axis=0)
-            else:
-                trimmed_results = decorated(trimmed, *args, **kwargs)
+            trimmed_results = decorated(trimmed, *args, **kwargs)
             if results is None:
                 results = np.empty(N, dtype=np.asarray(trimmed_results).dtype)
             results[idxs] = trimmed_results
