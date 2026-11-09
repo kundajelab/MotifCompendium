@@ -1076,7 +1076,9 @@ def run_modified_bellman_ford_alignment(
     Aligns a chain of fixed-length finger motifs against a CWM, in the order and orientation
     given: unlike run_modified_bellman_ford_composite(), fingers keep their length and are not
     reordered, reverse complemented individually, or repeated. Each alignment pass matches every
-    finger in one orientation (mbf_orient).
+    finger in one orientation (mbf_orient): "rev" aligns the whole chain reverse complemented,
+    whose finger f is finger F-1-f reverse complemented; the finger indices of the results
+    (actions, alignment tracks, aligned_motif_fs, mbf_scale_f) are then those of that chain.
 
     Every finger length, including 3 bp B1H zinc fingers, uses the generalized recurrence
     (calculate_modified_bellman_ford).
@@ -1279,7 +1281,8 @@ def _run_modified_bellman_ford(
         sim_stack_cp = cp.asarray(utils_motif.motif_4_to_8(subunit_motif_stack_norm)) # (F, M, 8)
         sim_windows_cp = cp.asarray(utils_motif.motif_4_to_8(target_motif_norm_unroll)) # (L-M+1, M, 8)
     sims_ff = compute_aligned_similarity(sim_stack_cp, sim_windows_cp) # (F, L-M+1)
-    sims_fr = compute_aligned_similarity(sim_stack_cp, sim_windows_cp[:, ::-1, ::-1]) # (F, L-M+1)
+    # Reverse: The whole chain reverse complemented (finger f: finger F-1-f, reverse complemented)
+    sims_fr = compute_aligned_similarity(sim_stack_cp[::-1, ::-1, ::-1], sim_windows_cp) # (F, L-M+1)
 
     ## Run Modified Bellman-Ford: Local
     (mbf_score, mbf_orient, mbf_actions, mbf_state, H_final, state_final, mbf_profile) = calculate_modified_bellman_ford(
@@ -1349,7 +1352,7 @@ def _run_modified_bellman_ford(
     else:
         (aligned_motif_fs, mbf_scale_f, mbf_align_f, mbf_align_l) = get_alignment_modified_bellman_ford(
             matrix_l=target_motif_norm,
-            matrix_f=subunit_motif_stack_norm,
+            matrix_f=subunit_motif_stack_norm if mbf_orient == "for" else subunit_motif_stack_norm[::-1, ::-1, ::-1],
             scale_factor=target_motif_norm_unroll_importance,
             mbf_actions=mbf_actions,
         )
