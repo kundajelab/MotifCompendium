@@ -1649,6 +1649,71 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
 
 
 
+def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix_flag, level, column_desc_dict):
+    """
+    One flag slice of an atlas level, into the atlas pipeline's directory (mc_level_dir), as the atlas pipelines name
+    it ({file_general}{mc_level_suffix}{suffix_flag}{suffix}{filetype}): MEME, MoDISco H5 (--export-modisco), metadata
+    TSV, HTML (but at the motif level: no logos to summarise; column_desc_dict: its column descriptions) and .mc.
+    export_crosscluster_constituents(), export_encodecluster_constituents().
+    """
+
+    def out_path(subdir, suffix, suffix_filetype):
+        file_name = (EncodeCombineArgs.file_general + mc_level_suffix + suffix_flag
+                     + suffix + suffix_filetype)
+        path = os.path.join(mc_level_dir, subdir, file_name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return path
+
+    # MEME txt
+    path = out_path('export', '', '.meme.txt')
+    utils_analysis.export_compendium_meme(
+        mc=mc_level_flag,
+        name_col=MetadataCols.name_col,
+        save_loc=path,
+        trim_importance=(1/(2*mc_level_flag.motifs.shape[1])),
+    )
+    if args.verbose:
+        logging.info(f'Saved at: {path}')
+
+    # MoDISco HDF5
+    if args.export_modisco:
+        path = out_path('export', '', '.h5')
+        utils_analysis.export_compendium_modisco(
+            mc=mc_level_flag,
+            name_col=MetadataCols.name_col,
+            save_loc=path,
+        )
+        if args.verbose:
+            logging.info(f'Saved at: {path}')
+
+    # Metadata TSV
+    path = out_path('metadata', EncodeCombineArgs.suffix_metadata, '.tsv')
+    mc_level_flag.metadata.to_csv(path, sep="\t", index=False)
+    if args.verbose:
+        logging.info(f'Saved at: {path}')
+
+    # HTML summary table: Clusters only, motifs have no logos to summarise
+    if level != 'motif':
+        path = out_path('html', '', '.html')
+        html_columns_level = [html_col for html_col in VisualizeArgs.html_columns
+                              if html_col in (mc_level_flag.columns() + mc_level_flag.images())]
+        mc_level_flag.summary_table_html(
+            html_out=path,
+            columns=html_columns_level,
+            logo_trimming=VisualizeArgs.html_logo_trim,
+            editable=True,
+            column_desc_dict=column_desc_dict,
+        )
+        if args.verbose:
+            logging.info(f'Saved at: {path}')
+
+    # MotifCompendium object
+    path = out_path('mc', '', '.mc')
+    save_replace(mc_level_flag, path)
+    if args.verbose:
+        logging.info(f'Saved at: {path}')
+
+
 def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_combined, modelcluster2crosscluster_name_map,
                             modelcluster2crosscluster_simple_map, crosscluster_cluster_col, html_column_desc_dict):
     """
@@ -2007,66 +2072,6 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
     logging.info("Exporting per-atlas compendia, back into the atlas pipeline directories...")
 
 
-    def export_level_flag(mc_level_flag, mc_level_dir, mc_level_suffix, suffix_flag, level):
-        """Write MEME / metadata TSV / HTML / MoDISco H5 (--export-modisco) / .mc for one flag slice."""
-
-        def out_path(subdir, suffix, suffix_filetype):
-            file_name = (EncodeCombineArgs.file_general + mc_level_suffix + suffix_flag
-                         + suffix + suffix_filetype)
-            path = os.path.join(mc_level_dir, subdir, file_name)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            return path
-
-        # MEME txt
-        path = out_path('export', '', '.meme.txt')
-        utils_analysis.export_compendium_meme(
-            mc=mc_level_flag,
-            name_col=MetadataCols.name_col,
-            save_loc=path,
-            trim_importance=(1/(2*mc_level_flag.motifs.shape[1])),
-        )
-        if args.verbose:
-            logging.info(f'Saved at: {path}')
-
-        # MoDISco HDF5
-        if args.export_modisco:
-            path = out_path('export', '', '.h5')
-            utils_analysis.export_compendium_modisco(
-                mc=mc_level_flag,
-                name_col=MetadataCols.name_col,
-                save_loc=path,
-            )
-            if args.verbose:
-                logging.info(f'Saved at: {path}')
-
-        # Metadata TSV
-        path = out_path('metadata', EncodeCombineArgs.suffix_metadata, '.tsv')
-        mc_level_flag.metadata.to_csv(path, sep="\t", index=False)
-        if args.verbose:
-            logging.info(f'Saved at: {path}')
-
-        # HTML summary table: Clusters only, motifs have no logos to summarise
-        if level != 'motif':
-            path = out_path('html', '', '.html')
-            html_columns_level = [html_col for html_col in VisualizeArgs.html_columns
-                                  if html_col in (mc_level_flag.columns() + mc_level_flag.images())]
-            mc_level_flag.summary_table_html(
-                html_out=path,
-                columns=html_columns_level,
-                logo_trimming=VisualizeArgs.html_logo_trim,
-                editable=True,
-                column_desc_dict=html_column_desc_dict_crosscluster,
-            )
-            if args.verbose:
-                logging.info(f'Saved at: {path}')
-
-        # MotifCompendium object
-        path = out_path('mc', '', '.mc')
-        save_replace(mc_level_flag, path)
-        if args.verbose:
-            logging.info(f'Saved at: {path}')
-
-
     for atlas, atlas_dict in mc_alls.items():
         # Combined (modelcluster) level
         level = 'combined'
@@ -2075,11 +2080,13 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
             if flag_bool is True and not getattr(args, "save_all", False):
                 continue  # the removed ones: --save-all
             export_level_flag(
+                args,
                 mc_level_flag=mc_level if flag_bool is None else mc_level[mc_level[FilterArgs.filter_flag_col] == flag_bool],
                 mc_level_dir=paths.mc_dirs[atlas][level],
                 mc_level_suffix=mc_suffixs[atlas][level],
                 suffix_flag=suffix_flag,
                 level=level,
+                column_desc_dict=html_column_desc_dict_crosscluster,
             )
 
         # Head: counts, profile
@@ -2089,11 +2096,13 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
                     if flag_bool is True and not getattr(args, "save_all", False):
                         continue  # the removed ones: --save-all
                     export_level_flag(
+                        args,
                         mc_level_flag=mc_level if flag_bool is None else mc_level[mc_level[FilterArgs.filter_flag_col] == flag_bool],
                         mc_level_dir=paths.mc_dirs[atlas][head],
                         mc_level_suffix=mc_suffixs[atlas][head][level],
                         suffix_flag=suffix_flag,
                         level=level,
+                        column_desc_dict=html_column_desc_dict_crosscluster,
                     )
 
 
@@ -2201,9 +2210,16 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     from the level's saved outputs, run_encodecluster_constituents()): the crossclusters (C4, <output-dir>) get the
     number, name and filter flag (True when in no encodecluster) of their encodecluster
     (VisualizeArgs.encodecluster_{cluster,name,flag}_col); every atlas level (by its crosscluster) and the motif
-    indexes its name and filter flag (each level's crosscluster: export_crosscluster_constituents()). Their names, MCIDs,
-    flags and confidence are those of the ENCODE stage; .mc and metadata TSV rewritten (their HTML and MEME do not show
-    the new columns). Then the motif index of the encodecluster level (the hits annotation's).
+    indexes its name and filter flag (each level's crosscluster: export_crosscluster_constituents()).
+    C5's filter, on every atlas level and the atlas pipelines' motif indexes: a row whose crosscluster the combine kept
+    but that is in no encodecluster (C5 left it out: no-synergy, composite-unannotated) is removed too (filter flag True,
+    flag type: why, confidence: flag; apply_encodecluster_filter()), so each atlas level's _filtered holds exactly its
+    rows in the final C5. Each level's _all (export_crosscluster_constituents(): every row) is split again and its
+    _filtered, _removed (--save-all) and _all written as export_crosscluster_constituents() writes them
+    (export_level_flag(): MEME, metadata TSV, HTML but at the motif level, .mc). The crossclusters (C4) and the ENCODE
+    motif index (<output-dir>, the crosscluster level's) keep the combine's filter: C5 is made from them. Names, MCIDs
+    and the other confidences are those of the ENCODE stage. Then the motif index of the encodecluster level (the hits
+    annotation's). Rerunnable after the crossclusters' update (it only adds removals).
     membership: one row per crosscluster (its MCID and name; export_encodecluster_level()).
     """
     paths = crosscluster_paths(args)
@@ -2229,6 +2245,43 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
         metadata_df[encodecluster_flag_col] = metadata_df[encodecluster_name_col].isna()
         return metadata_df
 
+    # C5's filter on a level below: why each crosscluster is in no encodecluster (the membership's flag type)
+    not_in_encodecluster_type_by_crosscluster_name = dict(zip(membership.loc[~in_encodecluster, name_col],
+                                                             membership.loc[~in_encodecluster, encodecluster_flag_type_col]))
+
+    def as_flag(values):
+        """A filter flag column as bool (True/False, their strings, 1/0; missing: True, as no crosscluster)."""
+        return values.map(lambda v: True if pd.isna(v) else str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
+
+    def apply_encodecluster_filter(metadata_df, by_crosscluster_name_col):
+        """
+        C5's filter (after add_encodecluster_cols()): a row the combine kept (filter flag False) whose crosscluster is in
+        no encodecluster is removed: filter flag True, flag type why (no-synergy, composite-unannotated; the
+        membership's), confidence flag. Only adds removals: run after export_crosscluster_constituents() (the
+        propagate's order); rows an earlier C5 removed that this one keeps are reported. Returns: the rows it removed
+        (bool array).
+        """
+        flag = as_flag(metadata_df[flag_col])
+        in_c5 = ~metadata_df[encodecluster_flag_col].to_numpy(dtype=bool)
+        stale = flag & in_c5
+        if stale.any():
+            logging.warning(f"{int(stale.sum())} rows removed but in an encodecluster (an earlier C5's removal?): rerun "
+                            "the crossclusters' update (export_crosscluster_constituents()) first")
+        newly = ~flag & ~in_c5
+        metadata_df[flag_col] = flag | newly
+        if not newly.any():
+            return newly
+        why = metadata_df[by_crosscluster_name_col].map(not_in_encodecluster_type_by_crosscluster_name)
+        if flag_type_col in metadata_df.columns:
+            metadata_df[flag_type_col] = metadata_df[flag_type_col].astype(object)
+            metadata_df.loc[newly, flag_type_col] = why[newly].fillna(CompositeArgs.flag_type_unannotated).to_numpy()
+        else:
+            metadata_df[flag_type_col] = np.where(newly, why.fillna(CompositeArgs.flag_type_unannotated), None)
+        if LabelCols.label_conf_col in metadata_df.columns:
+            metadata_df[LabelCols.label_conf_col] = metadata_df[LabelCols.label_conf_col].astype(object)
+            metadata_df.loc[newly, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
+        return newly
+
     #### The crossclusters (C4): the number, name and flag of their encodecluster -------
     logging.info(f"crossclusters (C4), with their encodecluster: {args.output_dir}")
     for mc_path, metadata_path in ((paths.mc_crosscluster_path, paths.metadata_crosscluster_path),
@@ -2253,40 +2306,62 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     mc_level.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_modelcluster_combined_path, sep="\t", index=False)
     save_replace(mc_level, paths.mc_modelcluster_combined_path)
 
-    #### Every atlas level, by its crosscluster: the name and flag of its encodecluster -
-    #   File names as export_crosscluster_constituents(): {file_general}{level_suffix}{flag_suffix}{suffix}{filetype}
-    logging.info("Atlas levels, with their encodecluster...")
+    #### Every atlas level, by its crosscluster: its encodecluster, and C5's filter --------
+    #   From each level's _all (every row); written as export_crosscluster_constituents() writes them, file names
+    #   {file_general}{level_suffix}{flag_suffix}{suffix}{filetype}
+    logging.info("Atlas levels, with their encodecluster and C5's filter...")
+    html_column_desc_dict = pd.read_csv(args.column_desc_tsv, sep="\t", header=0).set_index('column_name')['column_desc'].to_dict()
+    suffix_all = [suffix_flag for suffix_flag, flag_bool in EncodeCombineArgs.flags if flag_bool is None][0]
     level_suffixs = {'contribcluster': EncodeCombineArgs.suffix_contribcluster, 'cluster': EncodeCombineArgs.suffix_cluster,
                      'motif': EncodeCombineArgs.suffix_motif}
     for atlas, atlas_dirs in paths.mc_dirs.items():
-        levels = [(atlas_dirs['combined'], EncodeCombineArgs.suffix_modelcluster)] + [
-            (atlas_dirs[head], level_suffix) for head in ('counts', 'profile') for level_suffix in level_suffixs.values()]
-        for level_dir, level_suffix in levels:
+        levels = [('combined', atlas_dirs['combined'], EncodeCombineArgs.suffix_modelcluster)] + [
+            (level, atlas_dirs[head], level_suffix) for head in ('counts', 'profile') for level, level_suffix in level_suffixs.items()]
+        for level, level_dir, level_suffix in levels:
+            mc_path = os.path.join(level_dir, "mc", EncodeCombineArgs.file_general + level_suffix + suffix_all + ".mc")
+            if not os.path.exists(mc_path):
+                logging.warning(f"Not found (skipped): {mc_path}")
+                continue
+            mc_level = MotifCompendium.load(mc_path, safe=args.safe)
+            add_encodecluster_cols(mc_level.metadata, VisualizeArgs.crosscluster_name_col)
+            newly = apply_encodecluster_filter(mc_level.metadata, VisualizeArgs.crosscluster_name_col)
+            flags = mc_level.metadata[flag_col].to_numpy(dtype=bool)
+            logging.info(f"  {atlas} {os.path.basename(os.path.normpath(level_dir))} {level_suffix.lstrip('_')}: {len(mc_level)} rows, "
+                         f"{int((~flags).sum())} filtered ({int(newly.sum())} removed by C5)")
+            html_columns_level = [col for col in VisualizeArgs.html_columns if col in (mc_level.columns() + mc_level.images())]
+            column_desc_dict = {col: html_column_desc_dict.get(col, col) for col in html_columns_level}
             for suffix_flag, flag_bool in EncodeCombineArgs.flags:
-                file_name = EncodeCombineArgs.file_general + level_suffix + suffix_flag
-                mc_path = os.path.join(level_dir, "mc", file_name + ".mc")
-                metadata_path = os.path.join(level_dir, "metadata", file_name + EncodeCombineArgs.suffix_metadata + ".tsv")
-                if not os.path.exists(mc_path):
-                    if not (flag_bool is True and not getattr(args, "save_all", False)):  # the removed ones: --save-all
-                        logging.warning(f"Not found (skipped): {mc_path}")
-                    continue
-                mc_level = MotifCompendium.load(mc_path, safe=args.safe)
-                add_encodecluster_cols(mc_level.metadata, VisualizeArgs.crosscluster_name_col)
-                os.makedirs(os.path.dirname(metadata_path), exist_ok=True)
-                mc_level.metadata.to_csv(metadata_path, sep="\t", index=False)
-                save_replace(mc_level, mc_path)
-                if args.verbose:
-                    logging.info(f'Saved at: {mc_path}')
+                if flag_bool is True and not getattr(args, "save_all", False):
+                    continue  # the removed ones: --save-all
+                export_level_flag(
+                    args,
+                    mc_level_flag=mc_level if flag_bool is None else mc_level[np.flatnonzero(flags == flag_bool).tolist()],
+                    mc_level_dir=level_dir,
+                    mc_level_suffix=level_suffix,
+                    suffix_flag=suffix_flag,
+                    level=level,
+                    column_desc_dict=column_desc_dict,
+                )
 
     #### Motif indexes: the ENCODE one and the atlas pipelines', with their encodecluster --
     motif_index_df = pd.read_csv(paths.metadata_motif_index_path, sep="\t", keep_default_na=False, na_values=[""], low_memory=False)
     add_encodecluster_cols(motif_index_df, VisualizeArgs.crosscluster_name_col).to_csv(paths.metadata_motif_index_path, sep="\t", index=False)
+    # The atlas pipelines' motif indexes: also C5's filter (their category with it: the kept crossclusters' names)
+    in_encodecluster_crosscluster_names = membership.loc[in_encodecluster, name_col]
     for atlas, atlas_dirs in paths.mc_dirs.items():
         for atlas_index_path in [os.path.join(atlas_dirs[head], "metadata", "motifcompendium_motif_index.tsv") for head in ('counts', 'profile')] + [
                 os.path.join(atlas_dirs['combined'], "metadata", "motifcompendium_modelcluster_motif_index.tsv")]:
             if os.path.exists(atlas_index_path):
                 atlas_index_df = pd.read_csv(atlas_index_path, sep="\t", keep_default_na=False, na_values=[""], low_memory=False)
-                add_encodecluster_cols(atlas_index_df, VisualizeArgs.crosscluster_name_col).to_csv(atlas_index_path, sep="\t", index=False)
+                add_encodecluster_cols(atlas_index_df, VisualizeArgs.crosscluster_name_col)
+                newly = apply_encodecluster_filter(atlas_index_df, VisualizeArgs.crosscluster_name_col)
+                if newly.any() and DirectTypeArgs.category_type_col in atlas_index_df.columns:
+                    category = motif_category_types(atlas_index_df, VisualizeArgs.crosscluster_name_col, flag_col,
+                                                    in_encodecluster_crosscluster_names)
+                    atlas_index_df[DirectTypeArgs.category_type_col] = atlas_index_df[DirectTypeArgs.category_type_col].astype(object)
+                    atlas_index_df.loc[newly, DirectTypeArgs.category_type_col] = category[newly]
+                atlas_index_df.to_csv(atlas_index_path, sep="\t", index=False)
+                logging.info(f"  {atlas_index_path}: {int(newly.sum())} motifs removed by C5")
 
     # The encodecluster level's motif index: each motif with its encodecluster (encodecluster_name; by
     # it the hits annotation, pipeline_encode_hits.py) and the encodecluster's filter flag, confidence, simple name,
