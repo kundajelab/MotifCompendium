@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Motif x TF-family matrix of the TF atlas (BPNet) of an ENCODE run.
+
+From tfatlas/encode/src/eval/eval_motif-tf_matrix.ipynb, on the run's level names: the columns are the atlas's
+motifs (its modelclusters, C3: <combined-dir>/mc/motifcompendium_modelcluster_filtered.mc), the rows the TF
+families of its per-head clusters (C1: <counts-dir>, <profile-dir> /mc/motifcompendium_cluster_filtered.mc). A cell
+is grey when a cluster of that family belongs to the motif (its modelcluster_name), red when one of them is direct
+(direct_type A, B-NZ or B-Z). Columns: hierarchical clustering (weighted Euclidean, average linkage) into
+--n-col-clusters groups, ordered by their mean fill, then by a clustering within each group. Only the compendiums'
+metadata is read.
+
+Outputs (--output-dir, by default <combined-dir>/eval):
+  motif-tf_matrix.svg, motif-tf_matrix.png
+  motif-tf_matrix.tsv: the matrix as plotted (0: no cluster, 1: clusters, 2: a direct cluster), columns by name
+
+  python matrix_tf.py --combined-dir <run>/bpnet/combined
+"""
+import argparse
+import logging
+import os
+
+import numpy as np
+import pandas as pd
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib as mpl  # noqa: E402
+import matplotlib.font_manager as fm  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.colors import ListedColormap  # noqa: E402
+import seaborn as sns  # noqa: E402
+from scipy.cluster.hierarchy import fcluster, leaves_list, linkage  # noqa: E402
+
+C1_FILE = os.path.join("mc", "motifcompendium_cluster_filtered.mc")
+C3_FILE = os.path.join("mc", "motifcompendium_modelcluster_filtered.mc")
+DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf"
+
+NAME_COL = "name"
+SIMPLE_NAME_COL = "simple_name"
+FAMILY_COL = "family"
+MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
+DIRECT_TYPE_COL = "direct_type"
+DIRECT_TYPES = ["A", "B-NZ", "B-Z"]  # of "A", "B-NZ", "B-Z", "C", "X"
+
+
+def read_metadata(path: str) -> pd.DataFrame:
+    """The metadata of a MotifCompendium file (without loading its motifs)."""
+    logging.info(f"Reading {path}")
+    return pd.read_hdf(path, key="metadata")
+
+
+def set_plot_style(font_path: str) -> None:
+    mpl.rcParams["pdf.fonttype"] = 42
+    mpl.rcParams["ps.fonttype"] = 42
+    mpl.rcParams["svg.fonttype"] = "none"
+    if os.path.exists(font_path):
+        fm.fontManager.addfont(font_path)
+        plt.rcParams["font.family"] = fm.FontProperties(fname=font_path).get_name()
+    else:
+        logging.warning(f"Font not found, matplotlib's default used: {font_path}")
+
+
+def weighted_euclidean_pdist(X: np.ndarray) -> np.ndarray:
+    """pdist(X) of 0/1 rows with the notebook's weighted Euclidean distance: sqrt(sum_k k * (u_k - v_k)^2), k = 1, 2,
+    ... (later rows of the matrix count more). Exact (integer sums), as pdist with it as a Python metric."""
+    X = np.asarray(X, dtype=np.int64)
+    if not np.isin(X, (0, 1)).all():
+        raise ValueError("weighted_euclidean_pdist: 0/1 values only")
+    w = np.arange(X.shape[1], dtype=np.int64) + 1
+    s = X @ w  # sum_k k * u_k (u_k^2 = u_k)
+    D2 = s[:, None] + s[None, :] - 2 * ((X * w) @ X.T)
+    i, j = np.triu_indices(X.shape[0], k=1)  # pdist's order
+    return np.sqrt(D2[i, j].astype(np.float64))
+
+
+def order_columns(binary: pd.DataFrame, n_clusters: int) -> list:
+    """Columns grouped by a weighted Euclidean clustering, groups by mean fill (descending), then clustered within."""
+    Z_col = linkage(weighted_euclidean_pdist(binary.T.values), method="average")
+    col_clusters = fcluster(Z_col, t=n_clusters, criterion="maxclust")
+    cluster_order = binary.mean(axis=0).groupby(col_clusters).mean().sort_values(ascending=False).index
+    column_order = []
+    for clust in cluster_order:
+        cols = binary.columns[col_clusters == clust]
+        if len(cols) > 1:
+            cols = cols[leaves_list(linkage(binary[cols].T, method="average", metric="euclidean"))]
+        column_order.extend(cols)
+    return column_order
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--combined-dir", required=True,
+                        help="The TF atlas's combine directory (<run>/bpnet/combined): its motifs (C3)")
+    parser.add_argument("--counts-dir", help="Counts head directory (C1); default: <combined-dir>/../counts")
+    parser.add_argument("--profile-dir", help="Profile head directory (C1); default: <combined-dir>/../profile")
+    parser.add_argument("--output-dir", help="Default: <combined-dir>/eval")
+    parser.add_argument("--n-col-clusters", type=int, default=15, help="Column groups (default: 15)")
+    parser.add_argument("--xtick-every", type=int, default=15, help="A motif label every n columns (default: 15)")
+    parser.add_argument("--ytick-every", type=int, default=2, help="A family label every n rows (default: 2)")
+    parser.add_argument("--font-path", default=DEFAULT_FONT)
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    atlas_dir = os.path.dirname(os.path.abspath(args.combined_dir))
+    counts_dir = args.counts_dir or os.path.join(atlas_dir, "counts")
+    profile_dir = args.profile_dir or os.path.join(atlas_dir, "profile")
+    output_dir = args.output_dir or os.path.join(args.combined_dir, "eval")
+
+    # C1 (both heads) and C3
+    c1 = pd.concat([read_metadata(os.path.join(d, C1_FILE)) for d in (counts_dir, profile_dir)], ignore_index=True)
+    c3 = read_metadata(os.path.join(args.combined_dir, C3_FILE))
+    not_c3 = ~c1[MODELCLUSTER_NAME_COL].isin(c3[NAME_COL])
+    if not_c3.any():
+        logging.warning(f"{not_c3.sum()} of {len(c1)} clusters are not in a motif of {C3_FILE} "
+                        f"(e.g. {c1.loc[not_c3, MODELCLUSTER_NAME_COL].iloc[0]}): left out")
+        c1 = c1[~not_c3]
+    logging.info(f"{len(c1)} clusters, {c1[FAMILY_COL].nunique()} families, "
+                 f"{c1[MODELCLUSTER_NAME_COL].nunique()} of the {len(c3)} motifs")
+
+    # Family x motif: any cluster, any direct cluster
+    binary = (pd.crosstab(c1[FAMILY_COL], c1[MODELCLUSTER_NAME_COL]) > 0).astype(int)
+    c1_direct = c1[c1[DIRECT_TYPE_COL].isin(DIRECT_TYPES)]
+    binary_direct = (pd.crosstab(c1_direct[FAMILY_COL], c1_direct[MODELCLUSTER_NAME_COL]) > 0).astype(int)
+    binary_direct = binary_direct.reindex(index=binary.index, columns=binary.columns, fill_value=0)
+
+    # Columns ordered
+    column_order = order_columns(binary, args.n_col_clusters)
+    binary = binary.loc[:, column_order]
+    binary_direct = binary_direct.loc[:, column_order]
+
+    # Matrix
+    os.makedirs(output_dir, exist_ok=True)
+    tsv_path = os.path.join(output_dir, "motif-tf_matrix.tsv")
+    (binary + binary_direct).to_csv(tsv_path, sep="\t")
+    logging.info(f"Saved {tsv_path}")
+
+    # Motif labels: simple_name without posneg, confidence
+    simplest = dict(zip(c3[NAME_COL], c3[SIMPLE_NAME_COL].astype(str).str.split("_").str[0]))
+    xtick_labels = [simplest.get(c, c) if i % args.xtick_every == 0 else "" for i, c in enumerate(binary.columns)]
+    ytick_labels = [r if i % args.ytick_every == 0 else "" for i, r in enumerate(binary.index)]
+
+    # Plot: grey layer, red overlay where direct
+    set_plot_style(args.font_path)
+    plt.figure(figsize=(15, 15))
+    ax = sns.heatmap(binary, cmap="Greys", cbar=False)
+    sns.heatmap(binary_direct, ax=ax, mask=binary_direct == 0, cmap=ListedColormap(["red"]), cbar=False,
+                xticklabels=False, yticklabels=False)
+    ax.set_xticks(np.arange(binary.shape[1]) + 0.5)
+    ax.set_xticklabels(xtick_labels, rotation=90)
+    ax.set_yticks(np.arange(binary.shape[0]) + 0.5)
+    ax.set_yticklabels(ytick_labels, rotation=0)
+    ax.set_xlabel("ENCODE MotifCompendium")
+    ax.set_ylabel("Transcription factors (TFs)")
+    plt.tight_layout()
+    for fmt in ("svg", "png"):
+        path = os.path.join(output_dir, f"motif-tf_matrix.{fmt}")
+        plt.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
+        logging.info(f"Saved {path}")
+    plt.close()
+
+
+if __name__ == "__main__":
+    main()
