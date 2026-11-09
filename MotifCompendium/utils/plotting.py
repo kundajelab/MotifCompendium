@@ -151,8 +151,8 @@ class LogoPlottingInput:
             )
         else:
             motif_df = utils_motif.motif_to_df(motif_to_plot)
-        # If any trimming happening, don't reposition or reindex
-        if not ((isinstance(self.trim, bool) and not self.trim)):
+        # If any trimming or resizing happening, don't reposition or reindex
+        if not ((isinstance(self.trim, bool) and not self.trim)) or (self.length is not None):
             return motif_df
         # Then shift
         motif_df.index += self.pos
@@ -190,7 +190,7 @@ def plot_motif(
     """
     # Check inputs
     utils_motif.validate_motif_basic(motif)
-    if not len(motif.shape) == 2 and motif.shape[1] == 4:
+    if not (len(motif.shape) == 2 and motif.shape[1] == 4):
         raise TypeError("motif must be a 2D array with shape (L, 4).")
     # Plot
     fig, ax = plt.subplots(figsize=(6, 2))
@@ -198,7 +198,7 @@ def plot_motif(
         motif=motif,
         trim=trim,
         length=length,
-        encode=encode,
+        encode=False,
         ax=ax,
     )
     _plot_motif_logo(motif_logo)
@@ -208,7 +208,8 @@ def plot_motif(
     if show:
         plt.show()
     if encode:
-        return motif_logo.utf8_plot
+        return encode_figure_as_utf8(fig)  # Closes fig
+    plt.close(fig)
 
 
 def plot_motifs(
@@ -250,12 +251,19 @@ def plot_motifs(
             encode=encode,
         ) for m in motifs
     ]
-    # Plot
-    logo_plotting_inputs = plot_many_motif_logos(logo_plotting_inputs)
-    # Output
+    # Plot (saving needs each figure, so plot those serially on figures kept here)
     if save_locs is not None:
         for motif_logo, save_loc in zip(logo_plotting_inputs, save_locs):
-            motif_logo.ax.figure.savefig(save_loc, bbox_inches="tight")
+            fig, motif_logo.ax = plt.subplots(figsize=(6, 2))
+            motif_logo.encode = False
+            _plot_motif_logo(motif_logo)
+            fig.savefig(save_loc, bbox_inches="tight")
+            if encode:
+                motif_logo.utf8_plot = encode_figure_as_utf8(fig)  # Closes fig
+            plt.close(fig)
+    else:
+        logo_plotting_inputs = plot_many_motif_logos(logo_plotting_inputs)
+    # Output
     if encode:
         return [motif_logo.utf8_plot for motif_logo in logo_plotting_inputs]
 
@@ -367,19 +375,20 @@ def plot_motif_stack(
                 pass  # Trim: Float/Int
             nonzero_mask = (motif_sum_abs_df > (trim_stack * motif_sum_abs_df.sum()) ).any(axis=1)
             nonzero_idx = motif_sum_abs_df.index[nonzero_mask]
-            x_min = nonzero_idx.min()
-            x_max = nonzero_idx.max()
+            if len(nonzero_idx) > 0:  # If everything is trimmed, keep the full bounds
+                x_min = nonzero_idx.min()
+                x_max = nonzero_idx.max()
         # Length:
         elif length_stack is not None:
             if length_stack > L:
                 x_min -= round((length_stack - L) / 2)
                 x_max += (length_stack - L) // 2
             elif length_stack < L:
-                per_position_sums = motif_sum_abs_df.sum(axis=-1).to_numpy()
+                per_position_sums = motif_sum_abs_df.sum(axis=1).to_numpy()
                 window_totals = np.convolve(per_position_sums, np.ones(length_stack, dtype=int), 'valid')
                 top_i = int(np.argmax(window_totals))
-                x_min = top_i
-                x_max = top_i + length_stack - 1
+                x_min = int(motif_sum_abs_df.index[top_i])  # Position -> x-axis label
+                x_max = x_min + length_stack - 1
         for motif_info in motif_info_list:
             motif_info.set_bounds(x_min, x_max)
     # Plot
@@ -412,7 +421,8 @@ def plot_motif_stack(
     if show:
         plt.show()
     if encode:
-        return encode_figure_as_utf8(fig)
+        return encode_figure_as_utf8(fig)  # Closes fig
+    plt.close(fig)
 
 
 def plot_motif_stacks(
@@ -619,6 +629,8 @@ def _plot_motif_logo(motif_info: LogoPlottingInput) -> LogoPlottingInput:
     # Encode image in UTF-8
     if motif_info.encode:
         motif_info.utf8_plot = encode_figure_as_utf8(fig)
+    elif motif_info.ax is None:
+        plt.close(fig)  # Figure was created here and is not returned
     # Return updated LogoPlottingInput
     return motif_info
 

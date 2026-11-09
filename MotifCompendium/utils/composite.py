@@ -175,7 +175,8 @@ def run_modified_bellman_ford_composite(
             so that the summed aligned subunits are the best fit of the collapsed alignment to the
             target (collapse="none": b) - np.array of shape (N,)
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
-            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile) -
+            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile; collapse
+            "none": only up to the most matches the target allows, not match_count_max) -
             np.array, only if return_match_profile
     '''
     ## Check arguments
@@ -379,6 +380,7 @@ def run_modified_bellman_ford_composite(
         with _ic_scale_off():
             sim_score, _, _ = utils_similarity.compute_similarities(
                 [collapsed[np.newaxis], target_padded[np.newaxis]], [(0, 1)])[0]
+        sim_score = float(np.asarray(sim_score).reshape(-1)[0])  # A float, not a (1, 1) array
 
     outputs = (mbf_score, sim_score, aligned_subunit_stack, aligned_subunit_idx,
                aligned_subunit_alignment_rc, aligned_subunit_alignment_h, aligned_subunit_scale)
@@ -1360,6 +1362,7 @@ def _run_modified_bellman_ford(
                 [utils_motif.pad_motif(aligned_motif_fs_collapse[np.newaxis, :, :], max_len), utils_motif.pad_motif(target_motif[np.newaxis, :, :], max_len)],
                 [(0, 1)],
             )[0]
+        sim_score = float(np.asarray(sim_score).reshape(-1)[0])  # A float, not a (1, 1) array
 
     outputs = (mbf_score, sim_score, aligned_motif_fs, mbf_orient, mbf_align_f, mbf_align_l, mbf_scale_f, mbf_actions, H_final, state_final)
     return outputs + (mbf_profile,) if return_match_profile else outputs

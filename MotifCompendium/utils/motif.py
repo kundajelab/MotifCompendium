@@ -60,14 +60,15 @@ def calculate_metrics(func):
         if single:
             motifs = np.expand_dims(motifs, axis=0)  # (1, L, 4)
 
-        # Trim, normalize, and serialize
+        # Trim, normalize, and serialize (untrimmed if nothing is above the threshold)
+        trimmed = [
+            trim_motif(motif=motifs[i], importance=trim_importance)
+            for i in range(motifs.shape[0])
+        ]
         results = np.stack([
             decorated(
                 l1_norm_motif(
-                    trim_motif(
-                        motif=motifs[i],
-                        importance=trim_importance,
-                    )
+                    motifs[i] if trimmed[i] is None else trimmed[i]
                 ), *args, **kwargs)
             for i in range(motifs.shape[0])
         ], axis=0)
@@ -77,9 +78,9 @@ def calculate_metrics(func):
 
 
 def validate_motif_basic(motifs: np.ndarray) -> None:
-    """Validate that motifs are np.ndarrays with with a last channel size of 4."""
-    if not (isinstance(motifs, np.ndarray) and (motifs.shape[-1] == 4)):
-        raise TypeError(f"Motifs must be a np.ndarray of 4 channels; Current shape: {motifs.shape}")
+    """Validate that motifs are np.ndarrays with with a last channel size of 4 or 8."""
+    if not (isinstance(motifs, np.ndarray) and (motifs.shape[-1] in (4, 8))):
+        raise TypeError(f"Motifs must be a np.ndarray of 4 or 8 channels; Current shape: {getattr(motifs, 'shape', None)}")
 
 def validate_motif_single(motifs: np.ndarray) -> None:
     """Validate that motif is a single 2D np.ndarray with a last channel size of 4."""
@@ -731,7 +732,7 @@ def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
         The L1 normalized motif or motif stack.
     """
     # L1 normalize by motif
-    norm = np.sum(motifs, axis=(1, 2), keepdims=True)
+    norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
     motifs = np.divide(
         motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm!=0
     )
@@ -784,6 +785,8 @@ def normalized_last_axis_entropy(x: np.ndarray) -> np.ndarray:
         The entropy of the last axis, normalized to be in [0, 1] by dividing by log2(K).
         (N, L, 1) or (N, 1) array of entropies.
     """
+    if x.shape[-1] <= 1:  # A single (or no) outcome has zero entropy; avoids a log of base 1
+        return np.zeros(x.shape[:-1] + (1,), dtype=np.result_type(x.dtype, np.float64))
     x_sum = np.sum(x, axis=-1, keepdims=True)
     x_normalized = np.divide(
         x, x_sum, out=np.zeros_like(x, dtype=x.dtype), where=(x_sum != 0)
@@ -973,7 +976,8 @@ def calculate_copair_entropy(x: np.ndarray) -> float | np.ndarray:
     x_cross = x[:, :, :, np.newaxis] @ x[:, :, np.newaxis, :]  # (N, L, 4, 4)
     copair_mask = np.triu(np.ones(x.shape[2]), k=1).astype(np.bool_)
     copair = x_cross[:, :, copair_mask]  # (N, L, 6)
-    copair /= np.sum(copair, axis=(1, 2), keepdims=True)  # Normalize copair
+    copair_sum = np.sum(copair, axis=(1, 2), keepdims=True)
+    copair = np.divide(copair, copair_sum, out=np.zeros_like(copair), where=(copair_sum != 0))  # Normalize copair
     # across-position entropy * (1 - across-base entropy) for copair
     across_position_entropy = normalized_last_axis_entropy(
         np.sum(copair, axis=2)
@@ -1056,10 +1060,11 @@ def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
         x_even[:, :, :, np.newaxis] @ x_odd[:, :, np.newaxis, :]
     )  # (N, L/2, 4, 4)
     dinucleotide = np.reshape(
-        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], -1)
+        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], x.shape[2] ** 2)
     )  # (N, L/2, 16)
-    dinucleotide /= np.sum(
-        dinucleotide, axis=(1, 2), keepdims=True
+    dinucleotide_sum = np.sum(dinucleotide, axis=(1, 2), keepdims=True)
+    dinucleotide = np.divide(
+        dinucleotide, dinucleotide_sum, out=np.zeros_like(dinucleotide), where=(dinucleotide_sum != 0)
     )  # Normalize dinucleotide
     # across-position entropy * (1 - across-base entropy) for dinucleotide
     across_position_entropy = normalized_last_axis_entropy(

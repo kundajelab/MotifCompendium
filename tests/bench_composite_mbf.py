@@ -5,15 +5,17 @@ Run:
     python tests/bench_composite_mbf.py [path/to/reference/composite.py]
 
 Times the DP core alone (inputs pre-computed, so the GPU similarity step is excluded)
-and the full end-to-end call. With a reference given, reports the speedup.
+and the full end-to-end call. With a reference given (the original API, 4886214: one
+skip_penalty_f, penalties added as numbers <= 0, cwm/b1h_ppm_ic), reports the speedup.
 """
 
+import os
 import sys
 import time
 
 import numpy as np
 
-from test_composite_mbf import NEUTRAL, api, load_module, make_case, prepare
+from test_composite_mbf import NEUTRAL, PENALTY_NAMES, api, load_module, make_case, negated, prepare
 
 
 def make_workload(mod, n_cases=40, M=3, seed=11):
@@ -27,22 +29,22 @@ def make_workload(mod, n_cases=40, M=3, seed=11):
     return workload
 
 
-ZERO_PENALTIES = dict(overlap_penalty_l1=0.0, overlap_penalty_l2=0.0, skip_penalty_l1=0.0,
-                      skip_penalty_l2=0.0, skip_penalty_f1=0.0, skip_penalty_f2=0.0)
+ZERO_PENALTIES = {name: 0.0 for name in PENALTY_NAMES}
+
+
+def legacy_penalties():
+    """NEUTRAL in the original API: one skip_penalty_f, every penalty negated (added)."""
+    old = negated(NEUTRAL)
+    return dict(sim_threshold=0.0, overlap_penalty_f1=old["overlap_penalty_f1"],
+                overlap_penalty_f2=old["overlap_penalty_f2"], skip_penalty_f=old["skip_penalty_f1"],
+                skip_penalty_l1=old["skip_penalty_l1"], skip_penalty_l2=old["skip_penalty_l2"])
 
 
 def time_core(fn, workload, legacy, overrides=None):
-    kwargs = dict(sim_threshold=0.0,
-                  overlap_penalty_l1=NEUTRAL["overlap_penalty_l1"],
-                  overlap_penalty_l2=NEUTRAL["overlap_penalty_l2"],
-                  skip_penalty_l1=NEUTRAL["skip_penalty_l1"],
-                  skip_penalty_l2=NEUTRAL["skip_penalty_l2"],
-                  alignment_type="local", initial_score=0.0)
     if legacy:
-        kwargs.update(skip_penalty_f=NEUTRAL["skip_penalty_f1"])
+        kwargs = dict(legacy_penalties(), alignment_type="local", initial_score=0.0)
     else:
-        kwargs.update(skip_penalty_f1=NEUTRAL["skip_penalty_f1"], skip_penalty_f2=NEUTRAL["skip_penalty_f2"],
-                      overlap_penalty_f1=1.0, overlap_penalty_f2=1.0, return_matrices=False)
+        kwargs = dict(NEUTRAL, alignment_type="local", return_matrices=False)
     kwargs.update(overrides or {})
     start = time.perf_counter()
     for fingers_n, motif_norm, sim_for, sim_rev, importance in (w[2:] for w in workload):
@@ -52,24 +54,19 @@ def time_core(fn, workload, legacy, overrides=None):
 
 
 def time_end_to_end(mod, workload, legacy):
-    extra = ({} if legacy else dict(overlap_penalty_f1=1.0, overlap_penalty_f2=1.0,
-                                    skip_penalty_f2=NEUTRAL["skip_penalty_f2"]))
-    key = "skip_penalty_f" if legacy else "skip_penalty_f1"
     start = time.perf_counter()
     for motif, fingers, *_ in workload:
-        mod.run_modified_smith_waterman_znf(
-            cwm=motif, b1h_ppm_ic=fingers, sim_threshold=0.0,
-            overlap_penalty_l1=NEUTRAL["overlap_penalty_l1"],
-            overlap_penalty_l2=NEUTRAL["overlap_penalty_l2"],
-            skip_penalty_l1=NEUTRAL["skip_penalty_l1"],
-            skip_penalty_l2=NEUTRAL["skip_penalty_l2"],
-            finger_length=3, **{key: NEUTRAL["skip_penalty_f1"]}, **extra)
+        if legacy:
+            mod.run_modified_smith_waterman_znf(cwm=motif, b1h_ppm_ic=fingers, finger_length=3, **legacy_penalties())
+        else:
+            mod.run_modified_bellman_ford_alignment(target_motif=motif, reference_motif=fingers, finger_length=3,
+                                                    **NEUTRAL)
     return time.perf_counter() - start
 
 
 if __name__ == "__main__":
     new = load_module(
-        "/oak/stanford/groups/akundaje/cmyun/software/motifcompendium/MotifCompendium/utils/composite.py",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "MotifCompendium", "utils", "composite.py"),
         "composite_new")
     workload = make_workload(new)
     n = len(workload)
