@@ -366,14 +366,15 @@ def plot_motif_stack(
     if (trim_stack is not False or length_stack is not None):
         motifs_dfs = [motif_info.get_motif_df() for motif_info in motif_info_list]
         motifs_concat_df = pd.concat(motifs_dfs)
-        motif_sum_abs_df = motifs_concat_df.groupby(motifs_concat_df.index).sum().abs()
-        # Trim:
+        motif_sum_abs_df = motifs_concat_df.abs().groupby(motifs_concat_df.index).sum()
+        # Trim: as trim_motif(), per position importance vs. total importance
         if trim_stack is not False:
             if trim_stack is True:
                 trim_stack = 1 / L  # Trim: True
             elif isinstance(trim_stack, (int, float)):
                 pass  # Trim: Float/Int
-            nonzero_mask = (motif_sum_abs_df > (trim_stack * motif_sum_abs_df.sum()) ).any(axis=1)
+            position_totals = motif_sum_abs_df.sum(axis=1)
+            nonzero_mask = position_totals > (trim_stack * position_totals.sum())
             nonzero_idx = motif_sum_abs_df.index[nonzero_mask]
             if len(nonzero_idx) > 0:  # If everything is trimmed, keep the full bounds
                 x_min = nonzero_idx.min()
