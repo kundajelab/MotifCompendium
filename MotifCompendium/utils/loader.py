@@ -1,6 +1,7 @@
 import functools
 import multiprocessing
 import os
+import re
 
 import h5py
 import numpy as np
@@ -357,8 +358,8 @@ def load_pfm(
         Only accepts files in the PFM or MEME file formats.
         Motifs are returned as a normalized (N, 30, 4) 4 channel motif stack.
     """
-    file_basename = os.path.basename(pfm_file)
-    if "meme" in pfm_file:
+    file_basename = os.path.basename(pfm_file).lower()
+    if ("meme" in file_basename) or ("meme" in pfm_file and "pfm" not in file_basename):
         try:
             return _load_meme_file_meme_format(pfm_file, motif_length)
         except Exception as e:
@@ -424,6 +425,8 @@ def _load_pfm_file_pfm_format(
     with open(pfm_file, "r") as f:
         for line in f:
             x = line.strip()
+            if not x:  # Skip blank lines
+                continue
             if active_pfm:
                 if x.startswith(">"):
                     # submit
@@ -472,10 +475,12 @@ def _load_meme_file_meme_format(
     with open(meme_file, "r") as f:
         for line in f:
             x = line.strip()
-            if not active_pfm:
+            if not x:  # Skip blank lines
+                continue
+            if (not active_pfm) or (looking_for_motif_info and x.startswith("MOTIF")):
                 if x.startswith("MOTIF"):
                     active_pfm = True
-                    current_pfm_name = x.split(" ")[
+                    current_pfm_name = x.split()[
                         -1
                     ]  # MEME ALLOWS FOR ALTERNATE NAMES IN [2]
                     looking_for_motif_info = True
@@ -483,15 +488,13 @@ def _load_meme_file_meme_format(
                 if looking_for_motif_info:
                     if not x.startswith("letter-probability matrix"):
                         continue
-                    motif_info = x.split(": ")[1]
-                    motif_info_list = motif_info.split(" ")
-                    assert len(motif_info_list) % 2 == 0
+                    motif_info = x.split(":", 1)[1]
                     motif_info_dict = dict()
-                    for i in range(int(len(motif_info_list) / 2)):
-                        motif_info_dict[motif_info_list[2 * i]] = (
-                            int(float(motif_info_list[2 * i + 1]))
-                            if float.is_integer(float(motif_info_list[2 * i + 1]))
-                            else float(motif_info_list[2 * i + 1])
+                    for key, value in re.findall(r"(\S+?)=\s*(\S+)", motif_info):
+                        motif_info_dict[key + "="] = (
+                            int(float(value))
+                            if float.is_integer(float(value))
+                            else float(value)
                         )
                     assert motif_info_dict["alength="] == 4
                     num_bases_remaining = motif_info_dict["w="]

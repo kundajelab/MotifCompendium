@@ -16,13 +16,13 @@ def compute_similarity_and_align(
     xp = _get_array_module()
     motifsA_xp = xp.asarray(motifsA, dtype=xp.float64)
     motifsB_xp = xp.asarray(motifsB, dtype=xp.float64)
-    # L2 Normalize motifs
-    motifsA_normalized = motifsA_xp / xp.linalg.norm(
-        motifsA_xp, axis=(1, 2), keepdims=True
-    )
-    motifsB_normalized = motifsB_xp / xp.linalg.norm(
-        motifsB_xp, axis=(1, 2), keepdims=True
-    )
+    # L2 Normalize motifs (an all-zero motif stays zero, so its similarities are 0, not NaN)
+    motifsA_norm = xp.linalg.norm(motifsA_xp, axis=(1, 2), keepdims=True)
+    motifsA_norm[motifsA_norm == 0] = 1
+    motifsB_norm = xp.linalg.norm(motifsB_xp, axis=(1, 2), keepdims=True)
+    motifsB_norm[motifsB_norm == 0] = 1
+    motifsA_normalized = motifsA_xp / motifsA_norm
+    motifsB_normalized = motifsB_xp / motifsB_norm
     del motifsA_xp, motifsB_xp  # Free up memory
     # Forward similarity
     sim_1, sim_1_alignment = _compute_similarity(
