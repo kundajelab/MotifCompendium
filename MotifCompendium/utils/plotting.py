@@ -359,7 +359,7 @@ def plot_motif_stack(
             )
         )
     x_min = int(np.min(alignment_h))
-    x_max = int(np.max(alignment_h)) + motif_stack.shape[1]
+    x_max = int(np.max(alignment_h)) + motif_stack.shape[1] - 1  # Inclusive bound
     for motif_info in motif_info_list:
         motif_info.set_bounds(x_min, x_max)
     # Adjust trim: Per stack

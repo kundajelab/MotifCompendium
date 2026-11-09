@@ -2175,7 +2175,7 @@ class MotifCompendium:
                     min(group_xmin_xmax[x][0], x_h),
                     max(
                         group_xmin_xmax[x][1],
-                        x_h + motifs.shape[1],
+                        x_h + motifs.shape[1] - 1,  # bounds are inclusive
                     ),
                 )
                 motif_groups[x].append(motif_info_i)
@@ -2185,7 +2185,7 @@ class MotifCompendium:
                 )
                 motif_groups[x] = [motif_info_i]
                 group_seeds[x] = i
-                group_xmin_xmax[x] = (0, motifs.shape[1])
+                group_xmin_xmax[x] = (0, motifs.shape[1] - 1)  # bounds are inclusive
         # Reindex all motifs + average
         for group_name, group in motif_groups.items():
             # Reindex all motifs in group
@@ -2457,11 +2457,25 @@ class MotifCompendium:
         Args:
             name: The name of the column to add to the metadata.
         """
-        self.metadata[name] = np.diag(
-            utils_similarity.compute_similarities(
-                [self.motifs, utils_motif.reverse_complement(self.motifs)], [(0, 1)]
-            )[0][0]
-        )
+        # Forward-only best shift of each motif against its own reverse complement, prepared
+        # as compute_similarities() does. (compute_similarities() also tries reverse
+        # complementing the reverse complement, i.e. the motif itself, so it always gives 1.)
+        x = utils_motif.ic_scale(self.motifs) if utils_config.get_ic_scale() else self.motifs
+        x = utils_motif.motif_4_to_8(x).astype(np.float64)
+        x = x / np.linalg.norm(x, axis=(1, 2), keepdims=True)
+        x_rc = x[:, ::-1, ::-1]
+        L = x.shape[1]
+        self.metadata[name] = np.max(
+            [
+                np.einsum(
+                    "nlk,nlk->n",
+                    x[:, max(s, 0) : L + min(s, 0)],
+                    x_rc[:, max(-s, 0) : L - max(s, 0)],
+                )
+                for s in range(1 - L, L)
+            ],
+            axis=0,
+        ).astype(np.single)
 
     def extend(self):
         """Add new motifs to the current MotifCompendium."""
