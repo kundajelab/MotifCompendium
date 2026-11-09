@@ -1298,6 +1298,8 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
         if chain_case:
             expected, _ = brute_force_masked(proj, q, starts, ends, penalty, max_count)
             expected = np.where(np.isfinite(expected), np.sqrt(np.maximum(expected, 0.0)), -np.inf)
+            # By N up to max_count, as every collapse: -inf past the most matches the target allows
+            expected = np.pad(expected, (0, max_count + 1 - len(expected)), constant_values=-np.inf)
         else:
             expected = np.full(max_count + 1, -np.inf)
             expected[0] = 0.0
@@ -2238,7 +2240,7 @@ def test_match_pos_penalty(new, n_cases=96, seed=59):
             return core - pen
 
         n_top = min(len(set(starts.tolist())), max_count) if collapse == "none" else max_count
-        expected = np.full(n_top + 1, -np.inf)
+        expected = np.full(max_count + 1, -np.inf)  # By N up to max_count (every collapse): -inf past n_top
         expected[0] = 0.0
         for N in range(1, n_top + 1):
             for chosen in itertools.combinations(range(len(proj)), N):

@@ -175,9 +175,9 @@ def run_modified_bellman_ford_composite(
             so that the summed aligned subunits are the best fit of the collapsed alignment to the
             target (collapse="none": b) - np.array of shape (N,)
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
-            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile; collapse
-            "none": only up to the most matches the target allows, not match_count_max) -
-            np.array, only if return_match_profile
+            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile), up to
+            match_count_max (collapse="none" with match_count_max=None: up to the most matches the target
+            allows) - np.array, only if return_match_profile
     '''
     ## Check arguments
     F, M, D = subunit_motif_stack.shape
@@ -284,8 +284,11 @@ def run_modified_bellman_ford_composite(
         explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len,
                                                   cost if cost is not None else np.zeros((1, len(covered))),
                                                   match_count_max, cost_rows=cost_rows)
-        index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
-        best = {N: ([index[m] for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
+        if match_count_max is not None:  # By N up to match_count_max, as the other collapses (-inf: impossible)
+            explained = np.pad(explained, (0, match_count_max + 1 - len(explained)), constant_values=-np.inf)
+        index = np.full(matchable.shape, -1)  # The placement of each (candidate, start)
+        index[pairs_c, pairs_l] = np.arange(len(pairs_c))
+        best = {N: ([int(index[m]) for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
     else:
         explained = np.full(match_count_max + 1, -np.inf)
         explained[0] = 0.0
@@ -310,7 +313,8 @@ def run_modified_bellman_ford_composite(
             no_overlap[0, 0] = 0.0
             disjoint, disjoint_trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, no_overlap,
                                                               match_count_max, cost_rows=np.zeros(matchable.shape, dtype=int))
-            index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
+            index = np.full(matchable.shape, -1)  # The placement of each (candidate, start)
+            index[pairs_c, pairs_l] = np.arange(len(pairs_c))
 
             def member_cost(E_before, b):  # The overlap penalty of placements b, the earlier members reaching E_before
                 j = np.minimum(E_before, ends[b]) - pairs_l[b]
@@ -328,13 +332,15 @@ def run_modified_bellman_ford_composite(
                     floor = np.nextafter(bar * bar, -np.inf) if bar > 0 else -np.inf  # Reaching the bar counts (target_similarity: >=)
                 value, chosen = -np.inf, []
                 if N < len(disjoint) and np.isfinite(disjoint[N]):
-                    value, chosen = float(disjoint[N]), [index[x] for x in disjoint_trace(N)]
+                    value, chosen = float(disjoint[N]), [int(index[x]) for x in disjoint_trace(N)]
                 value, chosen, scale = _best_collapsed_set(
                     proj, pairs_l, ends, pairs_c, unit, N, value, chosen,
-                    seed=best[N - 1][0],
+                    seed=best[N - 1][0] if N - 1 in best else None,
                     member_cost=member_cost if cost is not None else None, floor=floor)
                 if not chosen:
-                    break  # No set of N, nor of more
+                    if floor == -np.inf or N >= len(np.unique(pairs_l)):
+                        break  # No set of N, nor of more (N + 1 matches need N + 1 starts)
+                    continue  # None above floor, which N cannot change the choice below: more matches still may
                 explained[N], best[N] = value, (chosen, scale)
     mbf_profile = np.where(np.isfinite(explained), np.sqrt(np.maximum(explained, 0.0)), -np.inf)  # Cosines
 
@@ -576,6 +582,7 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
     order = np.argsort(pairs_l, kind="stable")
     bounds = np.searchsorted(pairs_l[order], starts)
     Es = np.arange(P)
+    J_all = int(cand_len.max())  # Chains of earlier starts reach E <= l - 1 + J_all
     for s_i, l in enumerate(starts):
         ks = order[bounds[s_i]:bounds[s_i + 1] if s_i + 1 < len(starts) else len(order)]  # (K_l,)
         t = ends[ks]
@@ -586,8 +593,10 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
                 else overlap_costs[cost_rows[pairs_c[ks], l]])  # (K_l, >= J+1)
         cost_full = cost[np.arange(len(ks)), lens]  # (K_l,): Covered
         offers = [(np.ones(len(ks), dtype=int), t, scores, ks, np.full(len(ks), -1))]  # (n, E reached, value, candidate, E before)
-        for n in range(2, num_n + 1):
+        for n in range(2, min(num_n, s_i + 1) + 1):  # A chain of n - 1 needs n - 1 earlier starts
             prior = best[:, n - 1]  # (P,): Chains with an earlier start only (this start's are offered after)
+            if not np.isfinite(prior).any():
+                break  # No chain of n - 1 yet, so none of n or more
             pre_max, pre_arg = _first_running_max(prior)
             a_val, a_from = np.full(len(ks), pre_max[l]), np.full(len(ks), pre_arg[l])  # E <= l
             inner = np.where(np.arange(1, J + 1)[None, :] <= lens[:, None],
@@ -598,11 +607,13 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
             val_t, from_t = np.where(pick, b_val, a_val), np.where(pick, b_from, a_from)
             ok = np.isfinite(val_t)
             offers.append((np.full(int(ok.sum()), n), t[ok], (val_t + scores)[ok], ks[ok], from_t[ok]))
-            cov = np.where(Es[None, :] > t[:, None], prior[None, :] - cost_full[:, None] + scores[:, None], -np.inf)  # (K_l, P)
-            k_best = cov.argmax(axis=0)  # (P,): The best candidate covered by a chain reaching each E
-            v_best = cov[k_best, Es]
+            E_win = Es[l + 1:l + J_all]  # The E an earlier chain can reach past l (elsewhere prior is -inf)
+            cov = np.where(E_win[None, :] > t[:, None],
+                           prior[None, E_win] - cost_full[:, None] + scores[:, None], -np.inf)  # (K_l, len(E_win))
+            k_best = cov.argmax(axis=0)  # The best candidate covered by a chain reaching each E
+            v_best = cov[k_best, np.arange(len(E_win))]
             okE = np.isfinite(v_best)
-            offers.append((np.full(int(okE.sum()), n), Es[okE], v_best[okE], ks[k_best[okE]], Es[okE]))
+            offers.append((np.full(int(okE.sum()), n), E_win[okE], v_best[okE], ks[k_best[okE]], E_win[okE]))
         n_o, e_o, v_o, k_o, from_o = (np.concatenate(x) for x in zip(*offers))
         better = np.flatnonzero(v_o > best[e_o, n_o])  # Than the chains of earlier starts
         if len(better) == 0:
@@ -999,6 +1010,8 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
     if seed is not None and len(seed) == n - 1:
         js = order[:min(K, 4096)]
         js = js[~np.isin(starts[js], starts[seed])]
+        if len(js) == 0:  # The top ones all start where the seed does: the top ones that do not (a set, if one exists)
+            js = order[~np.isin(starts[order], starts[seed])][:4096]
         if len(js):
             U_seed = _placed_units(seed, starts, ends, cands, unit, P)
             Xs = _set_overlap(seed, proj, U_seed)
