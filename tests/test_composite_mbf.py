@@ -892,29 +892,12 @@ def brute_force_chains(scores, matchable, lengths, penalty, max_count, weight):
     return profile
 
 
-def pool(x_i, x_j, p):
-    """Lp pool of two nonnegative arrays, entry by entry: (x_i^p + x_j^p)^(1/p), the maximum for p = inf."""
-    return np.maximum(x_i, x_j) if np.isinf(p) else (x_i ** p + x_j ** p) ** (1.0 / p)
+def collapse_pair(collapse, v_i, v_j):
+    """The collapsed alignment of two scaled placements: their sum; their maximum, entry by entry (max_norm)."""
+    return np.maximum(v_i, v_j) if collapse == "max_norm" else v_i + v_j
 
 
-def collapse_pool_p(collapse, collapse_p):
-    """The order of the Lp pool of a collapse (None: the sum or mean, or lsq_norm)."""
-    return {"max_norm": np.inf, "lp_norm": collapse_p}.get(collapse)
-
-
-def collapse_pair(collapse, collapse_p, v_i, v_j, lo, hi):
-    """The collapsed alignment of two scaled placements: their sum; their Lp pool (max_norm,
-    lp_norm); halved where both windows cover (mean_norm)."""
-    q = collapse_pool_p(collapse, collapse_p)
-    if q is not None:
-        return pool(v_i, v_j, q)
-    r = v_i + v_j
-    if hi > lo and collapse == "mean_norm":
-        r[lo:hi] /= 2
-    return r
-
-
-def pair_score(target, collapse, collapse_p, b_i, b_j, u_i, u_j, lo, hi):
+def pair_score(target, collapse, b_i, b_j, u_i, u_j):
     """Squared score of a pair of placements (unit vectors u, projections b), before the overlap
     penalty, and the scale of each over its b: the energy the collapsed alignment explains,
     L2-normalized (<t, r>^2 / |r|^2); lsq_norm: the energy of the non-negative least-squares fit of the
@@ -925,14 +908,14 @@ def pair_score(target, collapse, collapse_p, b_i, b_j, u_i, u_j, lo, hi):
         x, _ = nnls(basis, target.ravel())
         r = basis @ x
         return 2 * float(target.ravel() @ r) - float(r @ r), [x[0] / b_i if b_i > 0 else 0.0, x[1] / b_j if b_j > 0 else 0.0]
-    r = collapse_pair(collapse, collapse_p, b_i * u_i, b_j * u_j, lo, hi)
+    r = collapse_pair(collapse, b_i * u_i, b_j * u_j)
     tr, rr = float((target * r).sum()), float((r * r).sum())
     if rr <= 0:
         return -np.inf, [1.0, 1.0]
     return tr * tr / rr, [tr / rr, tr / rr]
 
 
-def brute_force_collapsed(target, proj, starts, ends, vectors, weight, penalty, collapse="sum_norm", collapse_p=None):
+def brute_force_collapsed(target, proj, starts, ends, vectors, weight, penalty, collapse="sum_norm"):
     """Best squared score over every pair of placements with distinct starts (pair_score(), minus
     penalty * the weight of the positions both windows cover), and the pair, by start."""
     W = np.concatenate([[0.0], np.cumsum(weight)])
@@ -941,31 +924,29 @@ def brute_force_collapsed(target, proj, starts, ends, vectors, weight, penalty, 
         if starts[i] == starts[j]:
             continue
         lo, hi = max(starts[i], starts[j]), min(ends[i], ends[j])
-        e, _ = pair_score(target, collapse, collapse_p, proj[i], proj[j], vectors[i], vectors[j], lo, hi)
+        e, _ = pair_score(target, collapse, proj[i], proj[j], vectors[i], vectors[j])
         v = e - (penalty * (W[hi] - W[lo]) if hi > lo else 0.0)
         if v > value + 1e-12:
             value, pair = v, sorted([i, j], key=lambda k: starts[k])
     return value, pair
 
 
-COLLAPSES = [("sum_norm", None), ("mean_norm", None), ("none", None), ("max_norm", None), ("lp_norm", 2.0),
-             ("lp_norm", 3.5), ("lsq_norm", None)]
+COLLAPSES = ["sum_norm", "none", "max_norm", "lsq_norm"]
 
 
 def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
     """l. run_modified_bellman_ford_composite()'s score is the cosine similarity of the motif with
     its collapsed alignment, L2-normalized: each subunit, placed at its start (zero elsewhere), is
     scaled by its cosine to the whole padded, L2-normalized motif (its least-squares weight), and the
-    scaled subunits are summed (sum_norm), pooled by their maximum (max_norm) or Lp norm (lp_norm)
-    entry by entry, averaged where they overlap (mean_norm), summed with both scales refit by
-    non-negative least squares (lsq_norm, scipy's nnls), or not collapsed (none: the squared scores add,
+    scaled subunits are summed (sum_norm), pooled by their maximum entry by entry (max_norm), summed
+    with both scales refit by non-negative least squares (lsq_norm, scipy's nnls), or not collapsed (none: the squared scores add,
     minus the overlap penalty). Computed here
     from scratch over every alignment (brute force): the profile, the reported matches re-scored,
     and the scales; every collapse with every trim, penalty, threshold and limit. Also: an
     imperfect match scores its cosine; the defaults (no
     overlap penalty, 0.05 per subunit in cosine units, target similarity 0.9, at most 2 subunits);
-    target_similarity stops at the fewest subunits reaching it; lp_norm with p = 1 and p = inf is
-    sum_norm and max_norm; and match_count_max above 2 and a misused collapse_p are rejected."""
+    target_similarity stops at the fewest subunits reaching it; and match_count_max above 2 and the
+    removed collapses (lp_norm, mean_norm) and collapse_p are rejected; signed max_norm is finite."""
     import inspect
     rng = np.random.default_rng(seed)
     n_bad = n_runs = 0
@@ -974,7 +955,7 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
         target = rng.normal(size=(L, 4)) * (rng.random((L, 1)) < 0.8)
         stack = np.abs(rng.normal(size=(F, M, 4)))  # No all-zero subunit (trimming one away raises)
         n_modes = len(COLLAPSES)
-        collapse, collapse_p = COLLAPSES[i % n_modes]
+        collapse = COLLAPSES[i % n_modes]
         trim = (True, 0)[(i // n_modes) % 2]
         penalty = (0.0, 0.5)[(i // (2 * n_modes)) % 2]
         sim_threshold = (0.0, 0.4)[(i // (4 * n_modes)) % 2]
@@ -982,7 +963,7 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
         out = new.run_modified_bellman_ford_composite(
             target, stack, sim_threshold=sim_threshold, overlap_penalty_fraction=penalty, match_count_max=max_count,
             match_count_penalty=0.0, target_similarity=None, subunit_motif_trim=trim, return_match_profile=True,
-            collapse=collapse, collapse_p=collapse_p)
+            collapse=collapse)
 
         # From scratch: Candidates (as given, reverse complemented), on the padded, normalized target
         subunits = new._trim_subunits(np.abs(stack), trim)
@@ -1016,8 +997,7 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
             if len(proj):
                 expected[1] = proj.max()
             if len(proj) and max_count == 2:
-                value, _ = brute_force_collapsed(target_norm, proj, starts, ends, vectors, weight, penalty, collapse,
-                                                 collapse_p)
+                value, _ = brute_force_collapsed(target_norm, proj, starts, ends, vectors, weight, penalty, collapse)
                 expected[2] = np.sqrt(max(value, 0.0)) if np.isfinite(value) else -np.inf
         profile = out[7]
         n_runs += 1
@@ -1040,7 +1020,7 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
             else:
                 k_i, k_j = matches
                 lo, hi = max(starts[k_i], starts[k_j]), min(ends[k_i], ends[k_j])
-                e, f = pair_score(target_norm, collapse, collapse_p, proj[k_i], proj[k_j], vectors[k_i], vectors[k_j], lo, hi)
+                e, f = pair_score(target_norm, collapse, proj[k_i], proj[k_j], vectors[k_i], vectors[k_j])
                 pen = penalty * float(weight[lo:hi].sum()) if hi > lo else 0.0
                 rescored, scales = np.sqrt(max(e - pen, 0.0)), [proj[k_i] * f[0], proj[k_j] * f[1]]
             if abs(rescored - out[0]) > 1e-9 or abs(out[0] - profile.max()) > 1e-9:
@@ -1050,7 +1030,7 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
         if problems:
             n_bad += 1
             if n_bad <= 5:
-                print(f"  [FAIL] {collapse} (p={collapse_p}) F={F} M={M} L={L} trim={trim} p={penalty} thr={sim_threshold} "
+                print(f"  [FAIL] {collapse} F={F} M={M} L={L} trim={trim} p={penalty} thr={sim_threshold} "
                       f"max={max_count}: {problems[:2]}")
 
     # An imperfect match scores its cosine to the motif
@@ -1088,8 +1068,7 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
         print(f"  [FAIL] target similarity: profile {stop[7]}, subunits {len(stop[3])} (0.9) and {len(free[3])} (None)")
 
     # Validation
-    for bad, extra in ((None, {}), (0, {}), (True, {}), (3, dict(collapse="lsq_norm")), (5, dict(collapse="mean_norm")),
-                       (3, dict(collapse="lp_norm", collapse_p=2.0))):
+    for bad, extra in ((None, {}), (0, {}), (True, {}), (3, dict(collapse="lsq_norm")), (5, dict(collapse="max_norm"))):
         try:
             new.run_modified_bellman_ford_composite(target, stack, match_count_max=bad, **extra)
         except ValueError:
@@ -1110,35 +1089,25 @@ def test_composite_score(new, n_cases=24 * len(COLLAPSES), seed=23):
     else:
         n_bad += 1
         print("  [FAIL] accepted collapse='max'")
-    for kw_bad in (dict(collapse="lp_norm"), dict(collapse="lp_norm", collapse_p=0.5), dict(collapse="lp_norm", collapse_p=True),
-                   dict(collapse="lp_norm", collapse_p="2"), dict(collapse="sum_norm", collapse_p=2.0),
-                   dict(collapse="max_norm", collapse_p=np.inf)):
+    # The removed collapses (lp_norm, mean_norm) and collapse_p
+    for kw_bad, error in ((dict(collapse="lp_norm"), ValueError), (dict(collapse="mean_norm"), ValueError),
+                          (dict(collapse="sum_norm", collapse_p=2.0), TypeError)):
         try:
             new.run_modified_bellman_ford_composite(target, stack, **kw_bad)
-        except ValueError:
+        except error:
             continue
         n_bad += 1
         print(f"  [FAIL] accepted {kw_bad}")
 
-    # lp_norm: p = 1 is sum_norm and p = inf is max_norm, output for output
+    # Signed (8 channels): max_norm's collapse (each base's positive and negative parts pooled apart) is scored, finite
     rng = np.random.default_rng(seed + 1)
+    kw = dict(match_count_penalty=0.0, target_similarity=None, return_match_profile=True)
     for _ in range(8):
-        target = rng.normal(size=(int(rng.integers(6, 12)), 4))
-        stack = np.abs(rng.normal(size=(3, 5, 4)))
-        kw = dict(match_count_penalty=0.0, target_similarity=None, return_match_profile=True)
-        for (c_a, p_a), (c_b, p_b) in ((("lp_norm", 1), ("sum_norm", None)), (("lp_norm", np.inf), ("max_norm", None))):
-            out_a = new.run_modified_bellman_ford_composite(target, stack, collapse=c_a, collapse_p=p_a, **kw)
-            out_b = new.run_modified_bellman_ford_composite(target, stack, collapse=c_b, collapse_p=p_b, **kw)
-            if not same_outputs(out_a, out_b):
-                n_bad += 1
-                print(f"  [FAIL] lp_norm p={p_a} differs from {c_b}")
-        # Signed (8 channels): The pooled collapse is scored, finite
-        for c_s, p_s in (("max_norm", None), ("lp_norm", 2.0)):
-            out_s = new.run_modified_bellman_ford_composite(rng.normal(size=(10, 4)), rng.normal(size=(3, 5, 4)),
-                                                              label_unsigned=False, collapse=c_s, collapse_p=p_s, **kw)
-            if not (np.isfinite(out_s[0]) and np.isfinite(out_s[1])):
-                n_bad += 1
-                print(f"  [FAIL] signed {c_s}: mbf_score {out_s[0]!r}, sim_score {out_s[1]!r}")
+        out_s = new.run_modified_bellman_ford_composite(rng.normal(size=(10, 4)), rng.normal(size=(3, 5, 4)),
+                                                          label_unsigned=False, collapse="max_norm", **kw)
+        if not (np.isfinite(out_s[0]) and np.isfinite(out_s[1])):
+            n_bad += 1
+            print(f"  [FAIL] signed max_norm: mbf_score {out_s[0]!r}, sim_score {out_s[1]!r}")
     for limit in (3, None):
         new.run_modified_bellman_ford_composite(target, stack, collapse="none", match_count_max=limit,
                                                   subunit_motif_trim=0)
@@ -1153,13 +1122,11 @@ def test_pooled_search(new, n_cases=14, seed=31):
     placements of random lengths and starts, the best pair scores the same as the best over every
     pair (brute force), with and without an overlap penalty, in small blocks so that the searches
     cross blocks and prune; also when every pair overlaps (no pair without overlap to start from).
-    _best_pooled_pair(): lp_norm p = 1.5, 2, 4 and max_norm; _best_collapsed_pair(): lsq_norm and
-    sum_norm; _best_mean_pair(): mean_norm. The penalty is on the motif energy of the overlap, or the
+    _best_max_pair(): max_norm; _best_collapsed_pair(): lsq_norm and sum_norm. The penalty is on the motif energy of the overlap, or the
     masked one (overlap_cost_prefix: the later-starting placement's own <motif, b u> on the overlap)."""
     rng = np.random.default_rng(seed)
     n_bad = n_runs = 0
-    modes = [("lp 1.5", 1.5), ("lp 2", 2.0), ("lp 4", 4.0), ("max_norm", np.inf), ("lsq_norm", None), ("sum_norm", 1.0),
-             ("mean_norm", None)]
+    modes = ["max_norm", "lsq_norm", "sum_norm"]
     for case in range(n_cases):
         P, D = int(rng.integers(20, 50)), 4
         t = np.abs(rng.normal(size=(P, D))) * (rng.random((P, 1)) < 0.85)
@@ -1196,11 +1163,10 @@ def test_pooled_search(new, n_cases=14, seed=31):
         later = np.where(starts[i_all] > starts[j_all], i_all, j_all)
         masked_all = np.where(hi_all > lo_all, proj[later] * prefix[later, np.clip(hi_all - starts[later], 0, None)], 0.0)
 
-        def brute(name, q, penalty, masked=False):
+        def brute(name, penalty, masked=False):
             best = -np.inf
             for c0 in range(0, len(i_all), 20000):
                 ii, jj = i_all[c0:c0 + 20000], j_all[c0:c0 + 20000]
-                lo, hi = lo_all[c0:c0 + 20000], hi_all[c0:c0 + 20000]
                 if name == "lsq_norm":
                     b_i, b_j = proj[ii], proj[jj]
                     g = (U[ii] * U[jj]).sum(axis=(1, 2))
@@ -1209,37 +1175,30 @@ def test_pooled_search(new, n_cases=14, seed=31):
                     both = (x_i >= 0) & (x_j >= 0) & (det > 1e-12)
                     val = np.where(both, x_i * b_i + x_j * b_j, np.maximum(b_i ** 2, b_j ** 2))
                 else:
-                    if name == "mean_norm":
-                        r = V[ii] + V[jj]
-                        both = (np.arange(P)[None, :] >= lo[:, None]) & (np.arange(P)[None, :] < hi[:, None])
-                        r = (r * np.where(both, 0.5, 1.0)[:, :, None]).reshape(len(ii), -1)
-                    else:
-                        r = pool(V[ii], V[jj], q).reshape(len(ii), -1)
+                    r = collapse_pair(name, V[ii], V[jj]).reshape(len(ii), -1)
                     y, z2 = r @ t.reshape(-1), (r * r).sum(axis=1)
                     val = np.where(y > 0, y * y / np.maximum(z2, 1e-300), -np.inf)
                 charge = masked_all[c0:c0 + 20000] if masked else overlap[c0:c0 + 20000]
                 best = max(best, float((val - penalty * charge).max()))
             return best
 
-        for name, q in modes:
+        for name in modes:
             for penalty, masked in ((0.0, False), (0.3, False), (0.3, True), (1.0, True)):
-                expected = brute(name, q, penalty, masked)
+                expected = brute(name, penalty, masked)
                 args = (proj, starts, ends, cands, unit)
                 kw = dict(overlap_cost_prefix=penalty * proj[:, None] * prefix) if masked else {}
                 if name in ("lsq_norm", "sum_norm"):
                     value, pair, _ = new._best_collapsed_pair(*args, weight, penalty, row_block=16, col_block=64, score=name, **kw)
-                elif name == "mean_norm":
-                    value, pair, _ = new._best_mean_pair(*args, t, weight, penalty, row_block=16, **kw)
                 else:
-                    value, pair, _ = new._best_pooled_pair(*args, t, weight, penalty, q, row_block=16, col_block=64,
-                                                           pair_block=32, **kw)
+                    value, pair, _ = new._best_max_pair(*args, t, weight, penalty, row_block=16, col_block=64,
+                                                        pair_block=32, **kw)
                 n_runs += 1
                 if abs(value - expected) > 1e-9 or (pair is not None and starts[pair[0]] >= starts[pair[1]]):
                     n_bad += 1
                     if n_bad <= 5:
                         print(f"  [FAIL] case {case} K={K} P={P} {name} penalty={penalty} masked={masked} narrow={narrow}: value {value!r} "
                               f"vs brute force {expected!r}, pair {pair}")
-    print(f"m. pair searches at scale (lp_norm, max_norm, lsq_norm, sum_norm, mean_norm; energy and masked penalties): "
+    print(f"m. pair searches at scale (max_norm, lsq_norm, sum_norm; energy and masked penalties): "
           f"{n_runs - n_bad}/{n_runs} best pairs exact (brute force over every pair)")
     return n_bad
 
@@ -1284,14 +1243,14 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
     with penalties 1 and 0.5, both trims and thresholds: collapse="none" over every chain of up to 3
     subunits (brute force), its profile, the reported matches re-scored, the scales (b), and sim_score,
     the similarity of the reconstruction with each incoming subunit taken out, times the penalty, where
-    it covers the previous one; and sum_norm, mean_norm, max_norm, lp_norm and lsq_norm over every pair
+    it covers the previous one; and sum_norm, max_norm and lsq_norm over every pair
     (their collapsed score, minus the later-starting subunit's masked cost), with the matches re-scored
     and the scales. Also: with penalty 0 it is the energy mode, output for output; the defaults (masked,
     penalty 0, sum_norm); and an unknown mode is rejected."""
     import inspect
     rng = np.random.default_rng(seed)
     n_bad = n_runs = 0
-    pair_collapses = [("sum_norm", None), ("mean_norm", None), ("max_norm", None), ("lp_norm", 2.0), ("lsq_norm", None)]
+    pair_collapses = ["sum_norm", "max_norm", "lsq_norm"]
     for i in range(n_cases + n_pair_cases):
         chain_case = i < n_cases
         F, M, L = int(rng.integers(1, 4)), int(rng.integers(3, 6)), int(rng.integers(5, 10))
@@ -1302,13 +1261,13 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
         trim = (True, 0)[(i // 8) % 2]
         sim_threshold = (0.0, 0.4)[(i // 16) % 2]
         if chain_case:
-            collapse, collapse_p, max_count = "none", None, (1, 2, 3)[(i // 32) % 3]
+            collapse, max_count = "none", (1, 2, 3)[(i // 32) % 3]
         else:
-            collapse, collapse_p = pair_collapses[i % len(pair_collapses)]
+            collapse = pair_collapses[i % len(pair_collapses)]
             max_count = (2, 1)[(i // 64) % 2]
         out = new.run_modified_bellman_ford_composite(
             target, stack, sim_threshold=sim_threshold, overlap_penalty_fraction=penalty, overlap_penalty_mode="masked",
-            collapse=collapse, collapse_p=collapse_p, match_count_max=max_count, match_count_penalty=0.0,
+            collapse=collapse, match_count_max=max_count, match_count_penalty=0.0,
             target_similarity=None, subunit_motif_trim=trim, return_match_profile=True, label_unsigned=not signed)
 
         # From scratch: Candidates (as given, reverse complemented), on the padded, normalized target
@@ -1347,7 +1306,7 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
                     if starts[x] == starts[y]:
                         continue
                     lo, hi = max(starts[x], starts[y]), min(ends[x], ends[y])
-                    e, _ = pair_score(target_norm, collapse, collapse_p, proj[x], proj[y], vectors[x], vectors[y], lo, hi)
+                    e, _ = pair_score(target_norm, collapse, proj[x], proj[y], vectors[x], vectors[y])
                     best = max(best, e - masked_cost(*later(x, y), starts, ends, proj, q, penalty))
                 expected[2] = np.sqrt(max(best, 0.0)) if np.isfinite(best) else -np.inf
         profile = out[7]
@@ -1365,7 +1324,7 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
             else:
                 k_i, k_j = matches
                 lo, hi = max(starts[k_i], starts[k_j]), min(ends[k_i], ends[k_j])
-                e, f = pair_score(target_norm, collapse, collapse_p, proj[k_i], proj[k_j], vectors[k_i], vectors[k_j], lo, hi)
+                e, f = pair_score(target_norm, collapse, proj[k_i], proj[k_j], vectors[k_i], vectors[k_j])
                 energy = e - masked_cost(*later(k_i, k_j), starts, ends, proj, q, penalty)
                 scales = [proj[k_i] * f[0], proj[k_j] * f[1]]
             rescored = np.sqrt(max(energy, 0.0)) if matches else 0.0
@@ -1393,7 +1352,7 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
         if problems:
             n_bad += 1
             if n_bad <= 5:
-                print(f"  [FAIL] masked {collapse} (p={collapse_p}) F={F} M={M} L={L} signed={signed} penalty={penalty} "
+                print(f"  [FAIL] masked {collapse} F={F} M={M} L={L} signed={signed} penalty={penalty} "
                       f"trim={trim} thr={sim_threshold} max={max_count}: {problems[:2]}")
 
     # The chain DP behind it (_chain_composite_union): random scores, lengths and cost tables, against brute force over
@@ -1438,8 +1397,8 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
     # Penalty 0: The energy mode, output for output, with every collapse
     for n_i in range(12):
         target, stack = rng.normal(size=(int(rng.integers(6, 12)), 4)), np.abs(rng.normal(size=(3, 5, 4)))
-        collapse, collapse_p = ([("none", None)] + pair_collapses)[n_i % 6]
-        kw = dict(collapse=collapse, collapse_p=collapse_p, overlap_penalty_fraction=0.0, match_count_penalty=0.0,
+        collapse = (["none"] + pair_collapses)[n_i % 4]
+        kw = dict(collapse=collapse, overlap_penalty_fraction=0.0, match_count_penalty=0.0,
                   target_similarity=None, return_match_profile=True)
         if not same_outputs(new.run_modified_bellman_ford_composite(target, stack, overlap_penalty_mode="masked", **kw),
                             new.run_modified_bellman_ford_composite(target, stack, overlap_penalty_mode="energy", **kw)):
@@ -1505,7 +1464,7 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
     their scales are b * B / (B + 2X); N <= 2 is the same as with match_count_max=2, output for output.
     _best_collapsed_set() at scale (up to 90 placements, every set overlapping or not) is the best over
     every set; exact_profile=False (the default: N >= 3 searched only where N could be chosen) returns the same
-    alignment as exact_profile=True; a planted 3-subunit composite is recovered; lp_norm with p = 1 is sum_norm; and
+    alignment as exact_profile=True; a planted 3-subunit composite is recovered; and
     more than 2 subunits with sum_norm warns that it is much slower (not 2, not collapse="none")."""
     import warnings
     warnings.filterwarnings("ignore", message=r".*searches sets of 3 or more subunits.*")  # Checked below
@@ -1519,10 +1478,10 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
         penalty, mode = ((0.0, "masked"), (0.5, "energy"), (0.5, "masked"))[(i // 2) % 3]
         trim = (True, 0)[(i // 6) % 2]
         sim_threshold = (0.0, 0.4)[(i // 12) % 2]
-        collapse, collapse_p = (("sum_norm", None), ("lp_norm", 1.0))[(i // 24) % 2] if i < 48 else ("sum_norm", None)
+        collapse = "sum_norm"
         kw = dict(sim_threshold=sim_threshold, overlap_penalty_fraction=penalty, overlap_penalty_mode=mode,
                   match_count_penalty=0.0, target_similarity=None, subunit_motif_trim=trim, return_match_profile=True,
-                  collapse=collapse, collapse_p=collapse_p, exact_profile=True)
+                  collapse=collapse, exact_profile=True)
         out = new.run_modified_bellman_ford_composite(target, stack, match_count_max=max_count, **kw)
         two = new.run_modified_bellman_ford_composite(target, stack, match_count_max=2, **kw)
 
@@ -1679,7 +1638,7 @@ def test_composite_varlen(new, seed=21):
     """j. run_modified_bellman_ford_composite(): subunits of any lengths (subunit_motif_trim), ordered by
     position. The chain DP (collapse="none") is the best over every chain (brute force), by number
     of matches, with an overlap penalty (per bp or energy-weighted) and a limit; the pair searches
-    (sum_norm, mean_norm) are the best over every pair of placements, with or without an overlap
+    (sum_norm, max_norm) are the best over every pair of placements, with or without an overlap
     penalty, across several blocks; planted composites of mixed lengths, in any
     order, orientation and repetition, are recovered; and signed motifs, trimming and the default
     limit of 2."""
@@ -1718,7 +1677,7 @@ def test_composite_varlen(new, seed=21):
             n_bad += 1
             if n_bad <= 5:
                 print(f"  [FAIL] chain C={C} S={S} p={penalty} max={max_count}: {problems[:1]}")
-    # (b) The pair searches (sum_norm, mean_norm), against brute force (small blocks)
+    # (b) The pair searches (sum_norm, max_norm), against brute force (small blocks)
     for i in range(150):
         K, S, D = int(rng.integers(2, 12)), int(rng.integers(4, 12)), (4, 8)[i % 2]
         target = np.abs(rng.normal(size=(S, D))) + 0.01  # Every placement has b > 0, as every matchable one
@@ -1737,13 +1696,13 @@ def test_composite_varlen(new, seed=21):
         proj = np.array([float((target * v).sum()) for v in vectors])  # b = <target, placed candidate>
         weight = (target * target).sum(axis=1)
         penalty = (0.0, 0.3)[i % 2]
-        collapse = ("sum_norm", "mean_norm")[(i // 2) % 2]
+        collapse = ("sum_norm", "max_norm")[(i // 2) % 2]
         if collapse == "sum_norm":
             value, pair, scale = new._best_collapsed_pair(proj, starts, ends, np.arange(K), unit, weight, penalty,
                                                           row_block=2, col_block=3)
         else:
-            value, pair, scale = new._best_mean_pair(proj, starts, ends, np.arange(K), unit, target, weight, penalty,
-                                                     row_block=2)
+            value, pair, scale = new._best_max_pair(proj, starts, ends, np.arange(K), unit, target, weight, penalty,
+                                                    row_block=2, col_block=3, pair_block=2)
         expected, _ = brute_force_collapsed(target, proj, starts, ends, vectors, weight, penalty, collapse)
         n_runs += 1
         problems = []
@@ -1751,10 +1710,8 @@ def test_composite_varlen(new, seed=21):
             problems.append(f"value {value!r} vs brute force {expected!r}")
         elif pair is not None:
             i0, j0 = pair
-            r = proj[i0] * vectors[i0] + proj[j0] * vectors[j0]
+            r = collapse_pair(collapse, proj[i0] * vectors[i0], proj[j0] * vectors[j0])
             lo, hi = max(starts[i0], starts[j0]), min(ends[i0], ends[j0])
-            if collapse == "mean_norm" and hi > lo:
-                r[lo:hi] /= 2
             tr, rr = float((target * r).sum()), float((r * r).sum())
             pen = penalty * float(weight[lo:hi].sum()) if hi > lo else 0.0
             if starts[i0] >= starts[j0] or abs(tr * tr / rr - pen - value) > 1e-12 or abs(scale - tr / rr) > 1e-12:
@@ -2188,7 +2145,7 @@ def test_subunit_groups(new, n_cases=24, seed=53):
     bad groups are rejected.'''
     rng = np.random.default_rng(seed)
     n_fail = n_runs = 0
-    collapses = [("sum_norm", None), ("lsq_norm", None), ("max_norm", None), ("lp_norm", 2.0), ("mean_norm", None)]
+    collapses = ["sum_norm", "lsq_norm", "max_norm"]
     for case in range(n_cases):
         F, M = int(rng.integers(3, 7)), int(rng.integers(5, 9))
         stack = np.zeros((F, M, 4))
@@ -2205,8 +2162,8 @@ def test_subunit_groups(new, n_cases=24, seed=53):
         groups = rng.integers(0, 2, F)
         groups[:2] = (0, 1)
         g0, g1 = np.flatnonzero(groups == 0), np.flatnonzero(groups == 1)
-        for collapse, p in collapses:
-            kw = dict(collapse=collapse, collapse_p=p, match_count_penalty=0.05)
+        for collapse in collapses:
+            kw = dict(collapse=collapse, match_count_penalty=0.05)
             out = new.run_modified_bellman_ford_composite(target, stack, subunit_groups=groups, **kw)
             idx = out[3]
             n_runs += 1
@@ -2251,6 +2208,133 @@ def test_subunit_groups(new, n_cases=24, seed=53):
     return n_fail
 
 
+def test_match_pos_penalty(new, n_cases=96, seed=59):
+    '''q. match_pos_penalty: each position of a subunit that earlier subunits cover (any of them; with
+    collapse="none" and the energy penalty, the previous one) costs match_pos_penalty^2 / L, L the target
+    length, subtracted from the squared score along with the overlap penalty. Computed here from scratch
+    over every alignment (brute force): collapse="none" (up to 3 subunits; no overlap penalty, masked, or
+    energy), sum_norm (2 and 3 subunits; no overlap penalty, masked, or energy), lsq_norm and max_norm, both
+    trims and thresholds: the profile, and the reported matches re-scored. Also: 0 (the default) is no
+    penalty, output for output, with every collapse; a negative penalty is rejected.'''
+    import inspect
+    import warnings
+    warnings.filterwarnings("ignore", message=r".*searches sets of 3 or more subunits.*")
+    rng = np.random.default_rng(seed)
+    n_bad = n_runs = 0
+    settings = [("none", 3, 0.0, "masked"), ("none", 3, 1.0, "masked"), ("none", 3, 0.5, "energy"),
+                ("sum_norm", 2, 0.0, "masked"), ("sum_norm", 2, 0.5, "masked"), ("sum_norm", 2, 0.5, "energy"),
+                ("sum_norm", 3, 0.0, "masked"), ("sum_norm", 3, 0.5, "masked"), ("sum_norm", 3, 0.5, "energy"),
+                ("lsq_norm", 2, 0.5, "masked"), ("max_norm", 2, 0.0, "masked"), ("max_norm", 2, 0.5, "energy")]
+    n_set = len(settings)
+    for i in range(n_cases):
+        collapse, max_count, penalty, mode = settings[i % n_set]
+        mpp = (0.3, 1.0)[(i // n_set) % 2]
+        trim = (True, 0)[(i // (2 * n_set)) % 2]
+        sim_threshold = (0.0, 0.4)[(i // (4 * n_set)) % 2]
+        F, M, L = int(rng.integers(1, 3)), int(rng.integers(3, 5)), int(rng.integers(5, 9))
+        target = rng.normal(size=(L, 4)) * (rng.random((L, 1)) < 0.8)
+        stack = np.abs(rng.normal(size=(F, M, 4)))
+        out = new.run_modified_bellman_ford_composite(
+            target, stack, sim_threshold=sim_threshold, overlap_penalty_fraction=penalty, overlap_penalty_mode=mode,
+            match_pos_penalty=mpp, collapse=collapse, match_count_max=max_count, match_count_penalty=0.0,
+            target_similarity=None, subunit_motif_trim=trim, return_match_profile=True, exact_profile=True)
+
+        # From scratch: Candidates (as given, reverse complemented), on the padded, normalized target
+        subunits = new._trim_subunits(np.abs(stack), trim)
+        candidates = [(s_[::-1, ::-1] if rc else s_) for s_ in subunits for rc in (0, 1)]
+        candidates = [c / np.linalg.norm(c) if np.linalg.norm(c) > 0 else c for c in candidates]
+        padded = np.pad(np.abs(target), ((M - 1, M - 1), (0, 0)))
+        target_norm = padded / np.linalg.norm(padded)
+        W = np.concatenate([[0.0], np.cumsum((target_norm * target_norm).sum(axis=1))])
+        placements, proj, starts, ends, vectors, q = [], [], [], [], [], []
+        for c, cand in enumerate(candidates):
+            for l in range(len(target_norm) - len(cand) + 1):
+                window = target_norm[l:l + len(cand)]
+                per_position = (window * cand).sum(axis=1)
+                b = float(per_position.sum())
+                if (b / np.linalg.norm(window) if np.linalg.norm(window) > 0 else 0.0) > sim_threshold:
+                    placed = np.zeros_like(target_norm)
+                    placed[l:l + len(cand)] = cand
+                    placements.append((c, l)); proj.append(max(b, 0.0)); starts.append(l); ends.append(l + len(cand))
+                    vectors.append(placed); q.append(per_position)
+        proj, starts, ends = np.array(proj), np.array(starts), np.array(ends)
+        G = np.stack([v.ravel() for v in vectors]) @ np.stack([v.ravel() for v in vectors]).T if len(proj) else None
+        per_position_cost = mpp ** 2 / L
+        previous_only = collapse == "none" and mode == "energy" and penalty > 0  # As the energy penalty's chain DP
+
+        def value(chosen):  # Squared score of a set of placements: the collapse, minus both penalties
+            S = sorted(chosen, key=lambda k: starts[k])
+            b = proj[S]
+            if len(S) == 1 or collapse == "none":
+                core = float((b * b).sum())
+            elif len(S) == 2:
+                core, _ = pair_score(target_norm, collapse, b[0], b[1], vectors[S[0]], vectors[S[1]])
+            else:  # sum_norm
+                B = float((b * b).sum())
+                X = float(sum(b[x] * b[y] * G[S[x], S[y]] for x in range(len(S)) for y in range(x + 1, len(S))))
+                core = B * B / (B + 2 * X)
+            pen = 0.0
+            for x in range(1, len(S)):
+                reach = ends[S[x - 1]] if previous_only else max(ends[y] for y in S[:x])
+                j = min(reach, ends[S[x]]) - starts[S[x]]  # Its first j positions are covered
+                if j <= 0:
+                    continue
+                if penalty > 0:
+                    pen += (penalty * proj[S[x]] * float(q[S[x]][:j].sum()) if mode == "masked"
+                            else penalty * (W[starts[S[x]] + j] - W[starts[S[x]]]))
+                pen += per_position_cost * j
+            return core - pen
+
+        n_top = min(len(set(starts.tolist())), max_count) if collapse == "none" else max_count
+        expected = np.full(n_top + 1, -np.inf)
+        expected[0] = 0.0
+        for N in range(1, n_top + 1):
+            for chosen in itertools.combinations(range(len(proj)), N):
+                if len(set(starts[list(chosen)].tolist())) == N:
+                    expected[N] = max(expected[N], value(list(chosen)))
+        expected = np.where(np.isfinite(expected), np.sqrt(np.maximum(expected, 0.0)), -np.inf)
+        profile = out[7]
+        n_runs += 1
+        problems = []
+        if profile.shape != expected.shape or not np.allclose(profile, expected, rtol=0, atol=1e-9):
+            problems.append(f"profile {np.round(profile, 4)} vs from scratch {np.round(expected, 4)}")
+        else:
+            matches = [placements.index((2 * int(f) + int(rc), int(h))) for f, rc, h in zip(out[3], out[4], out[5])]
+            rescored = np.sqrt(max(value(matches), 0.0)) if matches else 0.0
+            if abs(rescored - out[0]) > 1e-9 or abs(out[0] - profile.max()) > 1e-9:
+                problems.append(f"matches {matches} re-score to {rescored!r}, mbf_score {out[0]!r}")
+        if problems:
+            n_bad += 1
+            if n_bad <= 5:
+                print(f"  [FAIL] match_pos_penalty={mpp} {collapse} max={max_count} penalty={penalty} {mode} F={F} M={M} "
+                      f"L={L} trim={trim} thr={sim_threshold}: {problems[:2]}")
+
+    # 0 (the default) is no penalty, output for output
+    unpinned = getattr(new.run_modified_bellman_ford_composite, "func", new.run_modified_bellman_ford_composite)
+    if inspect.signature(unpinned).parameters["match_pos_penalty"].default != 0.0:
+        n_bad += 1
+        print("  [FAIL] match_pos_penalty does not default to 0")
+    for n_i, (collapse, max_count, penalty, mode) in enumerate(settings):
+        target, stack = rng.normal(size=(int(rng.integers(6, 12)), 4)), np.abs(rng.normal(size=(3, 5, 4)))
+        kw = dict(collapse=collapse, match_count_max=max_count, overlap_penalty_fraction=penalty, overlap_penalty_mode=mode,
+                  match_count_penalty=0.0, target_similarity=None, return_match_profile=True)
+        if not same_outputs(new.run_modified_bellman_ford_composite(target, stack, match_pos_penalty=0.0, **kw),
+                            new.run_modified_bellman_ford_composite(target, stack, **kw)):
+            n_bad += 1
+            print(f"  [FAIL] match_pos_penalty=0 differs from the default ({collapse}, {max_count}, {penalty}, {mode})")
+    try:
+        new.run_modified_bellman_ford_composite(target, stack, match_pos_penalty=-0.1)
+    except ValueError:
+        pass
+    else:
+        n_bad += 1
+        print("  [FAIL] accepted match_pos_penalty=-0.1")
+    print(f"q. match_pos_penalty (per overlapping position, squared / L): {n_runs - n_bad}/{n_runs} profiles from scratch "
+          f"(brute force: chains, pairs and sets with every collapse and overlap penalty), matches re-scored; 0 is the "
+          f"default, negative rejected {'ok' if n_bad == 0 else f'FAIL ({n_bad})'}")
+    return n_bad
+
+
 def pin_ic_scale_off(new):
     '''The tests below check the alignment against composite.py versions without IC-scaling: pin
     the composite wrappers to ic_scale=False (test_ic_scale() checks ic_scale). They were written for
@@ -2293,6 +2377,7 @@ if __name__ == "__main__":
     failures += test_masked_overlap(new)
     failures += test_sum_norm_sets(new)
     failures += test_subunit_groups(new)
+    failures += test_match_pos_penalty(new)
     failures += test_storage(new)
     failures += test_l2_norm_removed(new)
     failures += test_padding(new)
