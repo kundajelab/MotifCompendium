@@ -761,15 +761,15 @@ def composite_paths(composite_dir):
         metadata_composite_ism_motifs_agg_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_ism_motifs_metadata_agg.tsv"),
         html_composite_ism_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite_ism.html"),
         html_composite_ism_dedup_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite_ism_deduplicated.html"),
-        # The encodecluster level (C5; pipeline_encode_composite.py): the encodeclusters, the removed ones (the
-        # crossclusters (C4) it leaves out: --save-all), the membership of the crossclusters, the motif index, the hits
-        # annotation (pipeline_encode_hits.py)
+        # The encodecluster level (C5; pipeline_encode_composite.py): the encodeclusters (motifcompendium_encode_filtered,
+        # as every level's _filtered), the removed ones (the crossclusters (C4) it leaves out: --save-all), the membership
+        # of the crossclusters, the motif index, the hits annotation (pipeline_encode_hits.py)
         metadata_dir=os.path.join(composite_dir, "metadata"),
         export_dir=os.path.join(composite_dir, "export"),
-        mc_encodecluster_path=os.path.join(composite_dir, "mc", "motifcompendium_encode.mc"),
-        html_encodecluster_path=os.path.join(composite_dir, "html", "motifcompendium_encode.html"),
-        metadata_encodecluster_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_metadata.tsv"),
-        meme_encodecluster_path=os.path.join(composite_dir, "export", "motifcompendium_encode.meme.txt"),
+        mc_encodecluster_filtered_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_filtered.mc"),
+        html_encodecluster_filtered_path=os.path.join(composite_dir, "html", "motifcompendium_encode_filtered.html"),
+        metadata_encodecluster_filtered_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_filtered_metadata.tsv"),
+        meme_encodecluster_filtered_path=os.path.join(composite_dir, "export", "motifcompendium_encode_filtered.meme.txt"),
         mc_encodecluster_removed_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_removed.mc"),
         html_encodecluster_removed_path=os.path.join(composite_dir, "html", "motifcompendium_encode_removed.html"),
         metadata_encodecluster_removed_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_removed_metadata.tsv"),
@@ -790,7 +790,7 @@ def hits_level_paths(args, cpaths, level):
     paths = crosscluster_paths(args)
     for kind in ("mc", "html", "metadata", "meme"):
         if level == "encodecluster":
-            level_path = getattr(cpaths, f"{kind}_encodecluster_path")
+            level_path = getattr(cpaths, f"{kind}_encodecluster_filtered_path")
             level_paths = (level_path, level_path, None)
         else:
             level_paths = tuple(getattr(paths, f"{kind}_crosscluster{suffix}_path") for suffix in ("", "_filtered", "_removed"))
@@ -2119,7 +2119,7 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
                                mc_encodecluster_removed=None):
     """
     The encodecluster level (C5: pipeline_encode_composite.py's singles and merged composites) as an crosscluster level, in
-    <composite-dir> (cpaths): motifcompendium_encode (.mc, HTML, metadata TSV, MEME), with --save-all its removed
+    <composite-dir> (cpaths): motifcompendium_encode_filtered (.mc, HTML, metadata TSV, MEME), with --save-all its removed
     compendium, motifcompendium_encode_removed (mc_encodecluster_removed: the combine's filtered crossclusters, C4, it
     leaves out; the same files; HTML with their flag type and ISM evidence; None: none left out, an earlier run's
     removed files are deleted), and the membership of the crossclusters (one row per C4 crosscluster: its
@@ -2133,11 +2133,11 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
     logging.info(f"Encodecluster level: {len(mc_encodecluster)} encodeclusters -> {cpaths.composite_dir}")
     html_columns_level = [col for col in VisualizeArgs.html_columns if col in (mc_encodecluster.columns() + mc_encodecluster.images())]
     html_column_desc_dict_level = {col: html_column_desc_dict.get(col, col) for col in html_columns_level}
-    for path in (cpaths.mc_encodecluster_path, cpaths.html_encodecluster_path,
-                 cpaths.metadata_encodecluster_path, cpaths.meme_encodecluster_path):
+    for path in (cpaths.mc_encodecluster_filtered_path, cpaths.html_encodecluster_filtered_path,
+                 cpaths.metadata_encodecluster_filtered_path, cpaths.meme_encodecluster_filtered_path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
     mc_encodecluster.summary_table_html(
-        html_out=cpaths.html_encodecluster_path,
+        html_out=cpaths.html_encodecluster_filtered_path,
         columns=html_columns_level,
         logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
@@ -2146,12 +2146,12 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
     utils_analysis.export_compendium_meme(
         mc=mc_encodecluster,
         name_col=name_col,
-        save_loc=cpaths.meme_encodecluster_path,
+        save_loc=cpaths.meme_encodecluster_filtered_path,
         trim_importance=(1/(2*mc_encodecluster.motifs.shape[1])),
     )
     mc_encodecluster.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(
-        cpaths.metadata_encodecluster_path, sep="\t", index=False)
-    save_replace(mc_encodecluster, cpaths.mc_encodecluster_path)
+        cpaths.metadata_encodecluster_filtered_path, sep="\t", index=False)
+    save_replace(mc_encodecluster, cpaths.mc_encodecluster_filtered_path)
 
     #### The removed encodeclusters (--save-all): the crossclusters the level leaves out ---------------------------
     removed_paths = (cpaths.mc_encodecluster_removed_path, cpaths.html_encodecluster_removed_path,
@@ -2379,7 +2379,7 @@ def run_encodecluster_constituents(args):
         fast_plotting=args.fast_plot,
     )
     cpaths = composite_paths(getattr(args, "composite_dir", None) or default_composite_dir(args.output_dir))
-    mc_encodecluster = MotifCompendium.load(cpaths.mc_encodecluster_path, safe=args.safe)
+    mc_encodecluster = MotifCompendium.load(cpaths.mc_encodecluster_filtered_path, safe=args.safe)
     membership = pd.read_csv(cpaths.metadata_encodecluster_membership_path, sep="\t", keep_default_na=False, na_values=[""])
     export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership)
     logging.info(f"Completed run: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")

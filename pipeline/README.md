@@ -385,8 +385,8 @@ Each level saves only `mc/motifcompendium_{level}_{all,filtered}.mc`
 (`motifcompendium_{level}_removed`: `.mc`, HTML, MEME, metadata TSV, MoDISco H5)
 are saved only with `--save-all` (every script of the ENCODE pipeline has it; the
 encode/src launchers pass it); the later stages read the `_all` and `_filtered`
-ones. The encodecluster level (C5) is `encode/mc/motifcompendium_encode.mc`
-(no `_all`/`_filtered`); its removed compendium,
+ones. The encodecluster level (C5) is `encode/mc/motifcompendium_encode_filtered.mc`
+(no `_all`; `motifcompendium_encode.mc` until 2026-11-09); its removed compendium,
 `encode/mc/motifcompendium_encode_removed.mc` (+ HTML, MEME, metadata TSV;
 `--save-all`), holds the combine's filtered crossclusters it leaves out.
 
@@ -509,7 +509,7 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     ones and the soft and no-synergy ones of the same reference clusters,
     removes the no-synergy ones, and combines the rest with the singles: the
     encodecluster level (C5), written like a crosscluster level to
-    `encode/` (`motifcompendium_encode`: `.mc`, HTML, metadata
+    `encode/` (`motifcompendium_encode_filtered`: `.mc`, HTML, metadata
     TSV, MEME; the crossclusters in no encodecluster are the combine's
     removed ones and the composites left out). The composites left out (no
     synergy; no subunits) are its removed compendium,
