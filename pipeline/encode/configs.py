@@ -1070,7 +1070,7 @@ class Encode_CompositeArgs:
     # sim threshold 0.5, overlap penalty 1.0, match count penalty 0.1, the old score)
     bellman_sim_min_threshold: float = 0.0
     bellman_subunit_motif_trim: bool = True  # Trim each reference subunit (as logo_trimming: True = 1/M)
-    bellman_overlap_penalty_fraction: float = 0.0  # Of the target energy two consecutive subunits both cover (0: no penalty)
+    bellman_overlap_penalty_fraction: float = 0.0  # Of the incoming subunit's own match score where earlier subunits cover it (0: no penalty)
     bellman_match_count_max: int = 2
     bellman_match_count_penalty: float = 0.05  # Per match, subtracted from the score (cosine units)
     bellman_match_count_fraction: float = 1

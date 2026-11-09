@@ -36,7 +36,6 @@ def run_modified_bellman_ford_composite(
     ic_scale=True,
     target_similarity=0.9,
     collapse="sum_norm",
-    overlap_penalty_mode="masked",
     match_pos_penalty=0.0,
     subunit_groups=None,
     exact_profile=False,
@@ -70,29 +69,23 @@ def run_modified_bellman_ford_composite(
             r only where it exceeds it, so overlapping costs nothing. Exact (see _best_max_pair())
         "none": no collapse: the candidates' squared scores b^2 add, as if they did not overlap
             (only overlap_penalty_fraction charges overlaps). Exact, for any number of candidates
-            (see _chain_composite())
+            (see _chain_composite_union())
 
-    overlap_penalty_fraction charges an overlap of two consecutive candidates, subtracted from the
-    squared score (0, the default: none), as overlap_penalty_mode sets:
-        "masked" (the default): through the incoming (later-starting) candidate's own match score.
-            Its window similarity, over its whole window, still decides whether it is matchable
-            (sim_threshold), but its match score b^2 = <motif, b u>, a sum over the positions of
-            its window, loses overlap_penalty_fraction * b * <motif, u> summed over the positions
-            the earlier candidates cover (any of them; their windows' union); b and u are not
-            rescaled. With 1, the overlap is masked from the incoming candidate's dot product: with
-            collapse="none" each position counts once, for the first candidate covering it, and a
-            candidate inside earlier ones adds nothing (see _chain_composite_union())
-        "energy": that fraction of the motif energy of the positions the candidate and the previous
-            one both cover (the overlap penalty until 2026-11-03; with sum_norm and 3 or more
-            subunits, the positions any earlier one covers)
-    Exact with every collapse (see _chain_composite() and the pair searches).
+    overlap_penalty_fraction (0, the default: none) charges an overlap through the incoming
+    (later-starting) candidate's own match score, subtracted from the squared score (the masked
+    overlap penalty): its window similarity, over its whole window, still decides whether it is
+    matchable (sim_threshold), but its match score b^2 = <motif, b u>, a sum over the positions of
+    its window, loses overlap_penalty_fraction * b * <motif, u> summed over the positions the
+    earlier candidates cover (any of them; their windows' union); b and u are not rescaled. With 1,
+    the overlap is masked from the incoming candidate's dot product: with collapse="none" each
+    position counts once, for the first candidate covering it, and a candidate inside earlier ones
+    adds nothing. Exact with every collapse (see _chain_composite_union() and the pair searches).
 
     match_pos_penalty charges each overlapping position, also subtracted from the squared score
-    (after the collapse and the overlap penalty): match_pos_penalty^2 / L per position, L the target
-    length, for each position of a candidate that the earlier candidates cover (any of them, as the
-    masked penalty: with two candidates, the bp their windows share, overhangs included; with
-    collapse="none" and the energy penalty, the positions it shares with the previous one, as that
-    penalty). Exact with every collapse.
+    (with the collapse and the overlap penalty): match_pos_penalty^2 / L per position, L the target
+    length, for each position of a candidate that the earlier candidates cover (any of them: the
+    positions the overlap penalty masks, whether or not overlap_penalty_fraction is set; with two
+    candidates, the bp their windows share, overhangs included). Exact with every collapse.
 
     Arguments:
         target_motif: Target motif - np.array of shape (L, D)
@@ -100,9 +93,9 @@ def run_modified_bellman_ford_composite(
             shape (F, M, D)
         sim_threshold: Minimum similarity of a subunit to its window (cosine) to consider a
             match - float
-        overlap_penalty_fraction: Fraction of what overlap_penalty_mode charges for an overlap,
-            subtracted from the squared score; the collapsed score scores overlaps by itself, so 0
-            (the default) adds nothing - float >= 0
+        overlap_penalty_fraction: Fraction of the incoming candidate's own match score taken back on
+            the positions earlier candidates cover (see above), subtracted from the squared score; the
+            collapsed score scores overlaps by itself, so 0 (the default) adds nothing - float >= 0
         match_count_max: Most subunits matched (default: 2) - 1 or 2; with collapse="sum_norm", any
             positive int, but above 2 much slower (a warning says so;
             collapse="none" with an overlap penalty is fast for any number); with "none", any
@@ -132,9 +125,6 @@ def run_modified_bellman_ford_composite(
             ignored (default: True) - bool
         collapse: How two overlapping subunits are collapsed: "sum_norm", "lsq_norm", "max_norm"
             or "none" (see above) (default: "sum_norm") - str
-        overlap_penalty_mode: What overlap_penalty_fraction charges for an overlap (see above):
-            "masked", the incoming candidate's own match score inside it; "energy", the motif
-            energy of the overlapping positions (default: "masked") - str
         match_pos_penalty: Penalty per overlapping position (see above): match_pos_penalty^2 / L
             each, subtracted from the squared score; 0 (the default) adds nothing - float >= 0
         subunit_groups: Group of each subunit, 0 or 1, both used (None: no groups): the alignment
@@ -155,8 +145,8 @@ def run_modified_bellman_ford_composite(
     Returns:
         mbf_score: Score of the optimal alignment (cosine), minus match_count_penalty * N - float
         sim_score: MotifCompendium similarity score of the optimal alignment (collapse "none" with
-            the masked overlap penalty: with each incoming subunit, times overlap_penalty_fraction,
-            taken out where it covers the previous one, as scored) - float
+            an overlap penalty: with each incoming subunit, times overlap_penalty_fraction, taken out
+            where earlier subunits cover it, as scored) - float
         aligned_subunit_stack: Each matched subunit (IC-scaled, if ic_scale, and trimmed),
             scaled, in the orientation it matched in, left to right. The target spans columns M-1 to L+M-2, leaving M-1
             columns past either end - np.array of shape (N, 2*M + L - 2, D)
@@ -185,9 +175,7 @@ def run_modified_bellman_ford_composite(
     assert sim_threshold < 1
     if collapse not in ("sum_norm", "lsq_norm", "max_norm", "none"):
         raise ValueError(f"collapse must be 'sum_norm', 'lsq_norm', 'max_norm' or 'none', got {collapse!r}")
-    if overlap_penalty_mode not in ("energy", "masked"):
-        raise ValueError(f"overlap_penalty_mode must be 'energy' or 'masked', got {overlap_penalty_mode!r}")
-    masked = overlap_penalty_mode == "masked" and overlap_penalty_fraction > 0
+    masked = overlap_penalty_fraction > 0  # The (masked) overlap penalty is on
     position_cost = match_pos_penalty ** 2 / L  # Per overlapping position
     if collapse == "none":
         _check_match_count_max(match_count_max)
@@ -281,38 +269,26 @@ def run_modified_bellman_ford_composite(
     position_energy = (target_norm * target_norm).sum(axis=1)  # (L+2M-2,), sums to 1
     covered = np.arange(int(cand_len.max()) + 1)  # j, the number of a candidate's first positions earlier ones cover
     if collapse == "none":
-        if masked or (position_cost > 0 and not overlap_penalty_fraction > 0):
-            # Charged for what any earlier subunit covers (their windows' union, up to the furthest end): an overlap of
-            # j positions costs p * b * prefix[..., j] (masked; b the candidate's projection), plus position_cost * j
-            costs = np.zeros((1, 1, len(covered)))
-            if masked:
-                costs = overlap_penalty_fraction * (np.sqrt(energy) * np.maximum(sim, 0.0))[:, :, None] * prefix
-            if position_cost > 0:
-                costs = costs + position_cost * covered
-            costs = np.broadcast_to(costs, (len(cand_motif), num_starts, len(covered)))  # (C, S, max(cand_len)+1)
-            explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, costs, match_count_max)
-        else:  # The energy penalty (and position_cost) on the positions shared with the previous subunit
-            weight, fraction = ((position_energy, overlap_penalty_fraction) if position_cost == 0
-                                else (overlap_penalty_fraction * position_energy + position_cost, 1.0))
-            explained, trace = _chain_composite(energy * sim ** 2, matchable, cand_len, fraction, weight, match_count_max)
+        # Each candidate charged for what any earlier subunit covers (their windows' union, up to the furthest end): an
+        # overlap of j positions costs p * b * prefix[..., j] (b the candidate's projection), plus position_cost * j
+        costs = np.zeros((1, 1, len(covered)))
+        if masked:
+            costs = overlap_penalty_fraction * (np.sqrt(energy) * np.maximum(sim, 0.0))[:, :, None] * prefix
+        if position_cost > 0:
+            costs = costs + position_cost * covered
+        costs = np.broadcast_to(costs, (len(cand_motif), num_starts, len(covered)))  # (C, S, max(cand_len)+1)
+        explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, costs, match_count_max)
         index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
         best = {N: ([index[m] for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
     else:
         explained = np.full(match_count_max + 1, -np.inf)
         explained[0] = 0.0
         best = {0: ([], 1.0)}  # N: (placements, least-squares weight of the collapsed alignment)
-        W = np.concatenate([[0.0], np.cumsum(position_energy)])  # W[x]: Motif energy of positions before x
-        # cost[k, j]: The overlap cost of placement k when earlier ones cover its first j positions (None: the energy
-        # penalty alone, p * E(overlap)): masked, p * b_k * prefix; the energy penalty, p * the motif energy of those
-        # positions (with position_cost only); plus position_cost * j
+        # cost[k, j]: The overlap cost of placement k when earlier ones cover its first j positions (None: no overlap
+        # penalty): p * b_k * prefix (masked), plus position_cost * j
         cost = None
         if masked or position_cost > 0:
-            if masked:
-                cost = overlap_penalty_fraction * proj[:, None] * prefix[pairs_c, pairs_l]
-            elif overlap_penalty_fraction > 0:
-                cost = overlap_penalty_fraction * (W[np.minimum(pairs_l[:, None] + covered, len(W) - 1)] - W[pairs_l][:, None])
-            else:
-                cost = np.zeros((len(proj), len(covered)))
+            cost = overlap_penalty_fraction * proj[:, None] * prefix[pairs_c, pairs_l] if masked else np.zeros((len(proj), len(covered)))
             if position_cost > 0:
                 cost = cost + position_cost * covered  # (K, max(cand_len)+1)
         if len(proj):
@@ -323,11 +299,9 @@ def run_modified_bellman_ford_composite(
             unit = [sim_space(c) for c in cand_motif]  # Candidates in the similarity space (unit norm)
             if collapse == "max_norm":
                 value, pair, scale = _best_max_pair(proj, pairs_l, ends, pairs_c, unit, sim_space(target_norm),
-                                                    position_energy, overlap_penalty_fraction, overlap_cost_prefix=cost,
-                                                    groups=groups)
+                                                    position_energy, overlap_cost_prefix=cost, groups=groups)
             else:  # sum_norm, lsq_norm
-                value, pair, scale = _best_collapsed_pair(proj, pairs_l, ends, pairs_c, unit, position_energy,
-                                                          overlap_penalty_fraction, score=collapse,
+                value, pair, scale = _best_collapsed_pair(proj, pairs_l, ends, pairs_c, unit, score=collapse,
                                                           overlap_cost_prefix=cost, groups=groups)
             if pair is not None:
                 explained[2], best[2] = value, (pair, scale)
@@ -340,13 +314,8 @@ def run_modified_bellman_ford_composite(
             index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
 
             def member_cost(E_before, b):  # The overlap penalty of placements b, the earlier members reaching E_before
-                hi = np.minimum(E_before, ends[b])
-                j = hi - pairs_l[b]
-                if cost is not None:
-                    c = cost[b, np.clip(j, 0, cost.shape[1] - 1)]
-                else:
-                    c = overlap_penalty_fraction * (W[np.maximum(hi, pairs_l[b])] - W[pairs_l[b]])
-                return np.where(j > 0, c, 0.0)
+                j = np.minimum(E_before, ends[b]) - pairs_l[b]
+                return np.where(j > 0, cost[b, np.clip(j, 0, cost.shape[1] - 1)], 0.0)
 
             for N in range(3, match_count_max + 1):
                 floor = -np.inf  # Only sets above it matter (exact_profile=False)
@@ -364,7 +333,7 @@ def run_modified_bellman_ford_composite(
                 value, chosen, scale = _best_collapsed_set(
                     proj, pairs_l, ends, pairs_c, unit, N, value, chosen,
                     seed=best[N - 1][0] if N - 1 in best else None,
-                    member_cost=member_cost if overlap_penalty_fraction > 0 or position_cost > 0 else None, floor=floor)
+                    member_cost=member_cost if cost is not None else None, floor=floor)
                 if not chosen:
                     break  # No set of N, nor of more
                 explained[N], best[N] = value, (chosen, scale)
@@ -501,115 +470,6 @@ def _first_running_max(values):
     return running, np.maximum.accumulate(np.where(new, np.arange(len(values)), 0))
 
 
-def _chain_composite(match_scores, matchable, cand_len, overlap_penalty_fraction, overlap_weight, max_count):
-    '''
-    Best chain of candidates (variable-length subunits at starts) with exactly N matches, for
-    every N, exactly: starts strictly increase, and an overlap with the previous candidate costs
-    overlap_penalty_fraction times the summed overlap_weight of the overlapping positions (the
-    motif energy, for run_modified_bellman_ford_composite(); 1 per position counts the bp). The
-    score of a chain is the sum of its match scores, minus its overlap costs.
-
-    With W[x] the summed weight of positions before x, an overlap of a candidate at [l, t) with
-    a previous one ending at e costs p * (W[min(e, t)] - W[l]). Candidates are taken by start l.
-    best[e, n] is the best alignment so far with n matches whose last candidate ends at e (starts
-    before l). A candidate c at l, ending at t = l + M_c, follows the best alignment with n-1
-    matches that ends:
-        at e <= l: no overlap - a running maximum of best over e
-        at l < e <= t: a cost of p * (W[e] - W[l]) - a running maximum of best[e] - p*W[e],
-            plus p*W[l]
-        at e > t: the candidate is covered, a cost of p * (W[t] - W[l]) - a running maximum of
-            best, from the right
-    and is added to best once every candidate at l is scored. (The masked overlap penalty, charged
-    for what any earlier candidate covers: _chain_composite_union().)
-
-    Arguments:
-        match_scores: Match score of each candidate at each start - np.array (C, S)
-        matchable: Similarity above sim_threshold - np.array of bool (C, S)
-        cand_len: Length of each candidate - np.array (C,) of int
-        overlap_penalty_fraction: Penalty on the weight of the overlapping positions - float >= 0
-        overlap_weight: Weight of each start position (the motif energy) - np.array (S,)
-        max_count: Most matches (None: no limit) - int or None
-    Returns:
-        mbf_profile: Best score with exactly N matches, by N (0: the empty alignment; -inf:
-            impossible) - np.array
-        trace: The (candidate, start) of the best alignment with N matches, left to right, for
-            N - function
-    '''
-    C, S = match_scores.shape
-    pairs_c, pairs_l = np.nonzero(matchable.T)[::-1]  # (K,), (K,): Matchable (candidate, start), by start
-    starts = np.unique(pairs_l)  # (<= S,): Distinct starts with a pair
-    num_n = len(starts) if max_count is None else min(len(starts), max_count)  # Starts strictly increase
-    ends = pairs_l + cand_len[pairs_c]  # (K,)
-    penalty = overlap_penalty_fraction
-
-    ## Fill: The best value of each pair by n, and the pair before it
-    K = len(pairs_c)
-    value = np.full((K, num_n + 1), -np.inf)  # (K, num_n+1)
-    previous = np.full((K, num_n + 1), -1)  # (K, num_n+1): Pair before, in the best alignment with n matches
-    best = np.full((S + 1 + int(cand_len.max()), num_n + 1), -np.inf)  # (P, num_n+1), P = S+1+max(cand_len): By end and n
-    best_pair = np.full(best.shape, -1)  # (P, num_n+1)
-    weight = np.zeros(best.shape[0])  # (P,)
-    weight[:min(S, len(overlap_weight))] = overlap_weight[:S]
-    W = np.concatenate([[0.0], np.cumsum(weight)])  # (P+1,): W[x]: Summed weight of positions before x
-    order = np.argsort(pairs_l, kind="stable")  # (K,)
-    bounds = np.searchsorted(pairs_l[order], starts)  # (<= S,)
-    for s_i, l in enumerate(starts):
-        ks = order[bounds[s_i]:bounds[s_i + 1] if s_i + 1 < len(starts) else len(order)]  # (K_l,): The pairs at l
-        t = ends[ks]  # (K_l,)
-        scores = match_scores[pairs_c[ks], l]  # (K_l,)
-        value[ks, 1] = scores
-        for n in range(2, num_n + 1):
-            prior = best[:, n - 1]  # (P,)
-            # e <= l: No overlap
-            pre_max, pre_arg = _first_running_max(prior)  # (P,), (P,)
-            options = [np.full(len(ks), pre_max[l]), np.full(len(ks), pre_arg[l])]  # [(K_l,), (K_l,)]
-            # l < e <= t: Overlap of e - l bp
-            inner = prior[l + 1:] - penalty * W[l + 1:len(prior)]  # (P-l-1,)
-            in_max, in_arg = _first_running_max(inner)  # (P-l-1,), (P-l-1,)
-            in_val, in_e = in_max[t - l - 1] + penalty * W[l], in_arg[t - l - 1] + l + 1  # (K_l,), (K_l,)
-            # e > t: The candidate is covered (overlap of M_c bp)
-            rev_max, rev_arg = _first_running_max(prior[::-1])  # (P,), (P,): rev index j: e = len-1-j
-            j = len(prior) - 1 - (t + 1)  # (K_l,)
-            out_val = np.where(j >= 0, rev_max[np.maximum(j, 0)] - penalty * (W[t] - W[l]), -np.inf)  # (K_l,)
-            out_e = len(prior) - 1 - rev_arg[np.maximum(j, 0)]  # (K_l,)
-            # Ties: Less overlap first
-            vals = np.stack([options[0], in_val, out_val])  # (3, K_l)
-            es = np.stack([options[1], in_e, out_e])  # (3, K_l)
-            pick = vals.argmax(axis=0)  # (K_l,)
-            prev_val = vals[pick, np.arange(len(ks))]  # (K_l,)
-            prev_e = es[pick, np.arange(len(ks))]  # (K_l,)
-            ok = np.isfinite(prev_val)  # (K_l,)
-            value[ks, n] = np.where(ok, prev_val + scores, -np.inf)
-            previous[ks, n] = np.where(ok, best_pair[prev_e, n - 1], -1)
-        # Add the candidates at l, by end (ties: the first pair)
-        for n in range(1, num_n + 1):
-            v = value[ks, n]  # (K_l,)
-            for k, e, vk in zip(ks, t, v):
-                if vk > best[e, n]:
-                    best[e, n], best_pair[e, n] = vk, k
-
-    ## The best chain with n matches, for every n
-    mbf_profile = np.full(num_n + 1, -np.inf)  # (num_n+1,)
-    mbf_profile[0] = 0.0
-    found = [None] * (num_n + 1)  # [num_n+1]
-    for n in range(1, num_n + 1):
-        if K == 0 or not np.isfinite(value[:, n]).any():
-            continue
-        found[n] = int(value[:, n].argmax())
-        mbf_profile[n] = value[found[n], n]
-
-    def trace(n):
-        if n == 0:
-            return []
-        k = found[n]
-        chain = []
-        while n > 0:
-            chain.append((int(pairs_c[k]), int(pairs_l[k])))
-            k, n = previous[k, n], n - 1
-        return chain[::-1]
-    return mbf_profile, trace
-
-
 def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max_count):
     """
     Best chain of candidates with exactly N matches, for every N, exactly, when an incoming candidate
@@ -624,11 +484,17 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
     Each chain records the chain before it when it is made, for the traceback.
 
     Arguments:
-        match_scores, matchable, cand_len, max_count: As _chain_composite()
+        match_scores: Match score of each candidate at each start - np.array (C, S)
+        matchable: Similarity above sim_threshold - np.array of bool (C, S)
+        cand_len: Length of each candidate - np.array (C,) of int
         overlap_costs: Cost of an overlap of the first j positions of each candidate at each start
             - np.array (C, S, >= max(cand_len)+1)
+        max_count: Most matches (None: no limit) - int or None
     Returns:
-        msw_profile, trace: As _chain_composite()
+        msw_profile: Best score with exactly N matches, by N (0: the empty alignment; -inf:
+            impossible) - np.array
+        trace: The (candidate, start) of the best alignment with N matches, left to right, for
+            N - function
     """
     C, S = match_scores.shape
     pairs_c, pairs_l = np.nonzero(matchable.T)[::-1]  # (K,), (K,): Matchable (candidate, start), by start
@@ -757,14 +623,14 @@ def _masked_pair_cost(cost_rows, cost_cols, l_rows, l_cols, hi):
     return cp.where(l_rows > l_cols, from_rows, from_cols)
 
 
-def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy, overlap_penalty_fraction,
+def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy,
                    row_block=256, col_block=8192, pair_block=4096, overlap_cost_prefix=None, groups=None):
     '''
     Best pair of placements with strictly increasing starts, by the energy their collapsed
     alignment explains once L2-normalized, with the larger of the two where they overlap,
     r = max(v_i, v_j) entry by entry (v = b u), exactly:
 
-        <t, r>^2 / |r|^2 - q * E(overlap)    (overlap_cost_prefix: minus its cost instead)
+        <t, r>^2 / |r|^2 - the overlap cost (overlap_cost_prefix)
 
     A pair that does not overlap scores B = b_i^2 + b_j^2: the best exactly. An overlapping pair is
     bounded, as t and v are nonnegative and (v_i + v_j) / 2 <= max(v_i, v_j) = r <= v_i + v_j:
@@ -778,11 +644,11 @@ def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy, ove
     b_i (best - b_i). Pairs whose bound beats the best so far are scored exactly, by bound first.
 
     Arguments:
-        proj, starts, ends, cands, unit, position_energy: As _best_collapsed_pair()
+        proj, starts, ends, cands, unit: As _best_collapsed_pair()
         target: The L2-normalized target, in the similarity space - np.array (S, D')
-        overlap_penalty_fraction: q - float >= 0
+        position_energy: Motif energy of each position (E(overlap) bounds <t, r> on the overlap) - np.array (S,)
         row_block, col_block, pair_block: Block sizes of the search - int
-        overlap_cost_prefix: As _best_collapsed_pair() (E(overlap) still bounds <t, r> on the overlap)
+        overlap_cost_prefix: As _best_collapsed_pair()
         groups: As _best_collapsed_pair()
     Returns:
         value: Best squared score (-inf: no pair) - float
@@ -855,8 +721,7 @@ def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy, ove
             for z in (z_star, z_kink):
                 bound = cp.maximum(bound, cos_bound(cp.clip(z, z_lo, z_hi), base_t, base_q, A, tau))
             bound = cp.minimum(bound, 1.0)
-            pen = (overlap_penalty_fraction * E if CI is None
-                   else _masked_pair_cost(CI[rows], CI[cols], lI[rows, None], lI[None, cols], hi))
+            pen = 0.0 if CI is None else _masked_pair_cost(CI[rows], CI[cols], lI[rows, None], lI[None, cols], hi)
             bound = cp.where(ok, bound * bound - pen, -cp.inf)
             a, c = cp.nonzero(bound > value)
             if len(a) == 0:
@@ -871,7 +736,7 @@ def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy, ove
                 i, j = rows.start + qa, cols.start + qc
                 r = cp.maximum(U[i] * bI[i, None], U[j] * bI[j, None])
                 y, z2 = r @ t, (r * r).sum(axis=1)
-                val = cp.where(y > 0, y * y / cp.maximum(z2, 1e-300), -cp.inf) - pen[qa, qc]
+                val = cp.where(y > 0, y * y / cp.maximum(z2, 1e-300), -cp.inf) - (pen[qa, qc] if CI is not None else 0.0)
                 k = int(cp.argmax(val))
                 if float(val[k]) > value:
                     value = float(val[k])
@@ -880,20 +745,20 @@ def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy, ove
     return value, pair, scale
 
 
-def _best_collapsed_pair(proj, starts, ends, cands, unit, position_energy, overlap_penalty_fraction,
+def _best_collapsed_pair(proj, starts, ends, cands, unit,
                          row_block=512, col_block=16384, score="sum_norm", overlap_cost_prefix=None, groups=None):
     '''
     Best pair of placements with strictly increasing starts, by the energy their collapsed
     alignment (the sum of the two) explains once L2-normalized (its squared cosine to the motif),
     exactly:
 
-        "sum_norm": B^2 / (B + 2X) - p * E(overlap),    B = b_i^2 + b_j^2,    X = b_i b_j g
+        "sum_norm": B^2 / (B + 2X) - the overlap cost,    B = b_i^2 + b_j^2,    X = b_i b_j g
         "lsq_norm": with the two scales x_i, x_j refit by non-negative least squares, the energy of
             that fit (its squared cosine, as it is at its least-squares scale): x_i b_i + x_j b_j =
             (B - 2 g b_i b_j) / (1 - g^2) if both x are non-negative, else the larger b^2 alone
 
-    with g = <u_i, u_j> >= 0 and E(overlap) the motif energy of the positions both windows cover
-    (overlap_cost_prefix: the cost of the later-starting placement instead, also >= 0).
+    with g = <u_i, u_j> >= 0 and the overlap cost (overlap_cost_prefix) that of the later-starting
+    placement, >= 0, for the positions the other covers.
     A pair that does not overlap scores B: the best is a running maximum of b^2 over ends. Overlap
     only lowers either score below B, so an overlapping pair can win only if its B beats the best
     so far: those pairs are searched in decreasing b^2 (on the GPU, in blocks), and the search
@@ -904,14 +769,11 @@ def _best_collapsed_pair(proj, starts, ends, cands, unit, position_energy, overl
         starts, ends: Window [start, end) of each placement - np.array (K,) of int
         cands: Candidate of each placement - np.array (K,) of int
         unit: Each candidate, unit norm, in the similarity space - list of np.array (M_c, D')
-        position_energy: Motif energy of each position - np.array (S,)
-        overlap_penalty_fraction: p - float >= 0
         row_block, col_block: Block sizes of the search - int
         score: "sum_norm" or "lsq_norm" - str
-        overlap_cost_prefix: The overlap penalty as a cost table, in place of p * E(overlap) (the masked
-            penalty, match_pos_penalty): the cost of an overlap of the first j positions of each
-            placement, charged to the later-starting one of a pair (None: p * E(overlap))
-            - np.array (K, J+1)
+        overlap_cost_prefix: The overlap penalty as a cost table (the masked penalty, match_pos_penalty):
+            the cost of an overlap of the first j positions of each placement, charged to the
+            later-starting one of a pair (None: no penalty) - np.array (K, J+1)
         groups: Group (0 or 1) of each placement: pairs of the two groups only (None: any pair)
             - np.array (K,) of int, or None
     Returns:
@@ -940,7 +802,6 @@ def _best_collapsed_pair(proj, starts, ends, cands, unit, position_energy, overl
     for r, k in enumerate(I):
         U[r, starts[k]:ends[k]] = unit[cands[k]]
     U = cp.asarray(U.reshape(n_cand, -1))
-    W = cp.asarray(np.concatenate([[0.0], np.cumsum(position_energy)]))  # W[x]: Energy of positions before x
     mI, bI, lI, eI = (cp.asarray(x[I]) for x in (m, proj, starts, ends))
     CI = None if overlap_cost_prefix is None else cp.asarray(overlap_cost_prefix[I])  # (n_cand, J+1)
     gI = None if groups is None else cp.asarray(groups[I])  # (n_cand,)
@@ -959,8 +820,7 @@ def _best_collapsed_pair(proj, starts, ends, cands, unit, position_energy, overl
             ok = (lo < hi) & (lI[rows, None] != lI[None, cols]) & (B > value)  # Overlapping, distinct starts
             if gI is not None:  # One of each group
                 ok &= gI[rows, None] != gI[None, cols]
-            pen = (overlap_penalty_fraction * (W[hi] - W[lo]) if CI is None
-                   else _masked_pair_cost(CI[rows], CI[cols], lI[rows, None], lI[None, cols], hi))
+            pen = 0.0 if CI is None else _masked_pair_cost(CI[rows], CI[cols], lI[rows, None], lI[None, cols], hi)
             if score == "lsq_norm":  # The refit scales x_i, x_j of the two (non-negative), or the better one alone
                 b_i, b_j = bI[rows, None], bI[None, cols]
                 g = cp.where(b_i * b_j > 0, X / cp.where(b_i * b_j > 0, b_i * b_j, 1.0), 0.0)
