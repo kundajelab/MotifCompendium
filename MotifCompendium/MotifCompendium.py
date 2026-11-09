@@ -2746,6 +2746,13 @@ class MotifCompendium:
             if ic_scale:
                 utils_config.set_ic_scale(True)
 
+        # Drop columns left by an earlier call that kept more rounds
+        i = len(match_scores)
+        while f"{save_col_prefix}_score{i}" in self.metadata.columns:
+            self.delete_columns([c for c in (f"{save_col_prefix}_{x}{i}" for x in ("score", "name", "alignment_h", "alignment_rc")) if c in self.metadata.columns])
+            if f"{save_col_prefix}_logo{i}" in self.images():
+                self.delete_images(f"{save_col_prefix}_logo{i}")
+            i += 1
         # Save match information to metadata and images (one set per round kept)
         for i in range(len(match_scores)):
             self.metadata[f"{save_col_prefix}_score{i}"] = match_scores[i]  # Save score
