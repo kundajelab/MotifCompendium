@@ -1,3 +1,5 @@
+import contextlib
+import hashlib
 import math
 import warnings
 from types import SimpleNamespace
@@ -17,6 +19,18 @@ import MotifCompendium.utils.config as utils_config
 def _warn_deprecated(old, new):
     """The deprecation warning of an old (Smith-Waterman) name: shown by default (FutureWarning), at the caller."""
     warnings.warn(f"{old}() is deprecated. Deprecated: Use {new}()", FutureWarning, stacklevel=3)
+
+
+@contextlib.contextmanager
+def _ic_scale_off():
+    """The global IC-scale setting off, so that compute_similarities() does not IC-scale (the motifs are IC-scaled
+    once already, by ic_scale), and restored after, also on errors."""
+    setting = utils_config.get_ic_scale()
+    utils_config.set_ic_scale(False)
+    try:
+        yield
+    finally:
+        utils_config.set_ic_scale(setting)
 
 
 #########################
@@ -159,7 +173,7 @@ def run_modified_bellman_ford_composite(
         aligned_subunit_scale: Scaling of each match: its least-squares weight b, times the
             least-squares weight of the collapsed alignment, <motif, r> / |r|^2 (1 without overlaps),
             so that the summed aligned subunits are the best fit of the collapsed alignment to the
-            target - np.array of shape (N,)
+            target (collapse="none": b) - np.array of shape (N,)
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
             -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile) -
             np.array, only if return_match_profile
@@ -187,8 +201,8 @@ def run_modified_bellman_ford_composite(
             warnings.warn(
                 f"collapse={collapse!r} with match_count_max={match_count_max} searches sets of 3 or more subunits exactly, "
                 f"by branch and bound, which is much slower than 2 subunits (HDMA: about 6x for 3 and 60x for 4). For 3 or "
-                f"more subunits, consider collapse='none' with an overlap penalty (overlap_penalty_fraction, masked by "
-                f"default), which aligns any number of subunits by the chain DP.", stacklevel=2)
+                f"more subunits, consider collapse='none' with an overlap penalty (overlap_penalty_fraction), which "
+                f"aligns any number of subunits by the chain DP.", stacklevel=2)
     elif isinstance(match_count_max, (bool, np.bool_)) or match_count_max not in (1, 2):
         raise ValueError(f"match_count_max must be 1 or 2 with collapse={collapse!r} (any number with 'sum_norm' "
                          f"or 'none'), got {match_count_max!r}")
@@ -206,32 +220,16 @@ def run_modified_bellman_ford_composite(
                                               and not isinstance(target_similarity, (bool, np.bool_))):
         raise ValueError(f"target_similarity must be a number or None, got {target_similarity!r}")
 
-    # Setting: IC-scale off (store), so that compute_similarities() does not IC-scale again
-    ic_scale_config = utils_config.get_ic_scale()
-    if ic_scale_config:
-        utils_config.set_ic_scale(False)
-
-    # IC-scale: Only once, here
+    # IC-scale: Only once, here (the target; the subunits in _subunit_candidates()); unsigned: absolute values
     if ic_scale:
         target_motif = utils_motif.ic_scale(target_motif)
-        subunit_motif_stack = utils_motif.ic_scale(subunit_motif_stack)
-
-    # Unsigned: Absolute value
     if label_unsigned:
         target_motif = np.abs(target_motif)
-        subunit_motif_stack = np.abs(subunit_motif_stack)
 
-    ## Candidates: Each subunit, trimmed, as given and reverse complemented
-    subunits = _trim_subunits(subunit_motif_stack, subunit_motif_trim)
-    orients = (0, 1) if allow_reverse_comp else (0,)
-    cand_subunit = np.array([f for f in range(F) for _ in orients], dtype=int)
-    cand_rc = np.array([rc for _ in range(F) for rc in orients], dtype=int)
-    cand_motif = []
-    for f, rc in zip(cand_subunit, cand_rc):
-        motif = subunits[f][::-1, ::-1] if rc else subunits[f]
-        norm = np.linalg.norm(motif)
-        cand_motif.append(motif / norm if norm > 0 else motif)  # L2 normalize (all-zero subunits stay zero)
-    cand_len = np.array([len(motif) for motif in cand_motif], dtype=int)
+    ## Candidates: Each subunit, trimmed, as given and reverse complemented (cached by the stack)
+    candidates = _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label_unsigned, allow_reverse_comp)
+    cand_subunit, cand_rc, cand_motif, cand_len = (candidates.cand_subunit, candidates.cand_rc, candidates.cand_motif,
+                                                   candidates.cand_len)
 
     ## Target: Pad M-1 zeros on either side, so that a subunit may overhang either end
     target_padded = np.pad(target_motif, ((M - 1, M - 1), (0, 0)))  # (L+2M-2, D)
@@ -244,22 +242,17 @@ def run_modified_bellman_ford_composite(
     valid = np.zeros((len(cand_motif), num_starts), dtype=bool)
     # masked: prefix[c, l, j], the summed <motif, candidate> of the first j positions of candidate c at l (sums to b)
     prefix = np.zeros((len(cand_motif), num_starts, int(cand_len.max()) + 1)) if masked else None
-    for m in np.unique(cand_len):
-        cands = np.flatnonzero(cand_len == m)
+    for m, cands, stack_m, stack_m_gpu in candidates.by_length:  # The candidates of length m, in the similarity space
         windows = _unroll_motif(target_norm, m, np)  # (L+2M-1-m, m, D)
-        stack_m = np.stack([cand_motif[c] for c in cands])
-        if not label_unsigned:  # 8 channels: Each base's positive and negative part apart
-            stack_m, windows_sim = utils_motif.motif_4_to_8(stack_m), utils_motif.motif_4_to_8(windows)
-        else:
-            windows_sim = windows
-        sim[cands, :len(windows)] = compute_aligned_similarity(cp.asarray(stack_m), cp.asarray(windows_sim))
+        windows_sim = windows if label_unsigned else utils_motif.motif_4_to_8(windows)  # Signed: 8 channels
+        sim[cands, :len(windows)] = compute_aligned_similarity(stack_m_gpu, cp.asarray(windows_sim))
         energy[cands, :len(windows)] = (windows * windows).sum(axis=(1, 2))[None, :]
         valid[cands, :len(windows)] = True
         if masked:  # Per position, in the similarity space: (cands, windows, m)
             per_position = np.einsum("cxd,lxd->clx", stack_m, windows_sim)
             prefix[cands[:, None], np.arange(len(windows))[None, :], 1:m + 1] = np.cumsum(per_position, axis=2)
             prefix[cands[:, None], np.arange(len(windows))[None, :], m + 1:] = prefix[cands, :len(windows), m:m + 1]
-    matchable = valid & (sim > sim_threshold)
+    matchable = valid & (energy > 0) & (sim > sim_threshold)  # Not a window of padding only (sim 0)
     pairs_c, pairs_l = np.nonzero(matchable)  # (K,), (K,): The matchable placements
     proj = np.sqrt(energy[pairs_c, pairs_l]) * np.maximum(sim[pairs_c, pairs_l], 0.0)  # (K,): b = |w| * cosine
     ends = pairs_l + cand_len[pairs_c]  # (K,)
@@ -296,7 +289,7 @@ def run_modified_bellman_ford_composite(
             explained[1], best[1] = proj[k1] ** 2, ([k1], 1.0)
         if len(proj) and match_count_max >= 2:
             sim_space = (lambda x: x) if label_unsigned else utils_motif.motif_4_to_8
-            unit = [sim_space(c) for c in cand_motif]  # Candidates in the similarity space (unit norm)
+            unit = candidates.unit  # Candidates in the similarity space (unit norm)
             if collapse == "max_norm":
                 value, pair, scale = _best_max_pair(proj, pairs_l, ends, pairs_c, unit, sim_space(target_norm),
                                                     position_energy, overlap_cost_prefix=cost, groups=groups)
@@ -332,7 +325,7 @@ def run_modified_bellman_ford_composite(
                     value, chosen = float(disjoint[N]), [index[x] for x in disjoint_trace(N)]
                 value, chosen, scale = _best_collapsed_set(
                     proj, pairs_l, ends, pairs_c, unit, N, value, chosen,
-                    seed=best[N - 1][0] if N - 1 in best else None,
+                    seed=best[N - 1][0],
                     member_cost=member_cost if cost is not None else None, floor=floor)
                 if not chosen:
                     break  # No set of N, nor of more
@@ -378,16 +371,101 @@ def run_modified_bellman_ford_composite(
                 eight = utils_motif.motif_4_to_8(aligned_subunit_stack)
                 pooled = np.maximum(eight[0], eight[1])  # (S, 8)
                 collapsed = pooled @ utils_motif._MOTIF_4_TO_8_POS.T - pooled @ utils_motif._MOTIF_4_TO_8_NEG.T
-        sim_score, _, _ = utils_similarity.compute_similarities(
-            [collapsed[np.newaxis], target_padded[np.newaxis]], [(0, 1)])[0]
-
-    # Restore IC-scale setting
-    if ic_scale_config:
-        utils_config.set_ic_scale(True)
+        with _ic_scale_off():
+            sim_score, _, _ = utils_similarity.compute_similarities(
+                [collapsed[np.newaxis], target_padded[np.newaxis]], [(0, 1)])[0]
 
     outputs = (mbf_score, sim_score, aligned_subunit_stack, aligned_subunit_idx,
                aligned_subunit_alignment_rc, aligned_subunit_alignment_h, aligned_subunit_scale)
     return outputs + (mbf_profile,) if return_match_profile else outputs
+
+
+_CANDIDATE_CACHE = {}  # Prepared candidates of the most recent subunit stacks (_subunit_candidates()), oldest first
+_CANDIDATE_CACHE_SIZE = 4
+
+
+def _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label_unsigned, allow_reverse_comp):
+    '''
+    The candidates of a subunit stack, which do not depend on the target: each subunit IC-scaled (ic_scale),
+    absolute (label_unsigned), trimmed (subunit_motif_trim), as given and reverse complemented (allow_reverse_comp),
+    and L2-normalized; and grouped by length in the similarity space (8 channels if signed), also on the GPU. A stack
+    is usually aligned against many targets: the last few are cached, by their content and these settings (and the
+    GPU). The arrays returned are read-only.
+
+    Returns:
+        SimpleNamespace of
+            cand_subunit, cand_rc, cand_len: Subunit, orientation (1: reverse complemented) and length of each
+                candidate - np.array (C,) of int
+            cand_motif: Each candidate, unit norm - list of np.array (M_c, D)
+            unit: Each candidate in the similarity space - list of np.array (M_c, D')
+            by_length: For each length m, (m, its candidates, their stack in the similarity space, on the GPU)
+                - list of (int, np.array (C_m,) of int, np.array (C_m, m, D'), cp.array (C_m, m, D'))
+    '''
+    stack = np.array(subunit_motif_stack)  # A copy: the cache holds views of it
+    key = (hashlib.blake2b(np.ascontiguousarray(stack).tobytes(), digest_size=16).digest(), stack.shape, stack.dtype.str,
+           repr(subunit_motif_trim), bool(ic_scale), bool(label_unsigned), bool(allow_reverse_comp), cp.cuda.Device().id)
+    if key in _CANDIDATE_CACHE:
+        _CANDIDATE_CACHE[key] = _CANDIDATE_CACHE.pop(key)  # The most recent last
+        return _CANDIDATE_CACHE[key]
+    if ic_scale:
+        stack = utils_motif.ic_scale(stack)
+    if label_unsigned:
+        stack = np.abs(stack)
+    subunits = _trim_subunits(stack, subunit_motif_trim)
+    orients = (0, 1) if allow_reverse_comp else (0,)
+    cand_subunit = np.array([f for f in range(len(subunits)) for _ in orients], dtype=int)
+    cand_rc = np.array([rc for _ in range(len(subunits)) for rc in orients], dtype=int)
+    cand_motif = []
+    for f, rc in zip(cand_subunit, cand_rc):
+        motif = subunits[f][::-1, ::-1] if rc else subunits[f]
+        norm = np.linalg.norm(motif)
+        cand_motif.append(motif / norm if norm > 0 else motif)  # L2 normalize (all-zero subunits stay zero)
+    cand_len = np.array([len(motif) for motif in cand_motif], dtype=int)
+    unit = cand_motif if label_unsigned else [utils_motif.motif_4_to_8(c) for c in cand_motif]
+    by_length = []
+    for m in np.unique(cand_len):
+        cands = np.flatnonzero(cand_len == m)
+        stack_m = np.stack([cand_motif[c] for c in cands])
+        if not label_unsigned:  # 8 channels: Each base's positive and negative part apart
+            stack_m = utils_motif.motif_4_to_8(stack_m)
+        by_length.append((int(m), cands, stack_m, cp.asarray(stack_m)))
+    for x in [cand_subunit, cand_rc, cand_len, *cand_motif, *unit] + [x for _, c, s_, _ in by_length for x in (c, s_)]:
+        x.flags.writeable = False
+    out = SimpleNamespace(cand_subunit=cand_subunit, cand_rc=cand_rc, cand_len=cand_len, cand_motif=cand_motif,
+                          unit=unit, by_length=by_length)
+    _CANDIDATE_CACHE[key] = out
+    while len(_CANDIDATE_CACHE) > _CANDIDATE_CACHE_SIZE:
+        del _CANDIDATE_CACHE[next(iter(_CANDIDATE_CACHE))]  # The oldest
+    return out
+
+
+def _trim_threshold(subunit_motif_trim, M):
+    '''The trimming threshold of subunit_motif_trim (see run_modified_bellman_ford_composite()): None
+    (False: no trimming), 1/M (True) or the number given, in [0, 1].'''
+    if isinstance(subunit_motif_trim, (bool, np.bool_)):
+        return 1 / M if subunit_motif_trim else None
+    if isinstance(subunit_motif_trim, (int, float, np.integer, np.floating)) and 0 <= subunit_motif_trim <= 1:
+        return float(subunit_motif_trim)
+    raise ValueError(f"subunit_motif_trim must be a bool or a number in [0, 1], got {subunit_motif_trim!r}")
+
+
+def _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim):
+    '''
+    [start, end) of each subunit trimmed at threshold, all at once, as utils_motif.trim_motif() trims
+    each: the first and last positions whose total absolute value is above threshold times the
+    subunit's total.
+
+    Returns:
+        spans - np.array of shape (F, 2) of int
+    '''
+    utils_motif.validate_motif_basic(subunit_motif_stack)
+    M = subunit_motif_stack.shape[1]
+    totals = np.sum(np.abs(subunit_motif_stack), axis=2)  # (F, M)
+    included = totals > threshold * np.sum(totals, axis=1, keepdims=True)  # (F, M)
+    empty = ~included.any(axis=1)
+    if empty.any():
+        raise ValueError(f"Subunit {int(np.argmax(empty))} is trimmed away entirely (subunit_motif_trim={subunit_motif_trim!r})")
+    return np.stack([np.argmax(included, axis=1), M - np.argmax(included[:, ::-1], axis=1)], axis=1)
 
 
 def _trim_subunits(subunit_motif_stack, subunit_motif_trim):
@@ -399,21 +477,11 @@ def _trim_subunits(subunit_motif_stack, subunit_motif_trim):
         subunits: Trimmed subunits - list of np.array of shape (M_f, D)
     '''
     F, M, _ = subunit_motif_stack.shape
-    if isinstance(subunit_motif_trim, (bool, np.bool_)):
-        threshold = 1 / M if subunit_motif_trim else None
-    elif isinstance(subunit_motif_trim, (int, float, np.integer, np.floating)) and 0 <= subunit_motif_trim <= 1:
-        threshold = float(subunit_motif_trim)
-    else:
-        raise ValueError(f"subunit_motif_trim must be a bool or a number in [0, 1], got {subunit_motif_trim!r}")
+    threshold = _trim_threshold(subunit_motif_trim, M)
     if threshold is None:
         return [subunit_motif_stack[f] for f in range(F)]
-    subunits = []
-    for f in range(F):
-        subunit = utils_motif.trim_motif(subunit_motif_stack[f], threshold)
-        if subunit is None:
-            raise ValueError(f"Subunit {f} is trimmed away entirely (subunit_motif_trim={subunit_motif_trim!r})")
-        subunits.append(subunit)
-    return subunits
+    spans = _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim)
+    return [subunit_motif_stack[f, a:b] for f, (a, b) in enumerate(spans.tolist())]
 
 
 def subunit_trim_spans(subunit_motif_stack, subunit_motif_trim=True, ic_scale=True):
@@ -432,23 +500,10 @@ def subunit_trim_spans(subunit_motif_stack, subunit_motif_trim=True, ic_scale=Tr
     '''
     F, M, _ = subunit_motif_stack.shape
     stack = utils_motif.ic_scale(subunit_motif_stack) if ic_scale else subunit_motif_stack
-    if isinstance(subunit_motif_trim, (bool, np.bool_)):
-        threshold = 1 / M if subunit_motif_trim else None
-    elif isinstance(subunit_motif_trim, (int, float, np.integer, np.floating)) and 0 <= subunit_motif_trim <= 1:
-        threshold = float(subunit_motif_trim)
-    else:
-        raise ValueError(f"subunit_motif_trim must be a bool or a number in [0, 1], got {subunit_motif_trim!r}")
-    spans = np.zeros((F, 2), dtype=int)
-    for f in range(F):
-        if threshold is None:
-            spans[f] = (0, M)
-            continue
-        totals = np.abs(stack[f]).sum(axis=1)
-        included = totals > threshold * totals.sum()  # As utils_motif.trim_motif()
-        if not included.any():
-            raise ValueError(f"Subunit {f} is trimmed away entirely (subunit_motif_trim={subunit_motif_trim!r})")
-        spans[f] = (int(np.argmax(included)), M - int(np.argmax(included[::-1])))
-    return spans
+    threshold = _trim_threshold(subunit_motif_trim, M)
+    if threshold is None:
+        return np.tile(np.array([0, M]), (F, 1))
+    return _trim_spans(stack, threshold, subunit_motif_trim)
 
 
 def _check_match_count_max(match_count_max):
@@ -473,7 +528,8 @@ def _first_running_max(values):
 def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max_count):
     """
     Best chain of candidates with exactly N matches, for every N, exactly, when an incoming candidate
-    is charged for the positions any earlier candidate covers (the masked overlap penalty). Starts
+    is charged for the positions any earlier candidate covers (the overlap penalty and match_pos_penalty;
+    an infinite cost forbids overlaps). Starts
     strictly increase, so to the right of a candidate's start l the earlier windows cover exactly
     [l, E), E the furthest end so far: the chain DP runs over states (E, n). A candidate c at l,
     ending at t, after a chain reaching E costs overlap_costs[c, l, min(E, t) - l] (nothing if
@@ -491,12 +547,12 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
             - np.array (C, S, >= max(cand_len)+1)
         max_count: Most matches (None: no limit) - int or None
     Returns:
-        msw_profile: Best score with exactly N matches, by N (0: the empty alignment; -inf:
+        mbf_profile: Best score with exactly N matches, by N (0: the empty alignment; -inf:
             impossible) - np.array
         trace: The (candidate, start) of the best alignment with N matches, left to right, for
             N - function
     """
-    C, S = match_scores.shape
+    S = match_scores.shape[1]
     pairs_c, pairs_l = np.nonzero(matchable.T)[::-1]  # (K,), (K,): Matchable (candidate, start), by start
     starts = np.unique(pairs_l)
     num_n = len(starts) if max_count is None else min(len(starts), max_count)
@@ -544,13 +600,13 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
                 best[e_, n], best_node[(e_, n)] = v_, (k_, e_)
                 link[(k_, n, e_)] = before
 
-    msw_profile = np.full(num_n + 1, -np.inf)
-    msw_profile[0] = 0.0
+    mbf_profile = np.full(num_n + 1, -np.inf)
+    mbf_profile[0] = 0.0
     found = [None] * (num_n + 1)
     for n in range(1, num_n + 1):
         if np.isfinite(best[:, n]).any():
             e = int(best[:, n].argmax())
-            found[n], msw_profile[n] = best_node[(e, n)], best[e, n]
+            found[n], mbf_profile[n] = best_node[(e, n)], best[e, n]
 
     def trace(n):
         chain, node = [], found[n] if n > 0 else None
@@ -559,7 +615,7 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
             chain.append((int(pairs_c[k]), int(pairs_l[k])))
             node, n = link[(k, n, e)], n - 1
         return chain[::-1]
-    return msw_profile, trace
+    return mbf_profile, trace
 
 
 def _best_disjoint_pair(m, starts, ends, groups=None):
@@ -669,9 +725,7 @@ def _best_max_pair(proj, starts, ends, cands, unit, target, position_energy,
         return value, pair, scale
     I = order[:n_cand]  # (n_cand,)
     P = int(ends.max()) + 1
-    U = np.zeros((n_cand, P, unit[0].shape[1]))  # Each placed candidate
-    for r, k in enumerate(I):
-        U[r, starts[k]:ends[k]] = unit[cands[k]]
+    U = _placed_units(I, starts, ends, cands, unit, P).reshape(n_cand, P, -1)  # Each placed candidate
     t = np.zeros(U.shape[1:])
     t[:min(P, len(target))] = target[:P]
     U = cp.asarray(U)
@@ -798,10 +852,7 @@ def _best_collapsed_pair(proj, starts, ends, cands, unit,
     if n_cand < 2:
         return value, pair, scale
     I = order[:n_cand]  # (n_cand,)
-    U = np.zeros((n_cand, P, unit[0].shape[1]))  # Each placed candidate
-    for r, k in enumerate(I):
-        U[r, starts[k]:ends[k]] = unit[cands[k]]
-    U = cp.asarray(U.reshape(n_cand, -1))
+    U = cp.asarray(_placed_units(I, starts, ends, cands, unit, P))  # Each placed candidate, flattened
     mI, bI, lI, eI = (cp.asarray(x[I]) for x in (m, proj, starts, ends))
     CI = None if overlap_cost_prefix is None else cp.asarray(overlap_cost_prefix[I])  # (n_cand, J+1)
     gI = None if groups is None else cp.asarray(groups[I])  # (n_cand,)
@@ -858,6 +909,12 @@ def _placed_units(rows, starts, ends, cands, unit, P):
     for r, k in enumerate(rows):
         U[r, starts[k]:ends[k]] = unit[cands[k]]
     return U.reshape(len(rows), P * D)
+
+
+def _set_overlap(members, proj, U):
+    """X of a set: the sum over its pairs of b_i b_j <u_i, u_j> (U: its placed units, flattened, as members)."""
+    return float(sum(proj[a] * proj[c] * float(U[x] @ U[y]) for x, a in enumerate(members)
+                     for y, c in enumerate(members) if x < y))
 
 
 def _set_penalty(pre, js, starts, ends, member_cost):
@@ -923,8 +980,7 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
         js = js[~np.isin(starts[js], starts[seed])]
         if len(js):
             U_seed = _placed_units(seed, starts, ends, cands, unit, P)
-            Xs = sum(proj[a] * proj[c] * float(U_seed[x] @ U_seed[y]) for x, a in enumerate(seed)
-                     for y, c in enumerate(seed) if x < y)
+            Xs = _set_overlap(seed, proj, U_seed)
             val = score(np.asarray(seed), js, U_seed, _placed_units(js, starts, ends, cands, unit, P), m[seed].sum(), Xs)
             a = int(np.argmax(val))
             if val[a] > best[0]:
@@ -976,7 +1032,7 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
     chosen = sorted(chosen, key=lambda k: starts[k])
     U_c = _placed_units(chosen, starts, ends, cands, unit, P)
     B = float(m[chosen].sum())
-    X = float(sum(proj[a] * proj[c] * (U_c[x] @ U_c[y]) for x, a in enumerate(chosen) for y, c in enumerate(chosen) if x < y))
+    X = _set_overlap(chosen, proj, U_c)
     return value, chosen, B / (B + 2 * X) if B + 2 * X > 0 else 1.0
 
 
@@ -1032,10 +1088,10 @@ def run_modified_bellman_ford_alignment(
         match_count_fraction: Keep the fewest matches whose penalized best score reaches this
             fraction of the maximum; 1 keeps the maximum (default: 1) - float in (0, 1]
         match_count_max: Most fingers matched, whatever the penalty and fraction (None: no
-            limit) (default: None) - int >= 1, or None
+            limit) (default: None) - int >= 1, or None. Only the local alignment is chosen (and
+            limited): the remaining alignment still adds the fingers left after it (see
+            _run_modified_bellman_ford()).
         return_match_profile: Also return mbf_profile - bool
-            Only the local alignment is chosen (and limited): the remaining alignment still adds the fingers
-            left after it (see _run_modified_bellman_ford()).
         return_matrices: Also return the full DP matrices. They are large and no known caller
             reads them, so they default to None - bool
         label_unsigned: Compare the absolute values of the motifs (unsigned); if False, compare the
@@ -1059,8 +1115,8 @@ def run_modified_bellman_ford_alignment(
         mbf_actions: Optimal alignment arrangement - list of str
         H_final: Best score of an alignment ending at each DP cell - np.array of shape
             (F+1, L+3M-2), None unless requested
-        state_final: H_match and the penalty matrices by DP cell and state - dict, None unless
-            requested
+        state_final: H, the best score, by DP cell and state, and the state axes ("H", "axes"; see
+            calculate_modified_bellman_ford()) - dict, None unless requested
         mbf_profile: Best score of an alignment with exactly N matches, by N (0: empty; -inf:
             impossible) - np.array, only if return_match_profile
     '''
@@ -1088,51 +1144,11 @@ def run_modified_bellman_ford_alignment(
     )
 
 
-def run_modified_smith_waterman_znf(
-    target_motif, reference_motif,
-    sim_threshold=0.0,
-    overlap_penalty_f1=0.02, overlap_penalty_f2=0.1,
-    skip_penalty_f1=0.1, skip_penalty_f2=0.1,
-    skip_penalty_l1=0.02, skip_penalty_l2=0.1,
-    global_exact=True,
-    match_count_penalty=0.0,
-    match_count_fraction=1.0,
-    match_count_max=None,
-    return_match_profile=False,
-    return_matrices=False,
-    label_unsigned=True,
-    finger_length=3,
-    ic_scale=False,
-):
-    '''
-    Exactly run_modified_bellman_ford_alignment(), kept for backward compatibility (legacy).
-
-    Deprecated: Use run_modified_bellman_ford_alignment(). This will be removed in the future.
-    It no longer uses the frozen 3 bp recurrence (calculate_modified_smith_waterman_znf).
-
-    Arguments and returns: see run_modified_bellman_ford_alignment().
-    '''
+def run_modified_smith_waterman_znf(*args, **kwargs):
+    '''Deprecated: Use run_modified_bellman_ford_alignment() (the same arguments and returns; it no longer uses the
+    frozen 3 bp recurrence, calculate_modified_smith_waterman_znf).'''
     _warn_deprecated("run_modified_smith_waterman_znf", "run_modified_bellman_ford_alignment")
-    return run_modified_bellman_ford_alignment(
-        target_motif=target_motif,
-        reference_motif=reference_motif,
-        sim_threshold=sim_threshold,
-        overlap_penalty_f1=overlap_penalty_f1,
-        overlap_penalty_f2=overlap_penalty_f2,
-        skip_penalty_f1=skip_penalty_f1,
-        skip_penalty_f2=skip_penalty_f2,
-        skip_penalty_l1=skip_penalty_l1,
-        skip_penalty_l2=skip_penalty_l2,
-        global_exact=global_exact,
-        match_count_penalty=match_count_penalty,
-        match_count_fraction=match_count_fraction,
-        match_count_max=match_count_max,
-        return_match_profile=return_match_profile,
-        return_matrices=return_matrices,
-        label_unsigned=label_unsigned,
-        finger_length=finger_length,
-        ic_scale=ic_scale,
-    )
+    return run_modified_bellman_ford_alignment(*args, **kwargs)
 
 
 def _run_modified_bellman_ford(
@@ -1189,22 +1205,17 @@ def _run_modified_bellman_ford(
         sim_score: MotifCompendium similarity score of optimal alignment - float
         aligned_motif_fs: Aligned finger motifs - np.array of shape (F, L+2M-2, D)
         mbf_orient: Optimal orientation ("for" or "rev") - str
-        mbf_align_f: Finger alignment indices - list of int (F*M + L+2M-2 - C)
-        mbf_align_l: Motif alignment indices - list of int (F*M + L+2M-2 - C)
+        mbf_align_f: Finger alignment indices, one per column ('-': none; see _alignment_tracks()) - list
+        mbf_align_l: Motif alignment indices, one per column ('-': none) - list
         mbf_scale_f: Finger scaling projection - np.array of shape (F,)
         mbf_actions: Optimal alignment arrangement - list of str
         H_final: Best score of an alignment ending at each DP cell - np.array of shape
             (F+1, L+3M-2), None unless requested
-        state_final: H_match and the penalty matrices by DP cell and state (see
+        state_final: H, the best score, by DP cell and state, and the state axes ("H", "axes"; see
             calculate_modified_bellman_ford()) - dict, None unless requested
         mbf_profile: Best score of a local alignment with exactly N matches, by N - np.array,
             only if return_match_profile
     '''
-    # Setting: IC-scale off (store), so that compute_similarities() does not IC-scale again
-    ic_scale_config = utils_config.get_ic_scale()
-    if ic_scale_config:
-        utils_config.set_ic_scale(False)
-
     ## Preprocess motifs
     F, M, D = subunit_motif_stack.shape # (F, M, D)
 
@@ -1281,7 +1292,7 @@ def _run_modified_bellman_ford(
         remain_sim = sims_ff
 
     if len(mbf_actions) > 0 and remain_f < F and remain_l < L_M_1:
-        (_, _, remain_actions, mbf_state, H_remain, state_remain, _) = calculate_modified_bellman_ford(
+        (_, _, remain_actions, _, H_remain, state_remain, _) = calculate_modified_bellman_ford(
             matrix_l=target_motif_norm[remain_l:],
             matrix_f=subunit_motif_stack_norm[remain_f:],
             sim_for=remain_sim[remain_f:, remain_l:],
@@ -1326,14 +1337,11 @@ def _run_modified_bellman_ford(
         ## Calculate similarity score
         aligned_motif_fs_collapse = aligned_motif_fs.sum(axis=0)
         max_len = max(L, aligned_motif_fs_collapse.shape[0])
-        sim_score, _, _ = utils_similarity.compute_similarities(
-            [utils_motif.pad_motif(aligned_motif_fs_collapse[np.newaxis, :, :], max_len), utils_motif.pad_motif(target_motif[np.newaxis, :, :], max_len)],
-            [(0, 1)],
-        )[0]
-
-    # Restore IC-scale setting
-    if ic_scale_config:
-        utils_config.set_ic_scale(True)
+        with _ic_scale_off():
+            sim_score, _, _ = utils_similarity.compute_similarities(
+                [utils_motif.pad_motif(aligned_motif_fs_collapse[np.newaxis, :, :], max_len), utils_motif.pad_motif(target_motif[np.newaxis, :, :], max_len)],
+                [(0, 1)],
+            )[0]
 
     outputs = (mbf_score, sim_score, aligned_motif_fs, mbf_orient, mbf_align_f, mbf_align_l, mbf_scale_f, mbf_actions, H_final, state_final)
     return outputs + (mbf_profile,) if return_match_profile else outputs
@@ -1405,24 +1413,6 @@ def compute_aligned_similarity(x, y):
     result = (x_2d @ y_2d.T).get()  # (N, M) numpy array
     assert result.shape == (N, M), f"Expected ({N}, {M}), got {result.shape}"
     return result
-
-
-############
-# SHUFFLE #
-############
-def shuffle_motif_position(motif):
-    '''
-    Argument:
-        Input, motif: np.array of shape (L, D)
-    Returns:
-        Shuffled, motif: np.array of shape (L, D)
-    '''
-    assert(len(motif.shape) == 2 and motif.shape[-1] == 4)
-    # Shuffle positions
-    L, D = motif.shape
-    perm = np.random.permutation(L)
-    shuffled_motif = motif[perm, :]
-    return shuffled_motif
 
 
 ###################
@@ -2391,8 +2381,7 @@ def calculate_modified_bellman_ford(
             alignment, before match_count_penalty - dict
         H_final: Best score of an alignment ending at each DP cell - np.array (F+1, L+M), None
             unless requested
-        state_final: The parts that the DP keeps (H, or H_match and H_penalty; see
-            _state_space()) by DP cell and state (see _state_matrices()), or without
+        state_final: H, the best score (see _state_space()), by DP cell and state (see _state_matrices()), or without
             global_exact, by DP cell with the state fields a penalty depends on (see
             _one_state_matrices()), None unless requested - dict
         mbf_profile: Best score with exactly N matches, by N - np.array (min(F, L-M+1,
@@ -2484,8 +2473,8 @@ def calculate_modified_smith_waterman_znf(
 ):
     '''
     Legacy (the modified Smith-Waterman, now Bellman-Ford, core), for the 3 bp zinc-finger case only: the
-    original three-diagonal recurrence, kept frozen only to reproduce old results. Nothing calls it; use
-    calculate_modified_bellman_ford(), which is correct for any finger length (3 bp included).
+    original three-diagonal recurrence, kept frozen only to reproduce old results. Only the tests call it;
+    use calculate_modified_bellman_ford(), which is correct for any finger length (3 bp included).
 
     Bug 1: On diagonals 2 and 3, a finger adjacent to the previous one (no gap) is charged
     skip_penalty_l1 / skip_penalty_l2 for its distance to the finger before that.
@@ -2497,7 +2486,9 @@ def calculate_modified_smith_waterman_znf(
     Penalties are numbers >= 0, subtracted, as in calculate_modified_bellman_ford(), but the
     gap rule is the old one: skip_penalty_l1 for a 1 bp gap, else (G - 1) * skip_penalty_l2.
 
-    Arguments and returns: see calculate_modified_bellman_ford().
+    Arguments: as calculate_modified_bellman_ford(), with initial_score (the score the alignment starts
+    from) in place of initial_state, and no global_exact or match_count_* arguments.
+    Returns: (msw_score, msw_orient, msw_actions, H_final, A_final), A_final the arrangement kept per cell.
     '''
     assert matrix_f.shape[-1] == matrix_l.shape[-1]
     assert sim_for.shape == sim_rev.shape
@@ -2920,8 +2911,8 @@ def visualize_motifs_n(motifs, save_path):
             df = pd.DataFrame(motif, columns=["A", "C", "G", "T"])
             logomaker.Logo(df, ax=ax)
 
-        # Keep y-axis scale
-        if i > 1:
+        # Keep y-axis scale (motifs after the first: max_height is over them)
+        if i >= 1:
             ax.set_ylim(0, max_height)
 
         # Draw vertical lines for *all* motif boundaries
