@@ -6,12 +6,9 @@ cluster (C1: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of
   chrombpnet  columns: the ChromBPNet atlas's motifs (C3: <chrombpnet-combined-dir>/mc/
               motifcompendium_modelcluster_filtered.mc), via each cluster's modelcluster_name
   procapnet   the same for the ProCapNet atlas
-  encode      columns: the final ENCODE motifs (--encode-mc), via each cluster's C3 and its encodecluster_name; each
-              cell coloured by the models it comes from, as CMY inks: cyan BPNet, magenta ChromBPNet, yellow
-              ProCapNet, their overlaps mixed (blue BPNet + ChromBPNet, green BPNet + ProCapNet, red ChromBPNet +
-              ProCapNet, black all three). BPNet models have biosamples, not cell types: a BPNet biosample takes
-              the cell type that the ChromBPNet / ProCapNet metadata (--biosample-metadata) give it, spaces read
-              as "-" (e.g. "B cell" -> "B-cell" -> b-cell); one with none keeps its name
+  encode      columns: the final ENCODE motifs (--encode-mc) with a ChromBPNet or ProCapNet constituent, via each
+              cluster's C3 and its encodecluster_name; each cell coloured by the models it comes from: red ChromBPNet,
+              blue ProCapNet, purple both (BPNet's motifs left out: its models have no cell types)
 Rows: the cell types of --organ-tsv, by system, then organ, then cell type, each system's rows ordered by a
 clustering; all other cell types (cell lines and the cell types the table does not have) collapsed into one row,
 "cell-line", at the end. Columns: hierarchical clustering (weighted Euclidean, average linkage) into --n-col-clusters
@@ -21,18 +18,14 @@ motif in the cell type). Only the compendiums' metadata is read.
 Outputs, per matrix (by default <chrombpnet-combined-dir>/eval, <procapnet-combined-dir>/eval and
 <--encode-mc's directory>/../eval):
   motif-celltype_matrix.svg, motif-celltype_matrix.png
-  motif-celltype_matrix.tsv: the matrix as plotted, columns by name (0/1; encode: 1 BPNet + 2 ChromBPNet +
-    4 ProCapNet)
-  encode only: motif-celltype_matrix_bpnet_biosamples.tsv, the BPNet biosamples' cell types and rows
+  motif-celltype_matrix.tsv: the matrix as plotted, columns by name (0/1; encode: 1 ChromBPNet + 2 ProCapNet)
 
-  python matrix_celltype.py --bpnet-combined-dir <run>/bpnet/combined \\
-      --chrombpnet-combined-dir <run>/chrombpnet/combined --procapnet-combined-dir <run>/procapnet/combined \\
-      --encode-mc <run>/encode/mc/motifcompendium_encode.mc --biosample-metadata <run>/raw/modisco_metadata_*.tsv
+  python matrix_celltype.py --chrombpnet-combined-dir <run>/chrombpnet/combined \\
+      --procapnet-combined-dir <run>/procapnet/combined --encode-mc <run>/encode/mc/motifcompendium_encode.mc
 """
 import argparse
 import logging
 import os
-import re
 
 import numpy as np
 import pandas as pd
@@ -56,14 +49,14 @@ DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf
 NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
 CELLTYPE_COL = "celltype"
-BIOSAMPLE_COL = "biosample"
 MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
 ENCODECLUSTER_NAME_COL = "encodecluster_name"  # C3 -> its final ENCODE motif (NaN: none)
 CELL_LINE = "cell-line"
 
 MATRICES = ["chrombpnet", "procapnet", "encode"]
-# The final ENCODE matrix: model sources as bits, coloured as CMY inks (R = 1 - C, G = 1 - M, B = 1 - Y)
-SOURCES = [("bpnet", "BPNet", 1), ("chrombpnet", "ChromBPNet", 2), ("procapnet", "ProCapNet", 4)]
+# The final ENCODE matrix: model sources as bits; colours by code (0: none, 1: ChromBPNet, 2: ProCapNet, 3: both)
+SOURCES = [("chrombpnet", "ChromBPNet", 1), ("procapnet", "ProCapNet", 2)]
+SOURCE_COLORS = ["white", "red", "blue", "purple"]
 
 
 def read_metadata(path: str) -> pd.DataFrame:
@@ -225,59 +218,24 @@ def atlas_matrix(combined_dir: str, label: str, organ_df: pd.DataFrame, args, ou
                 output_dir, args.bracket_x)
 
 
-def normalize_biosample(biosample: str) -> str:
-    """As the pipelines and the ChromBPNet / ProCapNet metadata write biosamples: "," and spaces as "-"."""
-    return re.sub(r"\s*,[\s-]*", "-", str(biosample)).replace(" ", "-")
-
-
-def bpnet_celltypes(c1: pd.DataFrame, metadata_paths: list, organ_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """BPNet C1 rows, one per (cluster, biosample), with the biosample's cell type; and the biosamples' table."""
-    meta = pd.concat([pd.read_csv(p, sep="\t", usecols=[BIOSAMPLE_COL, CELLTYPE_COL]) for p in metadata_paths])
-    meta = meta.dropna().assign(**{BIOSAMPLE_COL: lambda d: d[BIOSAMPLE_COL].map(normalize_biosample)})
-    counts = meta.groupby([BIOSAMPLE_COL, CELLTYPE_COL]).size().reset_index(name="n")
-    ambiguous = counts[BIOSAMPLE_COL].duplicated(keep=False)
-    if ambiguous.any():
-        logging.info(f"Biosamples with more than one cell type (the most frequent taken): "
-                     f"{sorted(set(counts.loc[ambiguous, BIOSAMPLE_COL]))}")
-    biosample2celltype = (counts.sort_values("n", ascending=False).drop_duplicates(BIOSAMPLE_COL)
-                          .set_index(BIOSAMPLE_COL)[CELLTYPE_COL].to_dict())
-
-    exploded = c1.assign(**{BIOSAMPLE_COL: c1[BIOSAMPLE_COL].astype(str).str.split(",")}).explode(BIOSAMPLE_COL)
-    exploded = exploded[~exploded[BIOSAMPLE_COL].isin(["", "nan", "None"])]
-    normalized = exploded[BIOSAMPLE_COL].map(normalize_biosample)
-    exploded[CELLTYPE_COL] = normalized.map(biosample2celltype).fillna(normalized)
-
-    biosamples = (exploded[[BIOSAMPLE_COL, CELLTYPE_COL]].drop_duplicates().sort_values(BIOSAMPLE_COL)
-                  .assign(matched=lambda d: d[BIOSAMPLE_COL].map(normalize_biosample).isin(biosample2celltype)))
-    biosamples["row"] = biosamples[CELLTYPE_COL].where(biosamples[CELLTYPE_COL].isin(organ_df[CELLTYPE_COL]),
-                                                       CELL_LINE)
-    logging.info(f"BPNet: {len(biosamples)} biosamples, {biosamples['matched'].sum()} with a ChromBPNet / ProCapNet "
-                 f"cell type, {(biosamples['row'] != CELL_LINE).sum()} in a row of their own")
-    return exploded, biosamples
-
-
 def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
     """Cell type x final ENCODE motif, each cell the models (bits) it comes from."""
     logging.info(f"== ENCODE: {args.encode_mc}")
     encode = read_metadata(args.encode_mc)
-    combined_dirs = {"bpnet": args.bpnet_combined_dir, "chrombpnet": args.chrombpnet_combined_dir,
-                     "procapnet": args.procapnet_combined_dir}
+    combined_dirs = {"chrombpnet": args.chrombpnet_combined_dir, "procapnet": args.procapnet_combined_dir}
     binaries = {}
     for source, label, _ in SOURCES:
         c1, c3 = read_atlas(combined_dirs[source])
-        if source == "bpnet":
-            c1, biosamples = bpnet_celltypes(c1, args.biosample_metadata, organ_df)
         c3_to_encode = c3.set_index(NAME_COL)[ENCODECLUSTER_NAME_COL]  # one name each (it may contain ",")
         c1 = c1.assign(encode_name=c1[MODELCLUSTER_NAME_COL].map(c3_to_encode))
         c1 = c1[c1["encode_name"].isin(encode[NAME_COL])]
         binaries[source] = (pd.crosstab(c1[CELLTYPE_COL], c1["encode_name"]) > 0).astype(int)
         logging.info(f"{label}: {binaries[source].shape[0]} cell types, {binaries[source].shape[1]} final motifs")
 
-    # One frame: all cell types; the final motifs any model has, in the compendium's order
+    # One frame: all cell types; the final motifs either model has, in the compendium's order
     celltypes = sorted(set().union(*(b.index for b in binaries.values())))
     motifs = [m for m in encode[NAME_COL] if any(m in b.columns for b in binaries.values())]
-    if len(motifs) < len(encode):
-        logging.warning(f"{len(encode) - len(motifs)} final motifs come from no cluster: left out")
+    logging.info(f"{len(motifs)} of the {len(encode)} final motifs have a ChromBPNet or ProCapNet constituent")
     binaries = {s: b.reindex(index=celltypes, columns=motifs, fill_value=0) for s, b in binaries.items()}
 
     # Rows; orders from any model's presence
@@ -289,32 +247,20 @@ def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
     any_model = any_model.loc[:, order_columns(any_model, args.n_col_clusters)]
     codes = sum(bit * collapsed[s].loc[any_model.index, any_model.columns] for s, _, bit in SOURCES)
 
-    # Colours: code -> (1 - C, 1 - M, 1 - Y)
-    colors, legend = [], []
-    for code in range(8):
-        cmy = [(code >> i) & 1 for i in range(3)]
-        colors.append(tuple(1.0 - v for v in cmy))
-        if code:
-            legend.append(mpatches.Patch(facecolor=colors[-1], edgecolor="black", linewidth=0.5,
-                                         label=" + ".join(label for (_, label, bit) in SOURCES if code & bit)))
-    plot_matrix(codes, colors, rows, simplest_names(encode), "ENCODE MotifCompendium", output_dir, args.bracket_x,
-                legend=legend)
-    path = os.path.join(output_dir, "motif-celltype_matrix_bpnet_biosamples.tsv")
-    biosamples.to_csv(path, sep="\t", index=False)
-    logging.info(f"Saved {path}")
+    legend = [mpatches.Patch(facecolor=SOURCE_COLORS[code], edgecolor="black", linewidth=0.5,
+                             label=" + ".join(label for (_, label, bit) in SOURCES if code & bit))
+              for code in range(1, len(SOURCE_COLORS))]
+    plot_matrix(codes, SOURCE_COLORS, rows, simplest_names(encode), "ENCODE MotifCompendium", output_dir,
+                args.bracket_x, legend=legend)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--matrices", nargs="+", choices=MATRICES, default=MATRICES,
                         help="Matrices to make (default: all)")
-    parser.add_argument("--bpnet-combined-dir", help="<run>/bpnet/combined (encode)")
     parser.add_argument("--chrombpnet-combined-dir", help="<run>/chrombpnet/combined (chrombpnet, encode)")
     parser.add_argument("--procapnet-combined-dir", help="<run>/procapnet/combined (procapnet, encode)")
     parser.add_argument("--encode-mc", help="The final ENCODE compendium (encode)")
-    parser.add_argument("--biosample-metadata", nargs="+", default=[],
-                        help="ChromBPNet / ProCapNet metadata TSVs (biosample, celltype): the BPNet biosamples' "
-                             "cell types (encode)")
     parser.add_argument("--organ-tsv", default=DEFAULT_ORGAN_TSV, help="Cell type -> organ, system")
     parser.add_argument("--chrombpnet-output-dir", help="Default: <chrombpnet-combined-dir>/eval")
     parser.add_argument("--procapnet-output-dir", help="Default: <procapnet-combined-dir>/eval")
@@ -325,8 +271,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--font-path", default=DEFAULT_FONT)
     args = parser.parse_args()
     needed = {"chrombpnet": ["chrombpnet_combined_dir"], "procapnet": ["procapnet_combined_dir"],
-              "encode": ["bpnet_combined_dir", "chrombpnet_combined_dir", "procapnet_combined_dir", "encode_mc",
-                         "biosample_metadata"]}
+              "encode": ["chrombpnet_combined_dir", "procapnet_combined_dir", "encode_mc"]}
     for matrix in args.matrices:
         missing = [f"--{a.replace('_', '-')}" for a in needed[matrix] if not getattr(args, a)]
         if missing:
