@@ -2219,7 +2219,8 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     (export_level_flag(): MEME, metadata TSV, HTML but at the motif level, .mc). The crossclusters (C4) and the ENCODE
     motif index (<output-dir>, the crosscluster level's) keep the combine's filter: C5 is made from them. Names, MCIDs
     and the other confidences are those of the ENCODE stage. Then the motif index of the encodecluster level (the hits
-    annotation's). Rerunnable after the crossclusters' update (it only adds removals).
+    annotation's) and the motifs per level (export_motif_counts(): motif_counts.yaml). Rerunnable after the
+    crossclusters' update (it only adds removals).
     membership: one row per crosscluster (its MCID and name; export_encodecluster_level()).
     """
     paths = crosscluster_paths(args)
@@ -2249,10 +2250,6 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     not_in_encodecluster_type_by_crosscluster_name = dict(zip(membership.loc[~in_encodecluster, name_col],
                                                              membership.loc[~in_encodecluster, encodecluster_flag_type_col]))
 
-    def as_flag(values):
-        """A filter flag column as bool (True/False, their strings, 1/0; missing: True, as no crosscluster)."""
-        return values.map(lambda v: True if pd.isna(v) else str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
-
     def apply_encodecluster_filter(metadata_df, by_crosscluster_name_col):
         """
         C5's filter (after add_encodecluster_cols()): a row the combine kept (filter flag False) whose crosscluster is in
@@ -2261,7 +2258,7 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
         propagate's order); rows an earlier C5 removed that this one keeps are reported. Returns: the rows it removed
         (bool array).
         """
-        flag = as_flag(metadata_df[flag_col])
+        flag = _as_flag(metadata_df[flag_col])
         in_c5 = ~metadata_df[encodecluster_flag_col].to_numpy(dtype=bool)
         stale = flag & in_c5
         if stale.any():
@@ -2384,6 +2381,177 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     index_cols.insert(index_cols.index(VisualizeArgs.crosscluster_name_col) + 1, encodecluster_name_col)
     motif_index_encodecluster_df[index_cols].to_csv(cpaths.metadata_encodecluster_motif_index_path, sep="\t", index=False)
     logging.info(f"Motif index (encodecluster): {cpaths.metadata_encodecluster_motif_index_path}")
+
+    # The motifs per level, model, score and class (motif_counts.yaml, next to the motif index)
+    export_motif_counts(args, cpaths, mc_encodecluster.metadata, membership)
+
+
+# The models (atlases) and scores (heads) of motif_counts.yaml, as the ENCODE paper's table names them
+MOTIF_COUNTS_MODELS = {"TF": "BPNet", "Chrom": "ChromBPNet", "ProCap": "ProCapNet"}
+MOTIF_COUNTS_SCORES = {"counts": "Counts", "profile": "Profile"}
+
+
+def _as_flag(values):
+    """A filter flag column as bool (True/False, their strings, 1/0; missing: True, as no crosscluster)."""
+    return values.map(lambda v: True if pd.isna(v) else str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
+
+
+def _yaml_lines(value, indent=0):
+    """A nested dict (str -> int / float / str / None / dict) as block YAML lines, keys in order (strings quoted)."""
+    lines = []
+    for key, val in value.items():
+        if isinstance(val, dict):
+            lines.append(" " * indent + f"{key}:")
+            lines += _yaml_lines(val, indent + 2)
+        else:
+            text = "null" if val is None else (json.dumps(val) if isinstance(val, str) else str(val))
+            lines.append(" " * indent + f"{key}: {text}")
+    return lines
+
+
+def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
+    """
+    <composite-dir>/metadata/motif_counts.yaml, next to the encodecluster level's motif index (the propagate's last
+    output, export_encodecluster_constituents()): how many motifs each level of the hierarchy holds, per model (atlas:
+    BPNet, ChromBPNet, ProCapNet), score (head: Counts, Profile) and class, from the levels' saved metadata:
+      stage_5   encodecluster (C5): the final compendium's clusters
+      stage_4   crosscluster (C4): the combine's filtered crossclusters (C5 is made from them)
+      stage_3   modelcluster (C3), per model: its _filtered (its rows in the final C5)
+      stage_2   contribcluster (C2), per model and score: its _filtered
+      stage_1   cluster (C1), per model, score and class: its _filtered, by the category of the encodecluster level's
+                motif index (motif_category_types() on the encodeclusters; TF: direct, by direct type A, B = B-NZ + B-Z,
+                C; indirect; unvalidated. Chrom, ProCap: validated, unvalidated)
+      stage_0   motif (C0), per model and score: every motif (_all: the TF-MoDISco motifs the atlases start from)
+      stage_B1  hits, per model and score: the FiNeMo hits of every motif (num_hits, _all)
+    Then levels: each level's all / filtered / removed (C4: also those in an encodecluster; cluster: by direct type;
+    motif: hits of the filtered too). A level whose files are missing: null.
+    encodecluster_metadata: the encodecluster level's (C5) metadata; membership: export_encodecluster_level()'s.
+    """
+    paths = crosscluster_paths(args)
+    name_col, flag_col, id_col = MetadataCols.name_col, FilterArgs.filter_flag_col, MetadataCols.unique_id_col
+    encodecluster_names = encodecluster_metadata[name_col]
+    suffix_all = [suffix_flag for suffix_flag, flag_bool in EncodeCombineArgs.flags if flag_bool is None][0]
+    level_suffixs = {'modelcluster': EncodeCombineArgs.suffix_modelcluster, 'contribcluster': EncodeCombineArgs.suffix_contribcluster,
+                     'cluster': EncodeCombineArgs.suffix_cluster, 'motif': EncodeCombineArgs.suffix_motif}
+
+    def level_metadata(atlas, head, level):
+        """A level's _all metadata (the columns counted), or None when missing."""
+        path = os.path.join(paths.mc_dirs[atlas][head], "metadata", EncodeCombineArgs.file_general + level_suffixs[level]
+                            + suffix_all + EncodeCombineArgs.suffix_metadata + ".tsv")
+        if not os.path.exists(path):
+            logging.warning(f"motif_counts: not found (null): {path}")
+            return None
+        use = {flag_col, VisualizeArgs.atlas_col, DirectTypeArgs.direct_type_col, VisualizeArgs.encodecluster_name_col,
+               MetadataCols.num_hits_col}
+        df = pd.read_csv(path, sep="\t", usecols=lambda col: col in use, keep_default_na=False, na_values=[""], low_memory=False)
+        df[flag_col] = _as_flag(df[flag_col])
+        return df
+
+    def all_filtered_removed(df):
+        if df is None:
+            return None
+        return {"all": len(df), "filtered": int((~df[flag_col]).sum()), "removed": int(df[flag_col].sum())}
+
+    stages = {}
+    levels = {}
+    # C5, C4
+    removed_path = getattr(cpaths, "metadata_encodecluster_removed_path", None)
+    n_c5_removed = (len(pd.read_csv(removed_path, sep="\t", usecols=[0])) if removed_path and os.path.exists(removed_path)
+                    else None)
+    stages["stage_5"] = {"level": "encodecluster (C5)", "motifs": len(encodecluster_metadata)}
+    levels["encodecluster"] = {"filtered": len(encodecluster_metadata), "removed": n_c5_removed}
+    c4 = pd.read_csv(paths.metadata_crosscluster_path, sep="\t", usecols=[id_col, flag_col], keep_default_na=False, na_values=[""])
+    c4_flag = _as_flag(c4[flag_col])
+    in_encodecluster = membership[VisualizeArgs.encodecluster_cluster_col].notna()
+    stages["stage_4"] = {"level": "crosscluster (C4)", "motifs": int((~c4_flag).sum())}
+    levels["crosscluster"] = {"all": len(c4), "filtered": int((~c4_flag).sum()), "removed": int(c4_flag.sum()),
+                              "in_encodecluster": int(in_encodecluster.sum())}
+
+    # The atlas levels
+    stage_3, stage_2, stage_1, stage_0, stage_b1 = ({"level": level} for level in (
+        "modelcluster (C3)", "contribcluster (C2)", "cluster (C1)", "motif (C0)", "hits"))
+    levels.update({level: {} for level in level_suffixs})
+    for atlas, model in MOTIF_COUNTS_MODELS.items():
+        if atlas not in paths.mc_dirs:
+            continue
+        df = level_metadata(atlas, "combined", "modelcluster")
+        levels["modelcluster"][model] = all_filtered_removed(df)
+        stage_3[model] = None if df is None else int((~df[flag_col]).sum())
+        for level in ("contribcluster", "cluster", "motif"):
+            levels[level][model] = {}
+        for stage in (stage_2, stage_1, stage_0, stage_b1):
+            stage[model] = {}
+        for head, score in MOTIF_COUNTS_SCORES.items():
+            # C2
+            df = level_metadata(atlas, head, "contribcluster")
+            levels["contribcluster"][model][score] = all_filtered_removed(df)
+            stage_2[model][score] = None if df is None else int((~df[flag_col]).sum())
+            # C1: by class
+            df = level_metadata(atlas, head, "cluster")
+            levels["cluster"][model][score] = all_filtered_removed(df)
+            if df is None:
+                stage_1[model][score] = None
+            else:
+                if DirectTypeArgs.direct_type_col not in df.columns:
+                    df[DirectTypeArgs.direct_type_col] = DirectTypeArgs.direct_types[-1]
+                if VisualizeArgs.atlas_col not in df.columns:
+                    df[VisualizeArgs.atlas_col] = atlas
+                kept = df[~df[flag_col]].reset_index(drop=True)
+                category = pd.Series(motif_category_types(kept, VisualizeArgs.encodecluster_name_col, flag_col, encodecluster_names))
+                direct_type = kept[DirectTypeArgs.direct_type_col].astype(str)
+                is_direct = category == DirectTypeArgs.category_types[0]
+                if atlas == EncodeCombineArgs.tfatlas_id:
+                    classes = {
+                        "direct": {
+                            "A": int((is_direct & (direct_type == "A")).sum()),
+                            "B": int((is_direct & direct_type.isin(["B-NZ", "B-Z"])).sum()),
+                            "C": int((is_direct & (direct_type == "C")).sum()),
+                        },
+                        "indirect": int((category == DirectTypeArgs.category_types[1]).sum()),
+                        "unvalidated": int((category == DirectTypeArgs.category_types[3]).sum()),
+                    }
+                else:
+                    classes = {
+                        "validated": int((category == DirectTypeArgs.category_types[2]).sum()),
+                        "unvalidated": int((category == DirectTypeArgs.category_types[3]).sum()),
+                    }
+                n_other = int((category == DirectTypeArgs.category_types[4]).sum())
+                if n_other:  # Filtered, but in no encodecluster or not classed: shown, not hidden
+                    logging.warning(f"motif_counts: {model} {score} clusters: {n_other} filtered ones {DirectTypeArgs.category_types[4]}")
+                    classes[DirectTypeArgs.category_types[4]] = n_other
+                stage_1[model][score] = classes
+                if atlas == EncodeCombineArgs.tfatlas_id:  # The direct ones by direct type (B: B-NZ + B-Z)
+                    levels["cluster"][model][score]["direct_types"] = {
+                        t: int((is_direct & (direct_type == t)).sum()) for t in DirectTypeArgs.direct_types[:4]}
+            # C0, hits
+            df = level_metadata(atlas, head, "motif")
+            levels["motif"][model][score] = all_filtered_removed(df)
+            stage_0[model][score] = None if df is None else len(df)
+            if df is None or MetadataCols.num_hits_col not in df.columns:
+                stage_b1[model][score] = None
+            else:
+                hits = pd.to_numeric(df[MetadataCols.num_hits_col], errors="coerce").fillna(0)
+                stage_b1[model][score] = int(hits.sum())
+                levels["motif"][model][score]["hits_all"] = int(hits.sum())
+                levels["motif"][model][score]["hits_filtered"] = int(hits[~df[flag_col]].sum())
+    stages.update({"stage_3": stage_3, "stage_2": stage_2, "stage_1": stage_1, "stage_0": stage_0, "stage_B1": stage_b1})
+
+    out_path = os.path.join(os.path.dirname(cpaths.metadata_encodecluster_motif_index_path), "motif_counts.yaml")
+    run_name = os.path.basename(os.path.dirname(os.path.normpath(args.output_dir)))
+    header = [
+        "# Motifs per level of the ENCODE MotifCompendium hierarchy (pipeline_encode.export_motif_counts(), the propagate's",
+        "# last step): stage_5 encodecluster (C5, the final compendium), stage_4 crosscluster (C4, the combine's filtered),",
+        "# stage_3 modelcluster (C3), stage_2 contribcluster (C2), stage_1 cluster (C1, by class), each its _filtered (its",
+        "# rows in the final C5); stage_0 every motif (C0, _all) and stage_B1 their FiNeMo hits. Per model (BPNet: TF atlas,",
+        "# ChromBPNet: chromatin, ProCapNet: ProCap), score (Counts, Profile) and class (TF: direct by direct type A,",
+        "# B = B-NZ + B-Z, C; indirect; unvalidated. Chrom, ProCap: validated, unvalidated). levels: all / filtered / removed.",
+    ]
+    content = {"run": run_name, "written": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()), **stages, "levels": levels}
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w") as fh:
+        fh.write("\n".join(header + _yaml_lines(content)) + "\n")
+    logging.info(f"Motif counts: {out_path}")
+    return content
 
 
 def run_crosscluster_constituents(args):
