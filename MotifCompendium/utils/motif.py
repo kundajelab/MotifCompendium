@@ -254,6 +254,7 @@ def pad_motif(motif: np.ndarray, pad_to: int) -> np.ndarray:
 def resize_motif(
     motif: np.ndarray,
     resize_to: int,
+    ic: bool = False,
 ) -> np.ndarray:
     """Resize a motif (by squashing or padding) to a specified length.
 
@@ -264,6 +265,8 @@ def resize_motif(
     Args:
         motif: A (L, K) motif.
         resize_to: The length to squash or pad the motif to.
+        ic: Whether to pick the window by information content scaled importance, as
+          needed for PFMs/PPMs, whose positions all have the same total.
 
     Returns:
         A (resize_to, K) motif.
@@ -278,7 +281,7 @@ def resize_motif(
         return pad_motif(motif, pad_to=resize_to)
     elif L > resize_to:
         # Slice out the window of length resize_to with the highest total absolute contribution
-        per_position_totals = np.sum(np.abs(motif), axis=-1)
+        per_position_totals = np.sum(np.abs(ic_scale(motif) if ic else motif), axis=-1)
         window_totals = np.convolve(per_position_totals, np.ones(resize_to), mode='valid')
         top_i = int(np.argmax(window_totals))
         return motif[top_i:top_i + resize_to]

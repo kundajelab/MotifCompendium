@@ -426,7 +426,7 @@ def _load_pfm_file_pfm_format(
                     current_pfm_np = pd.DataFrame(current_pfm).to_numpy()
                     if motif_length is not None:
                         current_pfm_np = utils_motif.resize_motif(
-                            current_pfm_np, motif_length
+                            current_pfm_np, motif_length, ic=True
                         )
                     longest_motif_length = max(
                         longest_motif_length, current_pfm_np.shape[0]
@@ -453,7 +453,7 @@ def _load_pfm_file_pfm_format(
     if active_pfm and len(current_pfm["A"]) > 0:
         current_pfm_np = pd.DataFrame(current_pfm).to_numpy()
         if motif_length is not None:
-            current_pfm_np = utils_motif.resize_motif(current_pfm_np, motif_length)
+            current_pfm_np = utils_motif.resize_motif(current_pfm_np, motif_length, ic=True)
         longest_motif_length = max(longest_motif_length, current_pfm_np.shape[0])
         pfms.append(current_pfm_np)
         names.append(current_pfm_name)
@@ -517,7 +517,7 @@ def _load_meme_file_meme_format(
                         current_pfm_np = pd.DataFrame(current_pfm).to_numpy()
                         if motif_length is not None:
                             current_pfm_np = utils_motif.resize_motif(
-                                current_pfm_np, motif_length
+                                current_pfm_np, motif_length, ic=True
                             )
                         longest_motif_length = max(
                             longest_motif_length, current_pfm_np.shape[0]
