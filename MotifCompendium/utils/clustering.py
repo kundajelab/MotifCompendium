@@ -697,7 +697,7 @@ def _initialize_anchors(
             chosen.append(int(np.argmax(dist)))
         # Kmeans++: Pick point with probability proportional to the square of distance to closest chosen anchor
         else:  # kmeans++
-            probs = dist / dist.sum()
+            probs = dist**2 / (dist**2).sum()
             chosen.append(int(rng.choice(np.arange(N), p=probs)))
     
     # Return: k anchor points
