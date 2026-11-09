@@ -460,7 +460,7 @@ def _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim):
     '''
     [start, end) of each subunit trimmed at threshold, all at once, as utils_motif.trim_motif() trims
     each: the first and last positions whose total absolute value is above threshold times the
-    subunit's total.
+    subunit's total (or at it, up to rounding: unlike trim_motif(), which then trims them all).
 
     Returns:
         spans - np.array of shape (F, 2) of int
@@ -468,7 +468,8 @@ def _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim):
     utils_motif.validate_motif_basic(subunit_motif_stack)
     M = subunit_motif_stack.shape[1]
     totals = np.sum(np.abs(subunit_motif_stack), axis=2)  # (F, M)
-    included = totals > threshold * np.sum(totals, axis=1, keepdims=True)  # (F, M)
+    # (F, M): A position at the threshold, up to rounding, is kept (positions of equal importance, at 1/M, are all kept)
+    included = totals > threshold * np.sum(totals, axis=1, keepdims=True) * (1 - 1e-12)
     empty = ~included.any(axis=1)
     if empty.any():
         raise ValueError(f"Subunit {int(np.argmax(empty))} is trimmed away entirely (subunit_motif_trim={subunit_motif_trim!r})")
