@@ -45,6 +45,7 @@ def compute_similarity_and_align(
     # Pick best similarity
     sim_12 = xp.stack([sim_1, sim_2])
     sim = xp.max(sim_12, axis=0)
+    xp.minimum(sim, 1, out=sim)  # Cosine similarity: rounding (float32) can exceed 1
     alignment_rc = xp.argmax(sim_12, axis=0)
     alignment_h = xp.where(alignment_rc == 0, sim_1_alignment, sim_2_alignment)
     # Guarantee similarity properties

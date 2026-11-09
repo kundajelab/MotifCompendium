@@ -724,6 +724,8 @@ def _initialize_membership(
           representing the cluster that index corresponds to. All elements with the same
           value have been assigned to the same cluster.
         """
+    if k is None:
+        raise ValueError("k (the number of clusters) is required when no init_membership is given.")
     anchors = _initialize_anchors(
         similarity_matrix=similarity_matrix,
         method=method,
