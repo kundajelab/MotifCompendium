@@ -2582,8 +2582,12 @@ class MotifCompendium:
         # Store as copys
         my_motifs = self.motifs.copy()
         reference_motifs = reference_motifs.copy()
+        reference_length = reference_motifs.shape[1]
         # Length dimensions: Resize motifs to match length
         max_length = max(my_motifs.shape[1], reference_motifs.shape[1])
+        # Saved alignments are in the motif's frame: undo the shift that reverse complementing
+        # the right-padded reference adds (the padded-frame alignments are kept for plotting)
+        reference_offset = max_length - reference_length
         if my_motifs.shape[1] < max_length:
             my_pad = max_length - my_motifs.shape[1]
             my_motifs = np.pad(my_motifs, ((0, 0), (0, my_pad), (0, 0)))
@@ -2757,7 +2761,11 @@ class MotifCompendium:
         for i in range(len(match_scores)):
             self.metadata[f"{save_col_prefix}_score{i}"] = match_scores[i]  # Save score
             self.metadata[f"{save_col_prefix}_name{i}"] = match_labels[i]  # Save label
-            self.metadata[f"{save_col_prefix}_alignment_h{i}"] = match_alignment_hs[i]  # Save alignment
+            if save_all_matches:
+                alignment_h_saved = [h + rc * reference_offset for h, rc in zip(match_alignment_hs[i], match_alignment_rcs[i])]
+            else:
+                alignment_h_saved = match_alignment_hs[i] + match_alignment_rcs[i] * reference_offset
+            self.metadata[f"{save_col_prefix}_alignment_h{i}"] = alignment_h_saved  # Save alignment
             self.metadata[f"{save_col_prefix}_alignment_rc{i}"] = match_alignment_rcs[i]  # Save reverse complement status
             # Save logos
             if save_images:
