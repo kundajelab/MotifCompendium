@@ -185,9 +185,9 @@ def _compute_similarity_and_align_parallel(
         else:
             # MULTI-CPU CALCULATIONS
             inputs = [
-                (motif_stack_list[c[0]], motif_stack_list[c[1]])
+                (motif_stack_list[c[0]], motif_stack_list[c[1]], utils_config.get_float32())
                 for c in to_do_calculations
-            ]
+            ]  # float32 passed explicitly, as a worker may not inherit this process' config
             num_processes = min(
                 utils_config.get_max_cpus(), multiprocessing.cpu_count()
             )  # don't use more CPUs than available
