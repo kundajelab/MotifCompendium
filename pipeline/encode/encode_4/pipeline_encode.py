@@ -5053,19 +5053,19 @@ def run_tf_sequential(args):
         mc=mc,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_path,
-        trim_importance=(1/(2*mc.motifs.shape[1])),
+        trim_importance=(1/(2*mc.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_filtered_path,
-        trim_importance=(1/(2*mc_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_filtered.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_removed,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_removed_path,
-        trim_importance=(1/(2*mc_removed.motifs.shape[1])),
+        trim_importance=(1/(2*mc_removed.motifs.shape[1])), probabilities=False,
     )
 
     # (2) Clusters
@@ -5073,19 +5073,19 @@ def run_tf_sequential(args):
         mc=mc_cluster,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_path,
-        trim_importance=(1/(2*mc_cluster.motifs.shape[1])),
+        trim_importance=(1/(2*mc_cluster.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_cluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_filtered_path,
-        trim_importance=(1/(2*mc_cluster_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_cluster_filtered.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_cluster_removed,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_removed_path,
-        trim_importance=(1/(2*mc_cluster_removed.motifs.shape[1])),
+        trim_importance=(1/(2*mc_cluster_removed.motifs.shape[1])), probabilities=False,
     )
 
     # (3) Metaclusters
@@ -5093,19 +5093,19 @@ def run_tf_sequential(args):
         mc=mc_metacluster,
         name_col=MetadataCols.name_col,
         save_loc=meme_metacluster_path,
-        trim_importance=(1/(2*mc_metacluster.motifs.shape[1])),
+        trim_importance=(1/(2*mc_metacluster.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_metacluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_metacluster_filtered_path,
-        trim_importance=(1/(2*mc_metacluster_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_metacluster_filtered.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_metacluster_removed,
         name_col=MetadataCols.name_col,
         save_loc=meme_metacluster_removed_path,
-        trim_importance=(1/(2*mc_metacluster_removed.motifs.shape[1])),
+        trim_importance=(1/(2*mc_metacluster_removed.motifs.shape[1])), probabilities=False,
     )
 
 
@@ -6593,21 +6593,21 @@ def run_tf_combine(args):
     utils_analysis.export_compendium_meme(
         mc=mc_tfatlas,
         name_col=MetadataCols.name_col,
-        save_loc=meme_atlascluster_path,
+        save_loc=meme_atlascluster_path, probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_atlascluster_filtered_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
         mc=mc_tfatlas_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=meme_atlascluster_filtered_path,
+        save_loc=meme_atlascluster_filtered_path, probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_atlascluster_removed_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
         mc=mc_tfatlas_removed,
         name_col=MetadataCols.name_col,
-        save_loc=meme_atlascluster_removed_path,
+        save_loc=meme_atlascluster_removed_path, probabilities=False,
     )
 
     ## EXPORT: MoDISco HDF5
@@ -9007,51 +9007,51 @@ def run_chrom_sequential(args):
     utils_analysis.export_compendium_meme(
         mc=mc,
         name_col=MetadataCols.name_col,
-        save_loc=meme_motif_path,
+        save_loc=meme_motif_path, probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=meme_motif_filtered_path,
+        save_loc=meme_motif_filtered_path, probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_removed,
         name_col=MetadataCols.name_col,
-        save_loc=meme_motif_removed_path,
+        save_loc=meme_motif_removed_path, probabilities=False,
     )
 
     # (2) Clusters
     utils_analysis.export_compendium_meme(
         mc=mc_cluster,
         name_col=MetadataCols.name_col,
-        save_loc=meme_cluster_path,
+        save_loc=meme_cluster_path, probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_cluster_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=meme_cluster_filtered_path,
+        save_loc=meme_cluster_filtered_path, probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_cluster_removed,
         name_col=MetadataCols.name_col,
-        save_loc=meme_cluster_removed_path,
+        save_loc=meme_cluster_removed_path, probabilities=False,
     )
 
     # (3) Metaclusters
     utils_analysis.export_compendium_meme(
         mc=mc_metacluster,
         name_col=MetadataCols.name_col,
-        save_loc=meme_metacluster_path,
+        save_loc=meme_metacluster_path, probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_metacluster_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=meme_metacluster_filtered_path,
+        save_loc=meme_metacluster_filtered_path, probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_metacluster_removed,
         name_col=MetadataCols.name_col,
-        save_loc=meme_metacluster_removed_path,
+        save_loc=meme_metacluster_removed_path, probabilities=False,
     )
 
 
@@ -10317,21 +10317,21 @@ def run_chrom_combine(args):
     utils_analysis.export_compendium_meme(
         mc=mc_chromatlas,
         name_col=MetadataCols.name_col,
-        save_loc=meme_atlascluster_path,
+        save_loc=meme_atlascluster_path, probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_atlascluster_filtered_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
         mc=mc_chromatlas_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=meme_atlascluster_filtered_path,
+        save_loc=meme_atlascluster_filtered_path, probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_atlascluster_removed_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
         mc=mc_chromatlas_removed,
         name_col=MetadataCols.name_col,
-        save_loc=meme_atlascluster_removed_path,
+        save_loc=meme_atlascluster_removed_path, probabilities=False,
     )
 
     ## EXPORT: MoDISco HDF5
@@ -12169,21 +12169,21 @@ def run_encode_combine(args):
     utils_analysis.export_compendium_meme(
         mc=mc_encode,
         name_col=MetadataCols.name_col,
-        save_loc=meme_encode_path,
+        save_loc=meme_encode_path, probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_encode_filtered_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
         mc=mc_encode_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=meme_encode_filtered_path,
+        save_loc=meme_encode_filtered_path, probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_encode_removed_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
         mc=mc_encode_removed,
         name_col=MetadataCols.name_col,
-        save_loc=meme_encode_removed_path,
+        save_loc=meme_encode_removed_path, probabilities=False,
     )
 
     # Metadata TSV
@@ -12517,7 +12517,7 @@ def run_encode_combine(args):
         utils_analysis.export_compendium_meme(
             mc=mc_level_flag,
             name_col=MetadataCols.name_col,
-            save_loc=path,
+            save_loc=path, probabilities=False,
         )
         if args.verbose:
             logging.info(f'Saved at: {path}')
