@@ -60,14 +60,15 @@ def calculate_metrics(func):
         if single:
             motifs = np.expand_dims(motifs, axis=0)  # (1, L, 4)
 
-        # Trim, normalize, and serialize
+        # Trim, normalize, and serialize (untrimmed if nothing is above the threshold)
+        trimmed = [
+            trim_motif(motif=motifs[i], importance=trim_importance)
+            for i in range(motifs.shape[0])
+        ]
         results = np.stack([
             decorated(
                 l1_norm_motif(
-                    trim_motif(
-                        motif=motifs[i],
-                        importance=trim_importance,
-                    )
+                    motifs[i] if trimmed[i] is None else trimmed[i]
                 ), *args, **kwargs)
             for i in range(motifs.shape[0])
         ], axis=0)
@@ -77,9 +78,9 @@ def calculate_metrics(func):
 
 
 def validate_motif_basic(motifs: np.ndarray) -> None:
-    """Validate that motifs are np.ndarrays with with a last channel size of 4."""
-    if not (isinstance(motifs, np.ndarray) and (motifs.shape[-1] == 4)):
-        raise TypeError(f"Motifs must be a np.ndarray of 4 channels; Current shape: {motifs.shape}")
+    """Validate that motifs are np.ndarrays with with a last channel size of 4 or 8."""
+    if not (isinstance(motifs, np.ndarray) and (motifs.shape[-1] in (4, 8))):
+        raise TypeError(f"Motifs must be a np.ndarray of 4 or 8 channels; Current shape: {getattr(motifs, 'shape', None)}")
 
 def validate_motif_single(motifs: np.ndarray) -> None:
     """Validate that motif is a single 2D np.ndarray with a last channel size of 4."""
@@ -253,6 +254,7 @@ def pad_motif(motif: np.ndarray, pad_to: int) -> np.ndarray:
 def resize_motif(
     motif: np.ndarray,
     resize_to: int,
+    ic: bool = False,
 ) -> np.ndarray:
     """Resize a motif (by squashing or padding) to a specified length.
 
@@ -263,6 +265,8 @@ def resize_motif(
     Args:
         motif: A (L, K) motif.
         resize_to: The length to squash or pad the motif to.
+        ic: Whether to pick the window by information content scaled importance, as
+          needed for PFMs/PPMs, whose positions all have the same total.
 
     Returns:
         A (resize_to, K) motif.
@@ -277,7 +281,7 @@ def resize_motif(
         return pad_motif(motif, pad_to=resize_to)
     elif L > resize_to:
         # Slice out the window of length resize_to with the highest total absolute contribution
-        per_position_totals = np.sum(np.abs(motif), axis=-1)
+        per_position_totals = np.sum(np.abs(ic_scale(motif) if ic else motif), axis=-1)
         window_totals = np.convolve(per_position_totals, np.ones(resize_to), mode='valid')
         top_i = int(np.argmax(window_totals))
         return motif[top_i:top_i + resize_to]
@@ -563,7 +567,10 @@ def motif_to_string(
         )
         >= specificity
     )
-    meets_importance = per_position_totals >= importance
+    importance_threshold = importance * np.sum(per_position_totals, axis=1, keepdims=True)
+    meets_importance = (per_position_totals >= importance_threshold) | np.isclose(
+        per_position_totals, importance_threshold
+    )  # Relative to the motif's total, as trim_motif(); isclose for positions at exactly 1/L
     motif_to_str = meets_specificity * meets_importance
     assert (
         np.sum(motif_to_str, axis=2) <= 1
@@ -611,7 +618,7 @@ def motif_posneg_sum(x: np.ndarray) -> str | list[str]:
 def motif_posneg_max(x: np.ndarray) -> str | list[str]:
     """Classifies each motif as being positive or negative based on max value."""
     validate_motif_stack_standard(x)
-    return ["pos" if np.max(m) > 0 else "neg" for m in np.sum(x, axis=(1, 2)) > 0]
+    return ["pos" if p else "neg" for p in np.max(x, axis=(1, 2)) >= -np.min(x, axis=(1, 2))]
 
 
 def compute_motif_scalar_projection(
@@ -711,9 +718,10 @@ def remove_motif_component(
         keepdims=True,
     )  # Project vector onto the main motif to match scale
     main_motifs_updated = main_motifs - scalar_projection * remove_motifs_aligned
+    motif_sign = np.where(np.sum(main_motifs, axis=(1, 2), keepdims=True) < 0, -1, 1)
     main_motifs_updated = np.clip(
-        main_motifs_updated, a_min=0, a_max=None
-    )  # Clip negative values
+        main_motifs_updated * motif_sign, a_min=0, a_max=None
+    ) * motif_sign  # Clip values of the opposite sign to the motif (negative values for positive motifs)
     return main_motifs_updated
 
 
@@ -731,7 +739,7 @@ def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
         The L1 normalized motif or motif stack.
     """
     # L1 normalize by motif
-    norm = np.sum(motifs, axis=(1, 2), keepdims=True)
+    norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
     motifs = np.divide(
         motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm!=0
     )
@@ -784,6 +792,8 @@ def normalized_last_axis_entropy(x: np.ndarray) -> np.ndarray:
         The entropy of the last axis, normalized to be in [0, 1] by dividing by log2(K).
         (N, L, 1) or (N, 1) array of entropies.
     """
+    if x.shape[-1] <= 1:  # A single (or no) outcome has zero entropy; avoids a log of base 1
+        return np.zeros(x.shape[:-1] + (1,), dtype=np.result_type(x.dtype, np.float64))
     x_sum = np.sum(x, axis=-1, keepdims=True)
     x_normalized = np.divide(
         x, x_sum, out=np.zeros_like(x, dtype=x.dtype), where=(x_sum != 0)
@@ -973,7 +983,8 @@ def calculate_copair_entropy(x: np.ndarray) -> float | np.ndarray:
     x_cross = x[:, :, :, np.newaxis] @ x[:, :, np.newaxis, :]  # (N, L, 4, 4)
     copair_mask = np.triu(np.ones(x.shape[2]), k=1).astype(np.bool_)
     copair = x_cross[:, :, copair_mask]  # (N, L, 6)
-    copair /= np.sum(copair, axis=(1, 2), keepdims=True)  # Normalize copair
+    copair_sum = np.sum(copair, axis=(1, 2), keepdims=True)
+    copair = np.divide(copair, copair_sum, out=np.zeros_like(copair), where=(copair_sum != 0))  # Normalize copair
     # across-position entropy * (1 - across-base entropy) for copair
     across_position_entropy = normalized_last_axis_entropy(
         np.sum(copair, axis=2)
@@ -1056,10 +1067,11 @@ def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
         x_even[:, :, :, np.newaxis] @ x_odd[:, :, np.newaxis, :]
     )  # (N, L/2, 4, 4)
     dinucleotide = np.reshape(
-        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], -1)
+        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], x.shape[2] ** 2)
     )  # (N, L/2, 16)
-    dinucleotide /= np.sum(
-        dinucleotide, axis=(1, 2), keepdims=True
+    dinucleotide_sum = np.sum(dinucleotide, axis=(1, 2), keepdims=True)
+    dinucleotide = np.divide(
+        dinucleotide, dinucleotide_sum, out=np.zeros_like(dinucleotide), where=(dinucleotide_sum != 0)
     )  # Normalize dinucleotide
     # across-position entropy * (1 - across-base entropy) for dinucleotide
     across_position_entropy = normalized_last_axis_entropy(
@@ -1178,7 +1190,7 @@ def calculate_truncated(x: np.ndarray, threshold: float = 0.1) -> bool | np.ndar
     """
     max_pos = np.argmax(np.sum(np.abs(x), axis=2), axis=1)  # (N, )
     motif_length = x.shape[1]
-    return (max_pos < threshold * motif_length) | (max_pos > (1 - threshold) * motif_length)
+    return (max_pos < threshold * motif_length) | (motif_length - 1 - max_pos < threshold * motif_length)
 
 
 @calculate_metrics
@@ -1250,8 +1262,8 @@ def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
     """
     validate_motif_stack_standard(x)
 
-    max_positive = np.max(x, axis=(1, 2))        # (N,)
-    abs_min_negative = np.abs(np.min(x, axis=(1, 2)))       # (N,)
+    max_positive = np.maximum(np.max(x, axis=(1, 2)), 0)        # (N,)
+    abs_min_negative = np.maximum(-np.min(x, axis=(1, 2)), 0)       # (N,)
 
     pos_dominant = max_positive >= abs_min_negative
 

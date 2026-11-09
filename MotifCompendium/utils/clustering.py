@@ -187,8 +187,8 @@ def cluster(
         match alg.lower():
             # Leiden
             case "mod_leiden" | "leiden_mod" | "modularity_leiden" | "leiden_modularity" | "rb_leiden":
-                weighted_adjacency_matrix = similarity_matrix * (
-                    similarity_matrix >= step_similarity_threshold
+                weighted_adjacency_matrix = np.where(  # NaN similarities fall below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
                 )
                 # if utils_config.get_use_gpu():
                 #     return modularity_leiden_clustering_gpu(weighted_adjacency_matrix, **kwargs)
@@ -198,8 +198,8 @@ def cluster(
                     **step_kwargs
                 )
             case "cpm" | "cpm_leiden" | "leiden_cpm" |"constant_potts_leiden" | "leiden_constant_potts":
-                weighted_adjacency_matrix = similarity_matrix * (
-                    similarity_matrix >= step_similarity_threshold
+                weighted_adjacency_matrix = np.where(  # NaN similarities fall below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
                 )
                 membership = cpm_leiden_clustering(
                     weighted_adjacency_matrix=weighted_adjacency_matrix,
@@ -210,8 +210,8 @@ def cluster(
                 warnings.warn(
                     "Defaulting Leiden algorithm: Constant Potts model", UserWarning
                 )
-                weighted_adjacency_matrix = similarity_matrix * (
-                    similarity_matrix >= step_similarity_threshold
+                weighted_adjacency_matrix = np.where(  # NaN similarities fall below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
                 )
                 membership = cpm_leiden_clustering(
                     weighted_adjacency_matrix=weighted_adjacency_matrix, 
@@ -322,17 +322,19 @@ def rb_leiden_clustering_cpu(
         init_membership.shape[0] == weighted_adjacency_matrix.shape[0]
     ):
         _, init_membership = np.unique(init_membership, return_inverse=True) # Remap to contiguous 0-based indices
-        seeds = [None]  # No random seed
+        seeds = seeds[:1]  # One run, still seeded for reproducibility
         init_membership = init_membership.tolist()  # Convert to list for leidenalg
     elif init_membership is not None:
         raise ValueError(f"init_membership must be a numpy array of integers of length equal to the number of vertices.")
 
     # Create igraph object
     # g = ig.Graph.Weighted_Adjacency(weighted_adjacency_matrix, mode="undirected")
+    # Each pair once (upper triangle), off-diagonal weights doubled: the same graph as one
+    #   edge per direction (i, j) and (j, i), which the resolution parameter is calibrated to.
     n_vertices = weighted_adjacency_matrix.shape[0]
-    rows, cols = np.nonzero(weighted_adjacency_matrix)
-    edges = list(zip(rows, cols))
-    weights = weighted_adjacency_matrix[rows, cols]
+    rows, cols = np.nonzero(np.triu(weighted_adjacency_matrix))
+    edges = np.column_stack([rows, cols])
+    weights = weighted_adjacency_matrix[rows, cols].astype(np.float64) * np.where(rows == cols, 1.0, 2.0)
 
     g = ig.Graph(n_vertices, edges=edges)
     g.es["weight"] = weights
@@ -393,16 +395,18 @@ def cpm_leiden_clustering(
         init_membership.shape[0] == weighted_adjacency_matrix.shape[0]
     ):
         _, init_membership = np.unique(init_membership, return_inverse=True) # Remap to contiguous 0-based indices
-        seeds = [None]  # No random seed
+        seeds = seeds[:1]  # One run, still seeded for reproducibility
         init_membership = init_membership.tolist()  # Convert to list for leidenalg
     elif init_membership is not None:
         raise ValueError(f"init_membership must be a numpy array of integers of length equal to the number of vertices.")
 
     # Create igraph object
+    # Each pair once (upper triangle), off-diagonal weights doubled: the same graph as one
+    #   edge per direction (i, j) and (j, i), which the resolution parameter is calibrated to.
     n_vertices = weighted_adjacency_matrix.shape[0]
-    rows, cols = np.nonzero(weighted_adjacency_matrix)
-    edges = list(zip(rows, cols))
-    weights = weighted_adjacency_matrix[rows, cols]
+    rows, cols = np.nonzero(np.triu(weighted_adjacency_matrix))
+    edges = np.column_stack([rows, cols])
+    weights = weighted_adjacency_matrix[rows, cols].astype(np.float64) * np.where(rows == cols, 1.0, 2.0)
 
     g = ig.Graph(n_vertices, edges=edges)
     g.es["weight"] = weights
@@ -570,8 +574,9 @@ def densely_cc_clustering(
         and init_membership.ndim == 1 
         and init_membership.shape[0] == N
     ):
-        _, node_order = np.unique(init_membership, return_index=True)
-        node_order = np.argsort(node_order)  # Order nodes by first occurrence of their membership
+        _, first_idx, inverse = np.unique(init_membership, return_index=True, return_inverse=True)
+        cluster_rank = np.argsort(np.argsort(first_idx))  # Rank clusters by first occurrence
+        node_order = np.argsort(cluster_rank[inverse], kind="stable")  # Order nodes by first occurrence of their membership
     elif seed == 0:
         warnings.warn("Seed set as zero. Existing node order used without shuffling", UserWarning)
         node_order = np.arange(N)
@@ -607,7 +612,8 @@ def densely_cc_clustering(
 def spectral_clustering_k(
     similarity_matrix: np.ndarray,
     k: int = 40,
-    cluster_qr: bool = False
+    cluster_qr: bool = False,
+    seed: int | None = 100,
 ) -> np.ndarray:
     """Spectral clustering on a similarity matrix for a fixed number of clusters.
     
@@ -615,6 +621,7 @@ def spectral_clustering_k(
         similarity_matrix: A square numpy array representing similarities between N points.
         k: The number of clusters to find.
         cluster_qr: Whether to use the QR method for cluster assignment.
+        seed: The random seed for the eigensolver and label assignment. None is unseeded.
 
     Returns:
         A numpy array of integers where each element represents the cluster that index
@@ -624,14 +631,14 @@ def spectral_clustering_k(
     if cluster_qr:
         clustering = (
             sklearn.cluster.SpectralClustering(
-                k, affinity="precomputed", assign_labels="cluster_qr"
+                k, affinity="precomputed", assign_labels="cluster_qr", random_state=seed
             )
             .fit(similarity_matrix)
             .labels_
         )
     else:
         clustering = (
-            sklearn.cluster.SpectralClustering(k, affinity="precomputed")
+            sklearn.cluster.SpectralClustering(k, affinity="precomputed", random_state=seed)
             .fit(similarity_matrix)
             .labels_
         )
@@ -690,7 +697,7 @@ def _initialize_anchors(
             chosen.append(int(np.argmax(dist)))
         # Kmeans++: Pick point with probability proportional to the square of distance to closest chosen anchor
         else:  # kmeans++
-            probs = dist / dist.sum()
+            probs = dist**2 / (dist**2).sum()
             chosen.append(int(rng.choice(np.arange(N), p=probs)))
     
     # Return: k anchor points
@@ -762,6 +769,16 @@ def _remap_membership(membership: np.ndarray) -> np.ndarray:
     """Remap cluster labels to contiguous 0-based indices."""
     _, membership_remapped = np.unique(membership, return_inverse=True)
     return membership_remapped
+
+
+def _require_membership(membership: np.ndarray, algorithm: str) -> np.ndarray:
+    """Raise if no run recorded a membership, as happens when every objective is NaN."""
+    if len(membership) == 0:
+        raise ValueError(
+            f"{algorithm}: no iteration produced a finite objective (NaN similarities, "
+            "or a cluster whose weights sum to zero)."
+        )
+    return membership
 
 
 def _cluster_idxs(membership: np.ndarray) -> list[np.ndarray]:
@@ -1014,7 +1031,7 @@ def k_centroids_clustering(
         if tracker.best_score > global_score:
             global_membership = tracker.best_membership
             global_score = tracker.best_score
-    global_membership = _remap_membership(global_membership)
+    global_membership = _remap_membership(_require_membership(global_membership, "k_centroids"))
     n_clusters = len(np.unique(global_membership))
     if (k is not None) and (n_clusters < k):
         warnings.warn(
@@ -1151,7 +1168,7 @@ def k_medoids_clustering(
             global_membership = tracker.best_membership
             global_score = tracker.best_score
 
-    return _remap_membership(global_membership)
+    return _remap_membership(_require_membership(global_membership, "k_medoids"))
 
 
 ## K-MEAN DISTANCE CLUSTERING ##
@@ -1291,7 +1308,7 @@ def k_mean_distance_clustering(
             global_membership = tracker.best_membership
             global_score = tracker.best_score
 
-    return _remap_membership(global_membership)
+    return _remap_membership(_require_membership(global_membership, "k_mean_distance"))
 
 
 ## K-MEDIAN DISTANCE CLUSTERING ##
@@ -1418,4 +1435,4 @@ def k_median_distance_clustering(
             global_membership = tracker.best_membership
             global_score = tracker.best_score
 
-    return _remap_membership(global_membership)
+    return _remap_membership(_require_membership(global_membership, "k_median_distance"))

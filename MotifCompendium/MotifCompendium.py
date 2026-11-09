@@ -223,6 +223,9 @@ def build(
         metadata["name"] = [f"motif_{i}" for i in range(motifs.shape[0])]
     elif not isinstance(metadata, pd.DataFrame):
         raise TypeError("metadata must be a pd.DataFrame.")
+    else:
+        # Rows are addressed by position: a 0..N-1 index, on a copy of the caller's frame
+        metadata = metadata.reset_index(drop=True)
     # Compute similarity
     similarity, alignment_rc, alignment_h = utils_similarity.compute_similarities(
         [motifs], [(0, 0)]
@@ -546,6 +549,15 @@ class MotifCompendium:
             Safe construction validates object integrity but may take significantly
               longer for large objects.
         """
+        # Rows are addressed by position, so metadata and images need a 0..N-1 index
+        if isinstance(metadata, pd.DataFrame) and not metadata.index.equals(
+            pd.RangeIndex(len(metadata))
+        ):
+            metadata = metadata.reset_index(drop=True)
+        if isinstance(__images, pd.DataFrame) and not __images.index.equals(
+            pd.RangeIndex(len(__images))
+        ):
+            __images = __images.reset_index(drop=True)
         self.motifs = motifs
         self.similarity = similarity
         self.alignment_rc = alignment_rc
@@ -596,7 +608,9 @@ class MotifCompendium:
             and (self.similarity == self.similarity.T).all()
         ):
             raise ValueError("self.similarity must be a square transpose matrix.")
-        if not (np.max(self.similarity) <= 1) and (np.min(self.similarity) >= 0):
+        if self.similarity.size and not (
+            (np.max(self.similarity) <= 1) and (np.min(self.similarity) >= 0)
+        ):
             raise ValueError("self.similarity must have similarities between [0, 1].")
         if not (np.diag(self.similarity) == 1).all():
             raise ValueError("self.similarity must have 1s on the diagonal.")
@@ -657,12 +671,12 @@ class MotifCompendium:
         """Checks object equality between MotifCompendium."""
         if isinstance(other, MotifCompendium):
             return (
-                (self.motifs == other.motifs).all()  # motifs equal
-                and (self.similarity == other.similarity).all()  # similarity equal
-                and (
-                    self.alignment_rc == other.alignment_rc
-                ).all()  # alignment_rc equal
-                and (self.alignment_h == other.alignment_h).all()  # alignment_h equal
+                np.array_equal(self.motifs, other.motifs)  # motifs equal
+                and np.array_equal(self.similarity, other.similarity)  # similarity equal
+                and np.array_equal(
+                    self.alignment_rc, other.alignment_rc
+                )  # alignment_rc equal
+                and np.array_equal(self.alignment_h, other.alignment_h)  # alignment_h equal
                 and self.metadata.equals(other.metadata)  # metadata equal
                 and (
                     (sorted(self.images()) == sorted(other.images()))
@@ -907,7 +921,7 @@ class MotifCompendium:
         """
         if isinstance(key, str):
             return self.metadata[key]
-        elif isinstance(key, list) and all(isinstance(k, str) for k in key):
+        elif isinstance(key, list) and key and all(isinstance(k, str) for k in key):
             return self.metadata[key]
         elif isinstance(key, pd.Index):
             keep_idxs = list(self.metadata.index.get_indexer(key))
@@ -920,7 +934,7 @@ class MotifCompendium:
             if len(key) != len(self.metadata):
                 raise ValueError("Boolean mask must be same length as metadata.")
             keep_idxs = list(np.where(key)[0])
-        elif isinstance(key, list) and all(isinstance(x, bool) for x in key):
+        elif isinstance(key, list) and key and all(isinstance(x, bool) for x in key):
             if len(key) != len(self.metadata):
                 raise ValueError("Boolean mask must be 1D and same length as metadata.")
             keep_idxs = [i for i, x in enumerate(key) if x]
@@ -1307,8 +1321,10 @@ class MotifCompendium:
             # Prepare clustering
             clusters = pd.Series(-1, index=self.metadata.index)  # -1 for int
             num_clusters_so_far = 0
-            # Cluster within each cluster_within cluster
-            for c in set(self.metadata[cluster_within]):
+            # Cluster within each cluster_within cluster (sorted: set order varies between runs)
+            for c in sorted(
+                set(self.metadata[cluster_within]), key=lambda x: (type(x).__name__, x)
+            ):
                 c_condition = self.metadata[cluster_within] == c
                 c_idxs = list(c_condition[c_condition].index)
                 c_mc = self[c_condition]
@@ -1448,8 +1464,10 @@ class MotifCompendium:
             clusters = pd.Series(-1, index=self.metadata.index)  # -1 for int
             num_clusters_so_far = 0
             cluster_within, cluster_on = cluster_within_on
-            # Cluster within each cluster_within cluster
-            for c in set(self.metadata[cluster_within]):
+            # Cluster within each cluster_within cluster (sorted: set order varies between runs)
+            for c in sorted(
+                set(self.metadata[cluster_within]), key=lambda x: (type(x).__name__, x)
+            ):
                 # Identify motifs corresponding to cluster_within
                 c_condition = self.metadata[cluster_within] == c
                 c_idxs = list(c_condition[c_condition].index)
@@ -2025,7 +2043,10 @@ class MotifCompendium:
             # Aggregations
             for agg_dict in aggregations_dicts:
                 agg_c_data = self.metadata.loc[c_idxs, agg_dict["source"]]
-                agg_c_data = agg_c_data.dropna()  # Remove NaNs
+                agg_c_notna = agg_c_data.notna().to_numpy()
+                agg_c_data = agg_c_data.dropna()  # Remove NaNs (and their weights)
+                if weights_c is not None:
+                    weights_c = weights[c_idxs][agg_c_notna]
                 match agg_dict["method"]:
                     case "count":
                         agg_dict["values"].append(len(agg_c_data))
@@ -2034,6 +2055,11 @@ class MotifCompendium:
                     case "sum":
                         agg_dict["values"].append(np.sum(agg_c_data))
                     case "average" | "avg" | "mean":
+                        if len(agg_c_data) == 0 or (
+                            weights_c is not None and np.sum(weights_c) == 0
+                        ):
+                            agg_dict["values"].append(np.nan)  # Nothing to average
+                        else:
                             agg_dict["values"].append(np.average(agg_c_data, weights=weights_c))
                     case "concatenate" | "concat":
                         agg_dict["values"].append(
@@ -2149,7 +2175,7 @@ class MotifCompendium:
                     min(group_xmin_xmax[x][0], x_h),
                     max(
                         group_xmin_xmax[x][1],
-                        x_h + motifs.shape[1],
+                        x_h + motifs.shape[1] - 1,  # bounds are inclusive
                     ),
                 )
                 motif_groups[x].append(motif_info_i)
@@ -2159,7 +2185,7 @@ class MotifCompendium:
                 )
                 motif_groups[x] = [motif_info_i]
                 group_seeds[x] = i
-                group_xmin_xmax[x] = (0, motifs.shape[1])
+                group_xmin_xmax[x] = (0, motifs.shape[1] - 1)  # bounds are inclusive
         # Reindex all motifs + average
         for group_name, group in motif_groups.items():
             # Reindex all motifs in group
@@ -2333,7 +2359,10 @@ class MotifCompendium:
         df = pd.DataFrame(records, index=pd.Index(index_values, dtype=self.metadata.index.dtype))
 
         for col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="ignore")
+            try:  # errors="ignore" is deprecated: keep non-numeric columns as they are
+                df[col] = pd.to_numeric(df[col])
+            except (ValueError, TypeError):
+                pass
 
         # update() aligns on both index and columns — no silent row shifting
         self.metadata.update(df)
@@ -2428,11 +2457,25 @@ class MotifCompendium:
         Args:
             name: The name of the column to add to the metadata.
         """
-        self.metadata[name] = np.diag(
-            utils_similarity.compute_similarities(
-                [self.motifs, utils_motif.reverse_complement(self.motifs)], [(0, 1)]
-            )[0][0]
-        )
+        # Forward-only best shift of each motif against its own reverse complement, prepared
+        # as compute_similarities() does. (compute_similarities() also tries reverse
+        # complementing the reverse complement, i.e. the motif itself, so it always gives 1.)
+        x = utils_motif.ic_scale(self.motifs) if utils_config.get_ic_scale() else self.motifs
+        x = utils_motif.motif_4_to_8(x).astype(np.float64)
+        x = x / np.linalg.norm(x, axis=(1, 2), keepdims=True)
+        x_rc = x[:, ::-1, ::-1]
+        L = x.shape[1]
+        self.metadata[name] = np.max(
+            [
+                np.einsum(
+                    "nlk,nlk->n",
+                    x[:, max(s, 0) : L + min(s, 0)],
+                    x_rc[:, max(-s, 0) : L - max(s, 0)],
+                )
+                for s in range(1 - L, L)
+            ],
+            axis=0,
+        ).astype(np.single)
 
     def extend(self):
         """Add new motifs to the current MotifCompendium."""
@@ -2448,7 +2491,7 @@ class MotifCompendium:
         max_submotifs: int = 1,
         label_unsigned: bool = True,
         save_images: bool = True,
-        logo_trimming: bool | float | int = 0,
+        logo_trimming: bool | float | int | None = None,
         logo_length: int | None = None,
         utf8_images: dict | None = None,
     ) -> None:
@@ -2494,10 +2537,11 @@ class MotifCompendium:
               trimmed at the flanks with a standard threshold of 1/L. If a number is
               provided, that number must be in [0, 1], and will define the trimming
               threshold. At a value of 0, only zero positions are trimmed and at a value
-              of 1, all positions would be trimmed.
+              of 1, all positions would be trimmed. If None, 0 (or False when logo_length is
+              given).
             logo_length: An int indicating the length of the motifs to be trimmed to, with the
               maximum importance. If None, no trimming is done. 
-            (Note: Cannot use logo_length and logo_trimming together.)
+            (Note: Cannot give both logo_length and logo_trimming.)
             utf8_images: A dict of utf8 images for each motif in reference_motifs, with keys
               "logo (fwd)" and "logo (rev)" for the forward and reverse complement logos.
               If saved_images is True and utf8_images is None, the logos will be generated
@@ -2514,6 +2558,8 @@ class MotifCompendium:
               - f"{save_col_prefix}_logo (fwd){i}": Forward logo of the matched motif
         """
         # Check arguments
+        if logo_trimming is None:  # Default: zero positions trimmed, unless a length is given
+            logo_trimming = 0 if logo_length is None else False
         if not (
             isinstance(max_submotifs, (int, np.integer))
             and (max_submotifs >= 1 or max_submotifs == -1)
@@ -2532,11 +2578,19 @@ class MotifCompendium:
             raise ValueError(
                 "utf8_images must be a dict with keys 'logo (fwd)' and 'logo (rev)' that contain lists of the same length as reference_motifs."
             )
+        if len(labels) != len(reference_motifs):
+            raise ValueError(
+                f"labels must have one label per reference motif; got {len(labels)} labels for {len(reference_motifs)} motifs."
+            )
         # Store as copys
         my_motifs = self.motifs.copy()
         reference_motifs = reference_motifs.copy()
+        reference_length = reference_motifs.shape[1]
         # Length dimensions: Resize motifs to match length
         max_length = max(my_motifs.shape[1], reference_motifs.shape[1])
+        # Saved alignments are in the motif's frame: undo the shift that reverse complementing
+        # the right-padded reference adds (the padded-frame alignments are kept for plotting)
+        reference_offset = max_length - reference_length
         if my_motifs.shape[1] < max_length:
             my_pad = max_length - my_motifs.shape[1]
             my_motifs = np.pad(my_motifs, ((0, 0), (0, my_pad), (0, 0)))
@@ -2559,150 +2613,162 @@ class MotifCompendium:
             utils_config.set_ic_scale(False)  # Turn off IC scale for rest of function
         else:
             ic_scale = False
-        # Initial: L2 normalize motifs (for motif-motif subtraction)
-        my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
-        my_motifs = np.divide(my_motifs, my_motifs_norm, where=my_motifs_norm!=0)
-        reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2), keepdims=True)
-        reference_motifs = np.divide(reference_motifs, reference_motifs_norm, where=reference_motifs_norm!=0)
+        try:
+            # Initial: L2 normalize motifs (for motif-motif subtraction)
+            my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
+            my_motifs = np.divide(my_motifs, my_motifs_norm, out=np.zeros_like(my_motifs, dtype=np.result_type(my_motifs, my_motifs_norm)), where=my_motifs_norm!=0)
+            reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2), keepdims=True)
+            reference_motifs = np.divide(reference_motifs, reference_motifs_norm, out=np.zeros_like(reference_motifs, dtype=np.result_type(reference_motifs, reference_motifs_norm)), where=reference_motifs_norm!=0)
 
-        # Find best match, per iteration
-        match_scores = []
-        match_labels = []
-        match_motifs = []
-        match_idxs = []
-        match_alignment_hs = []
-        match_alignment_rcs = []
-        match_mask = np.ones((my_motifs.shape[0],), dtype=bool)  # My motifs remaining for matching (N,)
+            # Find best match, per iteration
+            match_scores = []
+            match_labels = []
+            match_motifs = []
+            match_idxs = []
+            match_alignment_hs = []
+            match_alignment_rcs = []
+            match_mask = np.ones((my_motifs.shape[0],), dtype=bool)  # My motifs remaining for matching (N,)
 
-        for i in range(max_rounds):
-            # Greedy: stop once no motif is left to match
-            if greedy and i > 0 and not match_mask.any():
-                break
-            # Initialize:
-            if save_all_matches:
-                match_score = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) scores
-                match_idx = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) indices
-                match_motif = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n, L, 4) motifs
-                match_label = [None] * my_motifs.shape[0]  # list of length (N,) of lists of length (K_n,) of labels
-                match_alignment_h = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) alignments
-                match_alignment_rc = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) alignments
-            else:
-                match_score = np.zeros((my_motifs.shape[0],), dtype=float)  # (N,)
-                match_idx = -np.ones((my_motifs.shape[0],), dtype=int)  # (N,)
-                match_motif = np.zeros((my_motifs.shape[0], max_length, my_motifs.shape[2]), dtype=float)  # (N, L, 4)
-                match_label = [None] * my_motifs.shape[0]  # (N,)
-                match_alignment_h = np.zeros((my_motifs.shape[0],), dtype=int)  # (N,)
-                match_alignment_rc = np.zeros((my_motifs.shape[0],), dtype=bool)  # (N,)
-
-            # Compute similarity (L2 norm included during similarity calculation)
-            if greedy and i > 0:
-                # Greedy rounds after the first compare only the motifs still
-                # matching; the others keep all-zero similarities
-                active = np.flatnonzero(match_mask)
-                sim_a, rc_a, h_a = utils_similarity.compute_similarities(
-                    [my_motifs[active], reference_motifs], [(0, 1)]
-                )[0]
-                sim = np.zeros((my_motifs.shape[0], sim_a.shape[1]), dtype=sim_a.dtype)
-                alignment_rc = np.zeros(sim.shape, dtype=rc_a.dtype)
-                alignment_h = np.zeros(sim.shape, dtype=h_a.dtype)
-                sim[active], alignment_rc[active], alignment_h[active] = sim_a, rc_a, h_a
-            else:
-                sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
-                    [my_motifs, reference_motifs], [(0, 1)]
-                )[0]
-            # Unscale L2 norm
-            my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
-            reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2))[np.newaxis, :]
-            sim = sim * (
-                my_motifs_norm * reference_motifs_norm
-            )  # (N, M)
-            # Scale score by i
-            sim *= np.sqrt(i + 1)  # (N, M)
-            # Remove matches below threshold
-            sim_threshold = np.where(sim >= min_score, sim, 0)  # (N, M)
-            if greedy and i > 0 and not (sim_threshold > 0).any():
-                break  # Greedy: this round found nothing; do not keep it
-            match_mask = match_mask & (sim_threshold > 0).any(axis=1)  # (N,)
-            my_motifs[~match_mask] = 0
-            
-            if sim_threshold.sum() > 0:
-                # Identify best matches, all matches
-                has_match = (sim_threshold > 0).any(axis=1)  # (N,)
-                safe_idx = np.where(has_match, np.argmax(sim_threshold, axis=1), 0)  # (N,), 0 is placeholder
-                top_match_idx = np.where(has_match, safe_idx, -1)  # (N,), -1 if no match
-                top_match_score = np.max(sim_threshold, axis=1)  # (N,)
-                top_match_motif = reference_motifs_raw[safe_idx]  # (N, L, 4)
-                top_match_motif[~has_match] = 0  # zero out placeholder lookups
-                top_match_label = [labels[idx] if idx >= 0 else "" for idx in top_match_idx]  # (N,)
-                top_alignment_h = alignment_h[np.arange(alignment_h.shape[0]), safe_idx]   # (N,)
-                top_alignment_rc = alignment_rc[np.arange(alignment_rc.shape[0]), safe_idx]  # (N,)
-
+            for i in range(max_rounds):
+                # Greedy: stop once no motif is left to match
+                if greedy and i > 0 and not match_mask.any():
+                    break
+                # Initialize:
                 if save_all_matches:
-                    # Return all matches above threshold per motif
-                    match_idx = [
-                        np.where(sim_threshold[n] > 0)[0]
-                        for n in range(sim_threshold.shape[0])
-                    ]  # list of length (N,) of arrays of shape (K_n,) indices
-                    match_score = [
-                        sim_threshold[n, match_idx[n]]
-                        for n in range(sim_threshold.shape[0])
-                    ]  # list of length (N,) of arrays of shape (K_n,) scores
-                    match_motif = [
-                        reference_motifs_raw[match_idx[n]]
-                        for n in range(sim_threshold.shape[0])
-                    ]  # list of length (N,) of arrays of shape (K_n, L, 4) motifs
-                    match_label = [
-                        [labels[idx] for idx in match_idx[n]]
-                        for n in range(sim_threshold.shape[0])
-                    ]  # list of length (N,) of lists of length (K_n,) of labels
-                    match_alignment_h = [
-                        alignment_h[n, match_idx[n]]
-                        for n in range(sim_threshold.shape[0])
-                    ]  # list of length (N,) of arrays of shape (K_n,) alignments
-                    match_alignment_rc = [
-                        alignment_rc[n, match_idx[n]]
-                        for n in range(sim_threshold.shape[0])
-                    ]  # list of length (N,) of arrays of shape (K_n,) alignments
+                    match_score = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) scores
+                    match_idx = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) indices
+                    match_motif = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n, L, 4) motifs
+                    match_label = [None] * my_motifs.shape[0]  # list of length (N,) of lists of length (K_n,) of labels
+                    match_alignment_h = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) alignments
+                    match_alignment_rc = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) alignments
                 else:
-                    match_idx = top_match_idx      # (N,)
-                    match_score = top_match_score  # (N,)
-                    match_motif = top_match_motif  # (N, L, 4)
-                    match_label = top_match_label  # (N,)
-                    match_alignment_h = top_alignment_h  # (N,)
-                    match_alignment_rc = top_alignment_rc  # (N,)
+                    match_score = np.zeros((my_motifs.shape[0],), dtype=float)  # (N,)
+                    match_idx = -np.ones((my_motifs.shape[0],), dtype=int)  # (N,)
+                    match_motif = np.zeros((my_motifs.shape[0], max_length, my_motifs.shape[2]), dtype=float)  # (N, L, 4)
+                    match_label = [None] * my_motifs.shape[0]  # (N,)
+                    match_alignment_h = np.zeros((my_motifs.shape[0],), dtype=int)  # (N,)
+                    match_alignment_rc = np.zeros((my_motifs.shape[0],), dtype=bool)  # (N,)
 
-                # Subtract best match component (always using single best match)
-                my_motifs = utils_motif.remove_motif_component(
-                    my_motifs,
-                    top_match_motif,
-                    top_alignment_rc,
-                    top_alignment_h,
-                )
+                # Compute similarity (L2 norm included during similarity calculation)
+                if greedy and i > 0:
+                    # Greedy rounds after the first compare only the motifs still
+                    # matching; the others keep all-zero similarities
+                    active = np.flatnonzero(match_mask)
+                    sim_a, rc_a, h_a = utils_similarity.compute_similarities(
+                        [my_motifs[active], reference_motifs], [(0, 1)]
+                    )[0]
+                    sim = np.zeros((my_motifs.shape[0], sim_a.shape[1]), dtype=sim_a.dtype)
+                    alignment_rc = np.zeros(sim.shape, dtype=rc_a.dtype)
+                    alignment_h = np.zeros(sim.shape, dtype=h_a.dtype)
+                    sim[active], alignment_rc[active], alignment_h[active] = sim_a, rc_a, h_a
+                else:
+                    sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
+                        [my_motifs, reference_motifs], [(0, 1)]
+                    )[0]
+                # Unscale L2 norm
+                my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
+                reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2))[np.newaxis, :]
+                sim = sim * (
+                    my_motifs_norm * reference_motifs_norm
+                )  # (N, M)
+                # Scale score by i
+                sim *= np.sqrt(i + 1)  # (N, M)
+                # Remove matches below threshold
+                sim_threshold = np.where(sim >= min_score, sim, 0)  # (N, M)
+                if greedy and i > 0 and not (sim_threshold > 0).any():
+                    break  # Greedy: this round found nothing; do not keep it
+                match_mask = match_mask & (sim_threshold > 0).any(axis=1)  # (N,)
+                my_motifs[~match_mask] = 0
             
-            # Save match information
-            match_idxs.append(match_idx)
-            match_scores.append(match_score)
-            match_motifs.append(match_motif)
-            match_labels.append(match_label)
-            match_alignment_hs.append(match_alignment_h)
-            match_alignment_rcs.append(match_alignment_rc)
-        else:
-            if greedy:
-                warnings.warn(
-                    f"greedy matching stopped after GREEDY_MAX_SUBMOTIFS = "
-                    f"{GREEDY_MAX_SUBMOTIFS} rounds with matches still being found.",
-                    RuntimeWarning,
-                )
+                if sim_threshold.sum() > 0:
+                    # Identify best matches, all matches
+                    has_match = (sim_threshold > 0).any(axis=1)  # (N,)
+                    safe_idx = np.where(has_match, np.argmax(sim_threshold, axis=1), 0)  # (N,), 0 is placeholder
+                    top_match_idx = np.where(has_match, safe_idx, -1)  # (N,), -1 if no match
+                    top_match_score = np.max(sim_threshold, axis=1)  # (N,)
+                    top_match_motif = reference_motifs_raw[safe_idx]  # (N, L, 4)
+                    top_match_motif[~has_match] = 0  # zero out placeholder lookups
+                    top_match_label = [labels[idx] if idx >= 0 else "" for idx in top_match_idx]  # (N,)
+                    top_alignment_h = alignment_h[np.arange(alignment_h.shape[0]), safe_idx]   # (N,)
+                    top_alignment_rc = alignment_rc[np.arange(alignment_rc.shape[0]), safe_idx]  # (N,)
 
-        # Restore IC-scale setting
-        if ic_scale:
-            utils_config.set_ic_scale(True)
+                    if save_all_matches:
+                        # Return all matches above threshold per motif
+                        match_idx = [
+                            np.where(sim_threshold[n] > 0)[0]
+                            for n in range(sim_threshold.shape[0])
+                        ]  # list of length (N,) of arrays of shape (K_n,) indices
+                        match_score = [
+                            sim_threshold[n, match_idx[n]]
+                            for n in range(sim_threshold.shape[0])
+                        ]  # list of length (N,) of arrays of shape (K_n,) scores
+                        match_motif = [
+                            reference_motifs_raw[match_idx[n]]
+                            for n in range(sim_threshold.shape[0])
+                        ]  # list of length (N,) of arrays of shape (K_n, L, 4) motifs
+                        match_label = [
+                            [labels[idx] for idx in match_idx[n]]
+                            for n in range(sim_threshold.shape[0])
+                        ]  # list of length (N,) of lists of length (K_n,) of labels
+                        match_alignment_h = [
+                            alignment_h[n, match_idx[n]]
+                            for n in range(sim_threshold.shape[0])
+                        ]  # list of length (N,) of arrays of shape (K_n,) alignments
+                        match_alignment_rc = [
+                            alignment_rc[n, match_idx[n]]
+                            for n in range(sim_threshold.shape[0])
+                        ]  # list of length (N,) of arrays of shape (K_n,) alignments
+                    else:
+                        match_idx = top_match_idx      # (N,)
+                        match_score = top_match_score  # (N,)
+                        match_motif = top_match_motif  # (N, L, 4)
+                        match_label = top_match_label  # (N,)
+                        match_alignment_h = top_alignment_h  # (N,)
+                        match_alignment_rc = top_alignment_rc  # (N,)
 
+                    # Subtract best match component (always using single best match)
+                    my_motifs = utils_motif.remove_motif_component(
+                        my_motifs,
+                        top_match_motif,
+                        top_alignment_rc,
+                        top_alignment_h,
+                    )
+            
+                # Save match information
+                match_idxs.append(match_idx)
+                match_scores.append(match_score)
+                match_motifs.append(match_motif)
+                match_labels.append(match_label)
+                match_alignment_hs.append(match_alignment_h)
+                match_alignment_rcs.append(match_alignment_rc)
+            else:
+                if greedy:
+                    warnings.warn(
+                        f"greedy matching stopped after GREEDY_MAX_SUBMOTIFS = "
+                        f"{GREEDY_MAX_SUBMOTIFS} rounds with matches still being found.",
+                        RuntimeWarning,
+                    )
+        finally:
+            # Restore IC-scale setting (also on errors)
+            if ic_scale:
+                utils_config.set_ic_scale(True)
+
+        # Drop columns left by an earlier call that kept more rounds
+        i = len(match_scores)
+        while f"{save_col_prefix}_score{i}" in self.metadata.columns:
+            self.delete_columns([c for c in (f"{save_col_prefix}_{x}{i}" for x in ("score", "name", "alignment_h", "alignment_rc")) if c in self.metadata.columns])
+            if f"{save_col_prefix}_logo{i}" in self.images():
+                self.delete_images(f"{save_col_prefix}_logo{i}")
+            i += 1
         # Save match information to metadata and images (one set per round kept)
         for i in range(len(match_scores)):
             self.metadata[f"{save_col_prefix}_score{i}"] = match_scores[i]  # Save score
             self.metadata[f"{save_col_prefix}_name{i}"] = match_labels[i]  # Save label
-            self.metadata[f"{save_col_prefix}_alignment_h{i}"] = match_alignment_hs[i]  # Save alignment
+            if save_all_matches:
+                alignment_h_saved = [h + rc * reference_offset for h, rc in zip(match_alignment_hs[i], match_alignment_rcs[i])]
+            else:
+                alignment_h_saved = match_alignment_hs[i] + match_alignment_rcs[i] * reference_offset
+            self.metadata[f"{save_col_prefix}_alignment_h{i}"] = alignment_h_saved  # Save alignment
             self.metadata[f"{save_col_prefix}_alignment_rc{i}"] = match_alignment_rcs[i]  # Save reverse complement status
             # Save logos
             if save_images:
