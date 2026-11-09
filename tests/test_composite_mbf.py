@@ -2287,6 +2287,68 @@ def test_match_pos_penalty(new, n_cases=96, seed=59):
     return n_bad
 
 
+def test_candidate_cache(new, seed=61):
+    '''r. The candidates of a subunit stack are prepared once and cached by its content and settings: a cold and a
+    warm call give the same outputs, bit for bit; a stack changed in place after a call is seen; the cache keeps at
+    most _CANDIDATE_CACHE_SIZE stacks, read-only. The global IC-scale setting is unchanged after an error in either
+    entry point, as after a normal call. With a negative sim_threshold, no placement lies on the padding only.'''
+    rng = np.random.default_rng(seed)
+    n_bad = n_runs = 0
+    run = new.run_modified_bellman_ford_composite
+    for i in range(16):
+        target, stack = rng.normal(size=(int(rng.integers(6, 14)), 4)), np.abs(rng.normal(size=(3, 5, 4)))
+        kw = dict(collapse=("sum_norm", "none", "max_norm", "lsq_norm")[i % 4], overlap_penalty_fraction=(0.0, 0.5)[(i // 4) % 2],
+                  label_unsigned=bool(i % 3), subunit_motif_trim=(True, 0)[(i // 8) % 2], return_match_profile=True)
+        new._CANDIDATE_CACHE.clear()
+        cold = run(target, stack, **kw)
+        warm = run(target, stack, **kw)
+        stack[0] = stack[0][::-1] * 1.5  # In place, after the stack is cached
+        after = run(target, stack, **kw)
+        new._CANDIDATE_CACHE.clear()
+        fresh = run(target, stack.copy(), **kw)
+        n_runs += 1
+        if not (same_outputs(cold, warm) and same_outputs(after, fresh)):
+            n_bad += 1
+            print(f"  [FAIL] cache {kw}: warm same {same_outputs(cold, warm)}, changed stack seen {same_outputs(after, fresh)}")
+    for _ in range(new._CANDIDATE_CACHE_SIZE + 3):
+        run(rng.normal(size=(8, 4)), np.abs(rng.normal(size=(2, 4, 4))))
+    cached = list(new._CANDIDATE_CACHE.values())
+    if len(cached) > new._CANDIDATE_CACHE_SIZE or any(c.cand_motif[0].flags.writeable or c.by_length[0][2].flags.writeable
+                                                       for c in cached):
+        n_bad += 1
+        print(f"  [FAIL] cache size {len(cached)} (at most {new._CANDIDATE_CACHE_SIZE}) or writeable arrays")
+    # The IC-scale setting after an error (and after a normal call)
+    config = new.utils_config
+    saved = config.get_ic_scale()
+    for setting in (True, False):
+        config.set_ic_scale(setting)
+        for label, call in (("composite, every subunit trimmed away", lambda: run(rng.normal(size=(8, 4)), np.abs(rng.normal(size=(2, 4, 4))), subunit_motif_trim=1)),
+                            ("alignment, a negative penalty", lambda: new.run_modified_bellman_ford_alignment(rng.normal(size=(10, 4)), np.abs(rng.normal(size=(6, 4))), overlap_penalty_f1=-0.02)),
+                            ("composite, normal", lambda: run(rng.normal(size=(8, 4)), np.abs(rng.normal(size=(2, 4, 4)))))):
+            try:
+                call()
+            except ValueError:
+                pass
+            n_runs += 1
+            if config.get_ic_scale() != setting:
+                n_bad += 1
+                print(f"  [FAIL] IC-scale setting {setting} changed after: {label}")
+    config.set_ic_scale(saved)
+    # A negative sim_threshold: every match covers some of the motif (columns M-1 .. M-2+L of the aligned stack)
+    for i in range(12):
+        L, M = int(rng.integers(5, 10)), 6
+        target = np.abs(rng.normal(size=(L, 4)))
+        stack = np.zeros((3, M, 4)); stack[:, :int(rng.integers(2, 5))] = np.abs(rng.normal(size=(3, 1, 4)))
+        out = run(target, stack, sim_threshold=-0.5, subunit_motif_trim=0, subunit_groups=[0, 1, 1], match_count_penalty=0.0)
+        n_runs += 1
+        lengths = [int((np.abs(out[2][k]).sum(axis=1) > 0).sum()) for k in range(len(out[3]))]
+        if any(h + m <= M - 1 or h >= M - 1 + L for h, m in zip(out[5], lengths)):
+            n_bad += 1
+            print(f"  [FAIL] negative sim_threshold: a match on the padding only (starts {list(out[5])}, lengths {lengths}, L={L})")
+    print(f"r. candidate cache, IC-scale setting and padding: {n_runs - n_bad}/{n_runs} ok")
+    return n_bad
+
+
 def pin_ic_scale_off(new):
     '''The tests below check the alignment against composite.py versions without IC-scaling: pin
     the composite wrapper to ic_scale=False (test_ic_scale() checks ic_scale).'''
@@ -2327,6 +2389,7 @@ if __name__ == "__main__":
     failures += test_sum_norm_sets(new)
     failures += test_subunit_groups(new)
     failures += test_match_pos_penalty(new)
+    failures += test_candidate_cache(new)
     failures += test_storage(new)
     failures += test_l2_norm_removed(new)
     failures += test_padding(new)
