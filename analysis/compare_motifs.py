@@ -16,6 +16,8 @@ Outputs (--output-dir):
                              motifs by their best match in each set (green)
   mc_figure_<set>.tsv        their counts: panel (left: sets_in_<set>, right: <set>_in_sets), set (the motifs
                              counted), against (the set of their best matches), bin, count, fraction
+  mc_figure_stacked.{svg,png}
+                             the four stacked, one row per ENCODE set, on a 3:5 (width:height) canvas
   mc_summary_matched.tsv     per ENCODE set, the fraction of each database's motifs (and of all databases in one)
                              with a match > 0.75 in it, and their mean over the databases
 """
@@ -31,6 +33,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib as mpl  # noqa: E402
 import matplotlib.font_manager as fm  # noqa: E402
+import matplotlib.patches as mpatches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
@@ -198,6 +201,68 @@ def plot_panel(ax, counts: pd.DataFrame, n_motifs: pd.Series, cmap) -> None:
         handle.set_linewidth(1)
 
 
+def plot_stacked(rows: list, cmaps: tuple, path_stem: str, width: float = 12.0) -> None:
+    """The per-set figures stacked: one row per ENCODE set (rows: dicts of name, counts_j, n_j, counts_i, n_i, as
+    plot_panel's), left / right as in mc_figure_<set>, on a width x 5/3 width canvas (3:5, kept: no tight crop).
+
+    Tight: the sets' names under the bottom row only (every row has the same sets); the left column's totals (the
+    sets' sizes, the same in every row) above its top row; the right column's (the row set's size) in the row label;
+    one legend; counts inside the segments tall enough for them."""
+    from matplotlib.legend_handler import HandlerTuple
+    count_size = 7.5
+    fig, axes = plt.subplots(len(rows), 2, figsize=(width, width * 5 / 3), sharex="col", sharey=True,
+                             layout="constrained")
+    fig.get_layout_engine().set(h_pad=0.02, w_pad=0.04, hspace=0.015, wspace=0.02)
+    num_bins = len(BIN_LABELS)
+    for r, row in enumerate(rows):
+        for c, (counts, n_motifs) in enumerate([(row["counts_j"], row["n_j"]), (row["counts_i"], row["n_i"])]):
+            ax = axes[r, c]
+            norm = counts / n_motifs
+            x = np.arange(counts.shape[1])
+            bottom = np.zeros(counts.shape[1])
+            for k in range(num_bins):
+                values = norm.iloc[k].to_numpy(dtype=float)
+                ax.bar(x, values, bottom=bottom, width=0.8, color=cmaps[c](k / (num_bins - 1)), edgecolor="black",
+                       linewidth=0.5)
+                row.setdefault("segments", []).append((c, x, bottom.copy(), values, counts.iloc[k].to_numpy()))
+                bottom += values
+            ax.set_ylim([0, 1])
+            ax.set_xlim([-0.6, counts.shape[1] - 0.4])
+            ax.yaxis.set_major_formatter(FuncFormatter(abs_percent_formatter))
+            ax.tick_params(labelsize=10)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+        n_row = int(row["n_i"].iloc[0])
+        axes[r, 0].set_ylabel(f"{flat(row['name'])} ({n_row:,} motifs)\n% motifs matched", fontsize=11)
+    for c in range(2):
+        axes[-1, c].set_xticks(np.arange(rows[0]["counts_j"].shape[1]))
+        axes[-1, c].set_xticklabels(rows[0]["counts_j"].columns, rotation=90, fontsize=10)
+    axes[0, 0].set_title("Each set's motifs: best match in the row set", fontsize=12, pad=16)
+    axes[0, 1].set_title("Row set's motifs: best match in each set", fontsize=12, pad=16)
+    for i, n in enumerate(rows[0]["n_j"]):  # the sets' sizes, as in every row
+        axes[0, 0].text(i, 1.01, f"{int(n):,}", ha="center", va="bottom", fontsize=count_size, clip_on=False)
+    handles = [tuple(mpatches.Patch(facecolor=cmaps[c](k / (num_bins - 1)), edgecolor="black", linewidth=0.5)
+                     for c in range(2)) for k in range(num_bins)]
+    fig.legend(handles, BIN_LABELS, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.3)}, title="Motif similarity",
+               loc="outside lower center", ncol=num_bins, frameon=False, fontsize=10, title_fontsize=11,
+               handlelength=3.0)
+    # Counts where they fit (1.25 x the text's height, the axes laid out)
+    fig.canvas.draw()
+    text_in = count_size / 72 * 1.25
+    for r, row in enumerate(rows):
+        for c, x, bottom, values, counts in row.pop("segments"):
+            ax = axes[r, c]
+            ax_h_in = ax.get_window_extent().height / fig.dpi
+            for i in range(len(x)):
+                if values[i] * ax_h_in >= text_in:
+                    ax.text(x[i], bottom[i] + values[i] / 2, str(int(counts[i])), ha="center", va="center",
+                            fontsize=count_size)
+    for fmt in ("svg", "png"):
+        fig.savefig(f"{path_stem}.{fmt}", format=fmt, dpi=300, transparent=True)
+        logging.info(f"Saved {path_stem}.{fmt}")
+    plt.close(fig)
+
+
 def counts_long(counts: pd.DataFrame, n_motifs: pd.Series, panel: str, counted: str) -> pd.DataFrame:
     """counts (bins x sets) as rows; counted: "columns" (the sets' motifs are counted) or the name of the set
     counted against each column."""
@@ -284,6 +349,7 @@ def main() -> None:
     set_plot_style(args.font_path)
     green_cmap = LinearSegmentedColormap.from_list("green_shades", ["#0F8040", "#FFFFFF"])
     red_cmap = LinearSegmentedColormap.from_list("red_shades", ["#EB2627", "#FFFFFF"])
+    stacked = []
     for name_i, mc_i in encodes:
         # bins x sets: the set's motifs in each set, each set's motifs in the set
         counts_i = pd.DataFrame({name_j: bin_counts(mc_i[f"{name_j}_score0"]) for name_j, _ in alls},
@@ -292,6 +358,7 @@ def main() -> None:
                                 index=BIN_LABELS)
         n_i = pd.Series(len(mc_i), index=counts_i.columns)
         n_j = pd.Series({name_j: len(mc_j) for name_j, mc_j in alls})
+        stacked.append({"name": name_i, "counts_j": counts_j, "n_j": n_j, "counts_i": counts_i, "n_i": n_i})
         fig, axes = plt.subplots(1, 2, figsize=(16, 8), sharey=False)
         plot_panel(axes[0], counts_j, n_j, red_cmap)
         plot_panel(axes[1], counts_i, n_i, green_cmap)
@@ -305,6 +372,9 @@ def main() -> None:
         pd.concat([counts_long(counts_j, n_j, f"sets_in_{tag}", "columns"),
                    counts_long(counts_i, n_i, f"{tag}_in_sets", name_i)]).to_csv(f"{stem}.tsv", sep="\t", index=False)
         logging.info(f"Saved {stem}.tsv")
+
+    # The four stacked, in a 3:5 frame
+    plot_stacked(stacked, (red_cmap, green_cmap), os.path.join(args.output_dir, "mc_figure_stacked"))
 
 
 if __name__ == "__main__":
