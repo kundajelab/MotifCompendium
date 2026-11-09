@@ -113,6 +113,28 @@ def _compute_similarity(motif_set_1, motif_set_2, xp):
         shifts = reversed(shifts)
     best_similarity = xp.full((N, M), -xp.inf, dtype=motif_set_1.dtype)
     best_alignments = xp.zeros((N, M), dtype=xp.int16)
+    shifts = list(shifts)
+    group = _shift_group_size(N, M, L, K, motif_set_1.dtype.itemsize, xp)
+    if group > 1:
+        # GPU, small stacks: several shifts per matmul, as kernel launches dominate there. The
+        #   window of motif_set_2 for shift h, over motif_set_1's L positions, is positions
+        #   L-1-h ... 2L-2-h of motif_set_2 zero padded by L-1 on both sides.
+        padded = xp.zeros((M, 3 * L - 2, K), dtype=motif_set_2.dtype)
+        padded[:, L - 1 : 2 * L - 1] = motif_set_2
+        flat_1 = motif_set_1.reshape(N, L * K)
+        positions = xp.arange(L)
+        for start in range(0, len(shifts), group):
+            hs = shifts[start : start + group]
+            window_starts = xp.asarray([L - 1 - h for h in hs])
+            windows = padded[:, window_starts[:, None] + positions[None, :], :]  # (M, G, L, K)
+            sims = (flat_1 @ windows.reshape(M * len(hs), L * K).T).reshape(N, M, len(hs))
+            group_best = sims.max(axis=2)  # First maximum in shift order, as below
+            group_h = xp.asarray(hs, dtype=xp.int16)[sims.argmax(axis=2)]
+            improved = group_best > best_similarity
+            xp.copyto(best_similarity, group_best, where=improved)
+            xp.copyto(best_alignments, group_h, where=improved)
+            del windows, sims, group_best, group_h, improved  # Free up memory
+        return best_similarity, best_alignments  # (N, M), (N, M)
     for h in shifts:
         width = (L - abs(h)) * K  # Explicit: reshape(-1) fails on an empty stack
         window_1 = motif_set_1[:, max(h, 0) : L + min(h, 0), :].reshape(N, width)
@@ -120,6 +142,21 @@ def _compute_similarity(motif_set_1, motif_set_2, xp):
         sim_h = window_1 @ window_2.T  # (N, M)
         improved = sim_h > best_similarity
         xp.copyto(best_similarity, sim_h, where=improved)
-        best_alignments[improved] = h
+        xp.copyto(best_alignments, h, where=improved)  # No boolean indexing: it syncs the GPU
         del window_1, window_2, sim_h, improved  # Free up memory
     return best_similarity, best_alignments  # (N, M), (N, M)
+
+
+_SHIFT_GROUP_BYTES = 2**30  # GPU memory for all shifts in one matmul
+
+
+def _shift_group_size(N, M, L, K, itemsize, xp):
+    """Shifts per matmul: all 2L-1 on a GPU when they fit in _SHIFT_GROUP_BYTES (one (N, M)
+    result, its reduction and one (M, L, K) window per shift), else 1. Kernel launches
+    dominate small GPU stacks; partial groups were slower than either (TITAN V, L=30: all
+    shifts win up to N=M=1000, one shift from N=M=2000). On CPU, always 1."""
+    if xp is np or N == 0 or M == 0:
+        return 1
+    all_shifts = 2 * L - 1
+    per_shift = itemsize * (N * M * 2 + M * L * K)
+    return all_shifts if per_shift * all_shifts <= _SHIFT_GROUP_BYTES else 1
