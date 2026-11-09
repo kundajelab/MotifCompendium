@@ -1,4 +1,5 @@
 import warnings
+from collections import defaultdict
 
 import h5py
 import matplotlib.pyplot as plt
@@ -37,17 +38,24 @@ def plot_similarity_distribution(
         n_per: The number of examples of each similarity score to display.
     """
     label = [False for _ in range(len(mc))]
+    rows_per_block = max(1, 2**18 // max(len(mc), 1))  # Scan ~262k similarities at a time
     for val in vals:
-        # Find all locations where similarity is val <= similarity < val+tolerance
-        indices = np.where((mc.similarity >= val) & (mc.similarity < val + tolerance))
-        indices = list(zip(indices[0], indices[1]))
+        # Visit pairs with val <= similarity < val+tolerance in row-major order, block by
+        #   block, until n_per examples are found
         p = 1
-        for i, j in indices:
-            if not (label[i] or label[j]):
-                label[i] = f"Similarity {val} example {p}"
-                label[j] = f"Similarity {val} example {p}"
-                p += 1
-            if p > n_per:
+        done = False
+        for start in range(0, len(mc), rows_per_block):
+            block = mc.similarity[start : start + rows_per_block]
+            rows, cols = np.nonzero((block >= val) & (block < val + tolerance))
+            for i, j in zip((rows + start).tolist(), cols.tolist()):
+                if not (label[i] or label[j]):
+                    label[i] = f"Similarity {val} example {p}"
+                    label[j] = f"Similarity {val} example {p}"
+                    p += 1
+                if p > n_per:
+                    done = True
+                    break
+            if done:
                 break
     # Create MotifCompendium of only displayed motifs
     label_series = pd.Series(label)
@@ -241,8 +249,12 @@ def cluster_grouping_upset_plot(
         Requires package upsetplot to run.
         Consider running with argument min_subset_size.
     """
+    # Row positions per cluster (NaN dropped, as mc[clustering] == NaN selects nothing)
+    cluster_rows = mc.metadata.groupby(clustering, sort=False, observed=True).indices
+    grouping_series = mc[grouping]
     membership_lists = [
-        list(set(mc[mc[clustering] == c][grouping])) for c in set(mc[clustering])
+        list(set(grouping_series.iloc[cluster_rows.get(c, [])]))
+        for c in set(mc[clustering])
     ]
     clusters_by_grouping = upsetplot.from_memberships(membership_lists)
     fig = plt.figure()
@@ -278,20 +290,19 @@ def export_compendium_modisco(
     # Check name cols are unique
     if len(mc) != len(mc[name_col].unique()):
         raise ValueError("Motif names must be unique!")
-    pos_neg_series = pd.Series(
-        utils_motif.motif_posneg_sum(mc.get_standard_motif_stack())
-    )
+    motifs = mc.get_standard_motif_stack()
+    pos_neg_series = pd.Series(utils_motif.motif_posneg_sum(motifs))
     with h5py.File(save_loc, "w") as f:
         f.attrs["window_size"] = mc.motifs.shape[1]
         for pos_neg in ["pos", "neg"]:
             if pos_neg in pos_neg_series.values:
                 # Metapattern: Pos, Neg
                 metapattern_group = f.create_group(f"{pos_neg}_patterns")
-                mc_posneg = mc[pos_neg_series == pos_neg]
-                motifs_posneg = mc_posneg.get_standard_motif_stack()
-                pattern_names = mc_posneg[name_col].tolist()
+                posneg_mask = (pos_neg_series == pos_neg).to_numpy()
+                motifs_posneg = motifs[posneg_mask]
+                pattern_names = mc[name_col][posneg_mask].tolist()
                 # Pattern
-                for i in range(len(mc_posneg)):
+                for i in range(len(pattern_names)):
                     name = f"{pattern_names[i]}"
                     if "/" in name:
                         raise ValueError("Motif names cannot have slashes (/) in them!")
@@ -337,29 +348,57 @@ def export_compendium_clustered_modisco(
         raise KeyError(
             "If export_subpatterns is True, then the MotifCompendium must have a 'name' column."
         )
-    mc_avg = mc.cluster_averages(
-        clustering=cluster_name,
-        aggregations=[],
-        weight_col=weight_col,
+    # Cluster averages as mc.cluster_averages() computes them, without the all-pairs
+    #   similarity of the averages that building their MotifCompendium would compute
+    if weight_col is not None:
+        if weight_col not in mc.columns():
+            raise KeyError(f"{weight_col} not in metadata.")
+        if not pd.api.types.is_numeric_dtype(mc[weight_col]):
+            raise TypeError(f"{weight_col} must be numeric.")
+        weights = mc[weight_col].to_numpy()
+    else:
+        weights = None
+    cluster_idxs = defaultdict(list)
+    for i, c in enumerate(mc[cluster_name]):
+        cluster_idxs[c].append(i)
+    clusters = sorted(cluster_idxs.keys())
+    cluster_member_idxs = [np.asarray(cluster_idxs[c]) for c in clusters]
+    alignment_rc_ref, alignment_h_ref = utils_motif.select_alignments(
+        mc.alignment_rc,
+        mc.alignment_h,
+        cluster_member_idxs,
+        similarity_matrix=mc.similarity,
+        weights=weights,
     )
-    mc_avg.sort("source_cluster", inplace=True)
-    pos_neg_series = pd.Series(
-        utils_motif.motif_posneg_sum(mc_avg.get_standard_motif_stack())
+    cluster_motif_avgs = utils_motif.average_motifs(
+        mc.motifs,
+        alignment_rc_ref,
+        alignment_h_ref,
+        weights=weights,
+        cluster_idxs=cluster_member_idxs,
     )
+    # Order clusters as MotifCompendium.sort("source_cluster") does
+    order = pd.DataFrame({"source_cluster": clusters}).sort_values(by="source_cluster").index
+    clusters = [clusters[k] for k in order]
+    cluster_motif_avgs = cluster_motif_avgs[order]
+    pos_neg_series = pd.Series(utils_motif.motif_posneg_sum(cluster_motif_avgs))
+    # Row positions per cluster (NaN dropped, as mc[cluster_name] == NaN selects nothing)
+    cluster_rows = mc.metadata.groupby(cluster_name, sort=False, observed=True).indices
+    motifs = mc.get_standard_motif_stack()
     with h5py.File(save_loc, "w") as f:
-        f.attrs["window_size"] = mc_avg.motifs.shape[1]
+        f.attrs["window_size"] = cluster_motif_avgs.shape[1]
         for pos_neg in ["pos", "neg"]:
             if pos_neg in pos_neg_series.values:
                 # Metapattern: Pos, Neg
                 metapattern_group = f.create_group(f"{pos_neg}_patterns")
-                mc_avg_posneg = mc_avg[pos_neg_series == pos_neg]
-                avg_motifs = mc_avg_posneg.get_standard_motif_stack()
-                pattern_clusters = mc_avg_posneg["source_cluster"].tolist()
+                posneg_mask = (pos_neg_series == pos_neg).to_numpy()
+                avg_motifs = cluster_motif_avgs[posneg_mask]
+                pattern_clusters = [c for c, keep in zip(clusters, posneg_mask) if keep]
                 pattern_names = [f"{x}" for x in pattern_clusters]
                 if len(pattern_names) != len(set(pattern_names)):
                     raise ValueError("Cluster names must be unique!")
                 # Pattern
-                for i in range(len(mc_avg_posneg)):
+                for i in range(len(pattern_clusters)):
                     pattern_name = pattern_names[i]
                     if "/" in pattern_name:
                         raise ValueError(
@@ -370,12 +409,12 @@ def export_compendium_clustered_modisco(
                     pattern_group.create_dataset("contrib_scores", data=avg_motif)
                     # Subpatterns
                     if export_subpatterns:
-                        mc_i = mc[mc[cluster_name] == pattern_clusters[i]]
-                        motifs_i = mc_i.get_standard_motif_stack()
-                        subpattern_names_i = mc_i["name"].tolist()
+                        rows_i = cluster_rows.get(pattern_clusters[i], [])
+                        motifs_i = motifs[rows_i]
+                        subpattern_names_i = mc["name"].iloc[rows_i].tolist()
                         if len(subpattern_names_i) != len(set(subpattern_names_i)):
                             raise ValueError("Motif names must be unique!")
-                        for j in range(len(mc_i)):
+                        for j in range(len(subpattern_names_i)):
                             subpattern_name = f"{subpattern_names_i[j]}"
                             if "/" in subpattern_name:
                                 raise ValueError(
@@ -395,7 +434,7 @@ def export_compendium_meme(
     save_loc: str,
     name_col: str = "name",
     trim_importance: float | int | None = 0,
-    probabilities: bool = False,
+    probabilities: bool = True,
 ) -> None:
     """Exports MotifCompendium in the MEME file format.
 
@@ -406,10 +445,11 @@ def export_compendium_meme(
         mc: The MotifCompendium to export.
         name_col: The column in the MotifCompendium to name the motifs by.
         save_loc: The location to save the MEME file to.
-        probabilities: If True, write letter probabilities, as MEME-suite tools (Tomtom, FIMO)
-          expect: the absolute motif, normalized at each position (an all-zero position is
-          uniform). If False, the motif values as they are (signed CWMs), which load_pfm()
-          reads back unchanged.
+        probabilities: If True (default), write letter probabilities, as MEME-suite tools
+          (Tomtom, FIMO) expect: the absolute motif, normalized at each position (an
+          all-zero position is uniform). This drops the sign and the relative importance
+          of positions. If False, write the motif values as they are (signed CWMs, not a
+          valid letter-probability matrix), which load_pfm() reads back unchanged.
 
     Notes:
         Assumes that there is a "num_seqlets" column in the MotifCompendium.
