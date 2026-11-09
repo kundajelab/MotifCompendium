@@ -612,7 +612,8 @@ def densely_cc_clustering(
 def spectral_clustering_k(
     similarity_matrix: np.ndarray,
     k: int = 40,
-    cluster_qr: bool = False
+    cluster_qr: bool = False,
+    seed: int | None = 100,
 ) -> np.ndarray:
     """Spectral clustering on a similarity matrix for a fixed number of clusters.
     
@@ -620,6 +621,7 @@ def spectral_clustering_k(
         similarity_matrix: A square numpy array representing similarities between N points.
         k: The number of clusters to find.
         cluster_qr: Whether to use the QR method for cluster assignment.
+        seed: The random seed for the eigensolver and label assignment. None is unseeded.
 
     Returns:
         A numpy array of integers where each element represents the cluster that index
@@ -629,14 +631,14 @@ def spectral_clustering_k(
     if cluster_qr:
         clustering = (
             sklearn.cluster.SpectralClustering(
-                k, affinity="precomputed", assign_labels="cluster_qr"
+                k, affinity="precomputed", assign_labels="cluster_qr", random_state=seed
             )
             .fit(similarity_matrix)
             .labels_
         )
     else:
         clustering = (
-            sklearn.cluster.SpectralClustering(k, affinity="precomputed")
+            sklearn.cluster.SpectralClustering(k, affinity="precomputed", random_state=seed)
             .fit(similarity_matrix)
             .labels_
         )
