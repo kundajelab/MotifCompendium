@@ -1812,13 +1812,12 @@ def _remove_monomer(
         The (N, L, 4) residuals after the removal, the (N, L, 4) removed components (0
           where the monomer is not a good match) and the (N,) bool mask of good matches.
     """
-    # As utils_motif.remove_motif_component(), keeping the removed component
+    # The removed component, and what is left of the motif (not clipped, unlike
+    # utils_motif.remove_motif_component(): the composite's match score reads both)
     potential_reconstruction = utils_motif.motif_component(
         previous_residual, monomers, alignment_rc, alignment_h
     )
-    potential_residual = utils_motif._clip_to_motif_sign(
-        previous_residual - potential_reconstruction, previous_residual
-    )
+    potential_residual = previous_residual - potential_reconstruction
     monomeric_match_score = _monomer_match_goodness(
         previous_residual, potential_residual, potential_reconstruction
     )

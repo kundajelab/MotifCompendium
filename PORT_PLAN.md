@@ -217,7 +217,8 @@ Taken from next_version (with the next_version commit that changed it):
   clustering_quality(with_stats=True) as next_version's (7e9d1c2, 4886214);
 - export_meme probabilities=True (e1471ae); clustered export at the medoid;
 - annotation: per_round by default, label_unsigned=True, one round, logos not IC-scaled;
-- remove_motif_component clips and returns the residual (clip in every next_version version);
+- remove_motif_component clips and returns the residual (clip in every next_version version); v1's own
+  composite annotation keeps its unclipped residual (motif_component());
 - logos and motif strings not IC-scaled; plot_motif show=False (cfaecab); add_motif_strings importance=True
   (aa950d4); trim_motif importance=0 (668da84);
 - summary table: next_version's template, table_html and update_from_summary_table (a0ff866, 3191360,
