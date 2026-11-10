@@ -24,15 +24,23 @@ BASE_COMPOSITE is the composite.py from before general_penalty_root and the fixe
 composite were removed and overlap_penalty was renamed overlap_penalty_fraction (b831a8d). Run
 with general_penalty_root=0, it must match bit for bit.
 
+The ZNF alignment's reverse orientation aligns the whole finger chain reverse complemented (fingers
+in reverse order, each reverse complemented) since acede55; the historical versions reverse
+complemented each finger in place. They are compared in the forward orientation only (oriented()),
+and section 2b checks the reverse orientation against the forward one.
+
 Penalties are numbers >= 0, subtracted from the score.
 """
 
 import functools
 import importlib.util
+import inspect
 import itertools
 import math
 import os
 import sys
+
+from unittest.mock import patch
 
 import numpy as np
 
@@ -51,6 +59,15 @@ def api(mod, name):
     if hasattr(mod, name):
         return getattr(mod, name)
     return getattr(mod, name.replace("bellman_ford", "smith_waterman"))
+
+
+def oriented(mod, orient):
+    """mod's ZNF alignment wrappers with the local alignment in one orientation only ("for" or "rev"; the
+    remaining global alignment keeps the orientation it is given): the older versions' _run takes the
+    orientations, the current one passes the core its default (both orientations)."""
+    run = api(mod, "_run_modified_bellman_ford")
+    fn = run if "orientations" in inspect.signature(run).parameters else api(mod, "calculate_modified_bellman_ford")
+    return patch.object(mod, fn.__name__, functools.partial(fn, orientations=(orient,)))
 
 
 def make_case(rng, F, M, L, noise=0.05):
@@ -238,7 +255,8 @@ def test_matches_previous(new, prev, n_cases=40, seed=17):
     """0. Against the composite.py from before the sign change, fed the penalties negated:
     without a skip_penalty_l1 (the two gap rules agree), every path matches bit for bit; and its
     match_penalty_f keeps the alignment and score of match_count_penalty (global_exact). With a
-    skip_penalty_l1, a gap of G >= 2 bp now also costs it."""
+    skip_penalty_l1, a gap of G >= 2 bp now also costs it. The wrappers in the forward orientation
+    (oriented(): the reverse one changed, see section 2b)."""
     rng = np.random.default_rng(seed)
     configs = [ZERO, dict(NEUTRAL, skip_penalty_l1=0.0), dict(NEUTRAL, skip_penalty_l1=0.0, skip_penalty_f2=0.3),
                dict(ZERO, overlap_penalty_f1=0.05, overlap_penalty_f2=0.2, skip_penalty_l2=0.15)]
@@ -252,7 +270,8 @@ def test_matches_previous(new, prev, n_cases=40, seed=17):
             runs = [("alignment", lambda mod, p: api(mod, "run_modified_bellman_ford_alignment")(
                         target_motif=motif, reference_motif=fingers, finger_length=M, **flags, **p))]
             for label, run in runs:
-                a, b = run(new, cfg), run(prev, negated(cfg))
+                with oriented(new, "for"), oriented(prev, "for"):
+                    a, b = run(new, cfg), run(prev, negated(cfg))
                 n_runs += 1
                 same = all(np.array_equal(x, y) if isinstance(x, np.ndarray) else x == y for x, y in zip(a, b))
                 if not same:
@@ -300,8 +319,9 @@ def same_outputs(a, b):
 def test_matches_base(new, base, n_cases=20, seed=22):
     """0c. Against the composite.py from before general_penalty_root and the fixed-length composite
     were removed (run with general_penalty_root=0): the alignment and ZNF wrappers, with their
-    matrices, bit for bit. The composite is no longer compared: its match score is the squared
-    cosine to the whole motif since 2026-10-30, not the window energy x cosine (section l)."""
+    matrices, bit for bit, in the forward orientation (oriented(): the reverse one changed, see section
+    2b). The composite is no longer compared: its match score is the squared cosine to the whole motif
+    since 2026-10-30, not the window energy x cosine (section l)."""
     rng = np.random.default_rng(seed)
     n_runs = n_diff = 0
     for i in range(n_cases):
@@ -316,7 +336,9 @@ def test_matches_base(new, base, n_cases=20, seed=22):
                       label_unsigned=unsigned, return_matrices=True, **{k: v for k, v in p.items()}, **mc)
             for fn in ("run_modified_bellman_ford_alignment",):
                 n_runs += 1
-                if not same_outputs(api(new, fn)(**kw), api(base, fn)(general_penalty_root=0, **kw)):
+                with oriented(new, "for"), oriented(base, "for"):
+                    a, b = api(new, fn)(**kw), api(base, fn)(general_penalty_root=0, **kw)
+                if not same_outputs(a, b):
                     n_diff += 1
                     if n_diff <= 3:
                         print(f"  [diff] {fn} M={M} {p} global_exact={exact} {mc} unsigned={unsigned}")
@@ -411,7 +433,8 @@ def test_degenerate(new):
 
 def test_matches_snapshot(new, snap, n_cases=40, seed=4):
     """2. Where the scoring did not change (zero penalties, no rescaling), every path
-    matches the snapshot run on the padded target, bit for bit."""
+    matches the snapshot run on the padded target, bit for bit, in the forward orientation
+    (oriented(): the reverse one changed, see section 2b)."""
     rng = np.random.default_rng(seed)
     n_diff = n_runs = 0
     for _ in range(n_cases):
@@ -427,14 +450,64 @@ def test_matches_snapshot(new, snap, n_cases=40, seed=4):
         ]
         for (label, M, motif, run), exact in itertools.product(runs, (True, False)):
             n_runs += 1
-            diffs = differing_from_snapshot(run(new, motif, global_exact=exact), run(snap, pad(motif, M)),
-                                            len(motif) + 2 * M - 2)
+            with oriented(new, "for"), oriented(snap, "for"):
+                out_new, out_snap = run(new, motif, global_exact=exact), run(snap, pad(motif, M))
+            diffs = differing_from_snapshot(out_new, out_snap, len(motif) + 2 * M - 2)
             if diffs:
                 n_diff += 1
                 if n_diff <= 3:
                     print(f"  [diff] {label} global_exact={exact}: {diffs}")
     print(f"2. vs snapshot on the padded target (zero penalties, no rescaling), 4 paths x "
-          f"global_exact: {n_runs - n_diff}/{n_runs} identical")
+          f"global_exact, forward: {n_runs - n_diff}/{n_runs} identical")
+    return n_diff
+
+
+def close_outputs(a, b, atol):
+    """Two outputs (nested tuples, lists, dicts, arrays, numbers, strings) equal, floats to atol: strings,
+    integers and the infinite entries of arrays exactly."""
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(close_outputs(a[k], b[k], atol) for k in a)
+    if isinstance(a, (tuple, list)):
+        return isinstance(b, (tuple, list)) and len(a) == len(b) and all(close_outputs(x, y, atol) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray) and a.dtype.kind == "f":
+        return (isinstance(b, np.ndarray) and a.shape == b.shape and np.array_equal(np.isfinite(a), np.isfinite(b))
+                and np.array_equal(a[~np.isfinite(a)], b[~np.isfinite(b)])
+                and np.allclose(a[np.isfinite(a)], b[np.isfinite(b)], rtol=0, atol=atol))
+    if isinstance(a, float):
+        return isinstance(b, (float, int)) and abs(a - b) <= atol
+    return same_outputs(a, b)
+
+
+def test_reverse_chain(new, n_cases=12, seed=29):
+    """2b. The reverse orientation aligns the whole finger chain reverse complemented (acede55; the
+    historical versions of sections 0, 0c and 2 reverse complemented each finger in place, so they are
+    compared in the forward orientation only): every alignment in the reverse orientation alone is the
+    forward one of the reference reverse complemented as a whole (fingers in reverse order, each reverse
+    complemented), with the wrappers, both engines, the profile and the matrices: the same moves and
+    tracks exactly, and the same scores, scales, aligned fingers and matrices up to rounding (1e-12: the
+    reversed fingers are normalized and multiplied in another order)."""
+    rng = np.random.default_rng(seed)
+    n_runs = n_diff = 0
+    for i in range(n_cases):
+        M = (2, 3, 4)[i % 3]
+        F, L = int(rng.integers(1, 6)), int(rng.integers(M + 2, 25))
+        motif = rng.normal(size=(L, 4)) * (rng.random((L, 1)) < 0.8)
+        fingers = np.abs(rng.normal(size=(F * M, 4)))
+        for p, exact, mc, unsigned in itertools.product((ZERO, NEUTRAL, dict(ZERO, skip_penalty_f2=0.3)), (True, False),
+                                                        (dict(), dict(match_count_penalty=0.05)), (True, False)):
+            kw = dict(target_motif=motif, finger_length=M, global_exact=exact, label_unsigned=unsigned,
+                      return_matrices=True, return_match_profile=True, **p, **mc)
+            with oriented(new, "rev"):
+                rev = new.run_modified_bellman_ford_alignment(reference_motif=fingers, **kw)
+            with oriented(new, "for"):
+                fwd = new.run_modified_bellman_ford_alignment(reference_motif=np.ascontiguousarray(fingers[::-1, ::-1]), **kw)
+            n_runs += 1
+            if (rev[3], fwd[3]) != ("rev", "for") or not close_outputs(rev[:3] + rev[4:], fwd[:3] + fwd[4:], 1e-12):
+                n_diff += 1
+                if n_diff <= 3:
+                    print(f"  [diff] reverse vs forward of the reverse complemented chain: M={M} F={F} {p} "
+                          f"global_exact={exact} {mc} unsigned={unsigned}")
+    print(f"2b. reverse orientation = forward of the whole chain reverse complemented: {n_runs - n_diff}/{n_runs}")
     return n_diff
 
 
@@ -2380,6 +2453,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 2:
         snap = load_module(sys.argv[2], "composite_snap")
         failures += test_matches_snapshot(new, snap)
+    failures += test_reverse_chain(new)
     failures += test_degenerate(new)
     failures += test_new_params_noop(new)
     failures += test_exact(new)
