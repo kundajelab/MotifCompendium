@@ -74,8 +74,7 @@ class MotifMatchArgs:
     # Parameters for matching vs. reference database
     reference_default: None = None
     # reference_default: str = os.path.join(
-    #     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    #     "pipeline",
+    #     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     #     "data",
     #     "MotifCompendium-Database-Human.meme.txt",
     # )

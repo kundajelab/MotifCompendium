@@ -13,7 +13,9 @@ import matplotlib.pyplot as plt
 
 import MotifCompendium
 import MotifCompendium.utils.config as utils_config
-import MotifCompendium.utils.analysis as utils_analysis
+import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.evaluation as evaluation
+import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.clustering as utils_clustering
 import MotifCompendium.utils.loader as utils_loader
 import MotifCompendium.utils.motif as utils_motif
@@ -156,26 +158,30 @@ def label_motifs(
     # Match reference motifs
     if reference.endswith(".mc"):
         ref_mc = MotifCompendium.load(reference, safe=args.safe)
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc,
-            assign_from_mc=ref_mc,
-            from_label_col="name",
+        annotation.annotate_from_compendium(
+            mc,
+            ref_mc,
+            reference_label_col="name",
             save_col_prefix=label_col,
-            min_score=min_score,
-            max_submotifs=max_submotifs,
+            method="per_round",
+            min_match_similarity=min_score,
+            max_composite_size=max_submotifs,
+            label_unsigned=True,
             save_images=save_images,
-            logo_trimming=args.logo_trimming,
+            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
         )
 
     elif reference.endswith("pfm.txt") or reference.endswith("pfm") or reference.endswith("meme.txt") or reference.endswith(".meme"):
-        utils_analysis.assign_label_from_pfms(
-            mc=mc,
+        annotation.annotate_from_pfm_file(
+            mc,
             pfm_file=reference,
             save_col_prefix=label_col,
-            min_score=min_score,
-            max_submotifs=max_submotifs,
+            method="per_round",
+            min_match_similarity=min_score,
+            max_composite_size=max_submotifs,
+            label_unsigned=True,
             save_images=save_images,
-            logo_trimming=args.logo_trimming,
+            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
         )
 
     else:
@@ -210,9 +216,10 @@ def filter_motifs(
         )
     if args.time:
         start_time = time.time()
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc,
         metric_list=MotifFilterArgs.motif_metrics,
+        ic_scale=False,
     )
     if args.time:
         logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -338,9 +345,10 @@ def filter_clusters(
         )
     if args.time:
         start_time = time.time()
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc,
         metric_list=MotifFilterArgs.motif_metrics,
+        ic_scale=False,
     )
     if args.time:
         logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -608,7 +616,7 @@ def generate_quality_plots(
         logging.info(f"Summarizing cluster quality (Histogram): {histogram_path}...")
     if args.time:
         start_time = time.time()
-    utils_analysis.judge_clustering(
+    evaluation.judge_clustering(
         mc=mc,
         cluster_col=cluster_col_name,
         save_loc=histogram_path,
@@ -698,7 +706,7 @@ if __name__ == "__main__":
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 
@@ -807,7 +815,10 @@ if __name__ == "__main__":
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=args.modisco_region_width,
                     safe=args.safe,
+                    summit_distance="median",
+                    match_seqlet_dtype=True,
                 )
+                mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
                     logging.info(
                         f"Completed building MotifCompendium object:\n"
@@ -863,6 +874,9 @@ if __name__ == "__main__":
         mc = MotifCompendium.build_from_pfm(
             pfm_dict=pfm_dict,
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
         if args.verbose:
             logging.info(
@@ -961,6 +975,8 @@ if __name__ == "__main__":
     # Add default columns
     mc.add_motif_strings(
         name=MetadataCols.motif_string_col,
+        importance=True,
+        ic_scale=False,
     )
 
     # Save MotifCompendium object
@@ -1132,6 +1148,7 @@ if __name__ == "__main__":
                         algorithm=ClusterArgs.algorithm,
                         similarity_threshold=sim_threshold,
                         cluster_within_on=(args.cluster_within, args.cluster_on),
+                        cluster_on_reference="medoid",
                         cluster_on_weight=ClusterArgs.scaled_weight_col,
                         save_name=cluster_col_name,
                         largest_clusters_first=True,
@@ -1143,6 +1160,7 @@ if __name__ == "__main__":
                         algorithm=ClusterArgs.algorithm,
                         similarity_threshold=sim_threshold,
                         cluster_on=args.cluster_on,
+                        cluster_on_reference="medoid",
                         cluster_on_weight=ClusterArgs.scaled_weight_col,
                         save_name=cluster_col_name,
                         largest_clusters_first=True,
@@ -1196,6 +1214,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm,
                                 similarity_threshold=sim_threshold,
                                 cluster_within_on=(args.cluster_within, cluster_col_name),
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1207,6 +1226,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm,
                                 similarity_threshold=sim_threshold,
                                 cluster_on=cluster_col_name,
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1247,6 +1267,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_within_on=(args.cluster_within, cluster_col_name),
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1258,6 +1279,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_on=cluster_col_name,
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1304,6 +1326,7 @@ if __name__ == "__main__":
                         algorithm=ClusterArgs.algorithm_meta,
                         similarity_threshold=args.sim_threshold_meta,
                         cluster_on=cluster_col_name,
+                        cluster_on_reference="medoid",
                         cluster_on_weight=ClusterArgs.scaled_weight_col,
                         save_name=metacluster_col_name,
                         largest_clusters_first=True,
@@ -1337,6 +1360,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_meta,
                                 similarity_threshold=args.sim_threshold_meta,
                                 cluster_on=metacluster_col_name,
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=metacluster_col_name,
                                 largest_clusters_first=True,
@@ -1378,6 +1402,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_on=metacluster_col_name,
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=metacluster_col_name,
                                 largest_clusters_first=True,
@@ -1457,6 +1482,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_sub,
                                 similarity_threshold=args.sim_threshold_sub,
                                 cluster_within_on=(cluster_col_name, subcluster_col_name),
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=subcluster_col_name,
                                 largest_clusters_first=True,
@@ -1496,6 +1522,7 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_within_on=(cluster_col_name, subcluster_col_name),
+                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=subcluster_col_name,
                                 largest_clusters_first=True,
@@ -1634,6 +1661,8 @@ if __name__ == "__main__":
                 aggregations=ClusterArgs.aggregate_metadata,
                 weight_col=ClusterArgs.scaled_weight_col,
                 compute_quality_stats=args.quality,
+                reference="medoid",
+                logo_plotting_kws={"ic_scale": False, "trim": False},
             )
             if args.verbose:
                 logging.info(
@@ -1661,6 +1690,8 @@ if __name__ == "__main__":
     mc_cluster["posneg"] = utils_motif.motif_posneg_sum(mc_cluster.get_standard_motif_stack())
     mc_cluster.add_motif_strings(
         name=MetadataCols.motif_string_col,
+        importance=True,
+        ic_scale=False,
     )
     # Update scale, with weight only
     if ClusterArgs.select_scale_col:
@@ -1721,6 +1752,8 @@ if __name__ == "__main__":
             aggregations=aggregate_metadata_meta,
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
+            reference="medoid",
+            logo_plotting_kws={"ic_scale": False, "trim": False},
         )
         if args.verbose:
             logging.info(
@@ -1735,6 +1768,8 @@ if __name__ == "__main__":
         mc_metacluster["posneg"] = utils_motif.motif_posneg_sum(mc_metacluster.get_standard_motif_stack())
         mc_metacluster.add_motif_strings(
             name=MetadataCols.motif_string_col,
+            importance=True,
+            ic_scale=False,
         )
         # Update scale, with weight only
         if ClusterArgs.select_scale_col:
@@ -1789,6 +1824,8 @@ if __name__ == "__main__":
             aggregations=aggregate_metadata_sub,
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
+            reference="medoid",
+            logo_plotting_kws={"ic_scale": False, "trim": False},
         )
         if args.verbose:
             logging.info(
@@ -1803,6 +1840,8 @@ if __name__ == "__main__":
         mc_subcluster["posneg"] = utils_motif.motif_posneg_sum(mc_subcluster.get_standard_motif_stack())
         mc_subcluster.add_motif_strings(
             name=MetadataCols.motif_string_col,
+            importance=True,
+            ic_scale=False,
         )
         # Update scale, with weight only
         if ClusterArgs.select_scale_col:
@@ -2151,10 +2190,10 @@ if __name__ == "__main__":
             logging.info(f"Visualizing the following columns for motif table: {VisualizeArgs.html_table_cols_motif}")
 
         # Set max_rows
-        max_rows_series = pd.Series([True] * len(mc))
+        max_rows_series = pd.Series([True] * len(mc), dtype=bool)
         if args.html_max_rows:
             html_max_rows = min(args.html_max_rows, len(mc))
-            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc) - html_max_rows), index=mc.metadata.index)
+            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc) - html_max_rows), index=mc.metadata.index, dtype=bool)
         mc_html = mc[max_rows_series]
 
         # Create HTML table
@@ -2167,8 +2206,8 @@ if __name__ == "__main__":
         mc_html.summary_table_html(
             html_out=html_motif_table_path,
             columns=VisualizeArgs.html_table_cols_motif,
-            logo_trimming=args.logo_trimming,
             editable=VisualizeArgs.editable,
+            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2181,10 +2220,10 @@ if __name__ == "__main__":
             logging.info(f"Visualizing the following columns for removed motif table: {VisualizeArgs.html_table_cols_motif_removed}")
 
         # Set max_rows
-        max_rows_series = pd.Series([True] * len(mc_removed))
+        max_rows_series = pd.Series([True] * len(mc_removed), dtype=bool)
         if args.html_max_rows:
             html_max_rows = min(args.html_max_rows, len(mc_removed))
-            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_removed) - html_max_rows), index=mc_removed.metadata.index)
+            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_removed) - html_max_rows), index=mc_removed.metadata.index, dtype=bool)
         mc_removed_html = mc_removed[max_rows_series]
 
         # Create HTML table
@@ -2197,8 +2236,8 @@ if __name__ == "__main__":
         mc_removed_html.summary_table_html(
             html_out=html_motif_removed_path,
             columns=VisualizeArgs.html_table_cols_motif_removed,
-            logo_trimming=args.logo_trimming,
             editable=VisualizeArgs.editable,
+            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2215,10 +2254,10 @@ if __name__ == "__main__":
             logging.info(f"Visualizing the following columns for cluster table: {VisualizeArgs.html_table_cols_cluster}")
 
         # Set max_rows
-        max_rows_series = pd.Series([True] * len(mc_cluster))
+        max_rows_series = pd.Series([True] * len(mc_cluster), dtype=bool)
         if args.html_max_rows:
             html_max_rows = min(args.html_max_rows, len(mc_cluster))
-            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_cluster) - html_max_rows), index=mc_cluster.metadata.index)
+            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_cluster) - html_max_rows), index=mc_cluster.metadata.index, dtype=bool)
         mc_cluster_html = mc_cluster[max_rows_series]
 
         # Cluster: Create HTML table
@@ -2231,8 +2270,8 @@ if __name__ == "__main__":
         mc_cluster_html.summary_table_html(
             html_out=html_cluster_table_path,
             columns=VisualizeArgs.html_table_cols_cluster,
-            logo_trimming=args.logo_trimming,
             editable=VisualizeArgs.editable,
+            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2248,10 +2287,10 @@ if __name__ == "__main__":
                 logging.info(f"Visualizing the following columns for meta-cluster table: {VisualizeArgs.html_table_cols_metacluster}")
 
             # Set max_rows
-            max_rows_series = pd.Series([True] * len(mc_metacluster))
+            max_rows_series = pd.Series([True] * len(mc_metacluster), dtype=bool)
             if args.html_max_rows:
                 html_max_rows = min(args.html_max_rows, len(mc_metacluster))
-                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_metacluster) - html_max_rows), index=mc_metacluster.metadata.index)
+                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_metacluster) - html_max_rows), index=mc_metacluster.metadata.index, dtype=bool)
             mc_metacluster_html = mc_metacluster[max_rows_series]
 
             # Create HTML table
@@ -2264,8 +2303,8 @@ if __name__ == "__main__":
             mc_metacluster_html.summary_table_html(
                 html_out=html_metacluster_table_path,
                 columns=VisualizeArgs.html_table_cols_metacluster,
-                logo_trimming=args.logo_trimming,
                 editable=VisualizeArgs.editable,
+                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2281,10 +2320,10 @@ if __name__ == "__main__":
                 logging.info(f"Visualizing the following columns for sub-cluster table: {VisualizeArgs.html_table_cols_subcluster}")
             
             # Set max_rows
-            max_rows_series = pd.Series([True] * len(mc_subcluster))
+            max_rows_series = pd.Series([True] * len(mc_subcluster), dtype=bool)
             if args.html_max_rows:
                 html_max_rows = min(args.html_max_rows, len(mc_subcluster))
-                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_subcluster) - html_max_rows), index=mc_subcluster.metadata.index)
+                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_subcluster) - html_max_rows), index=mc_subcluster.metadata.index, dtype=bool)
             mc_subcluster_html = mc_subcluster[max_rows_series]
 
             # Create HTML table
@@ -2297,8 +2336,8 @@ if __name__ == "__main__":
             mc_subcluster_html.summary_table_html(
                 html_out=html_subcluster_table_path,
                 columns=VisualizeArgs.html_table_cols_subcluster,
-                logo_trimming=args.logo_trimming,
                 editable=VisualizeArgs.editable,
+                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2311,10 +2350,10 @@ if __name__ == "__main__":
             logging.info(f"Visualizing the following columns for removed cluster table: {VisualizeArgs.html_table_cols_cluster_removed}")
 
         # Set max_rows
-        max_rows_series = pd.Series([True] * len(mc_cluster_removed))
+        max_rows_series = pd.Series([True] * len(mc_cluster_removed), dtype=bool)
         if args.html_max_rows:
             html_max_rows = min(args.html_max_rows, len(mc_cluster_removed))
-            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_cluster_removed) - html_max_rows), index=mc_cluster_removed.metadata.index)
+            max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_cluster_removed) - html_max_rows), index=mc_cluster_removed.metadata.index, dtype=bool)
         mc_cluster_removed_html = mc_cluster_removed[max_rows_series]
 
         # Cluster: Create HTML table
@@ -2327,8 +2366,8 @@ if __name__ == "__main__":
         mc_cluster_removed_html.summary_table_html(
             html_out=html_cluster_removed_path,
             columns=VisualizeArgs.html_table_cols_cluster_removed,
-            logo_trimming=args.logo_trimming,
             editable=VisualizeArgs.editable,
+            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2341,10 +2380,10 @@ if __name__ == "__main__":
                 logging.info(f"Visualizing the following columns for removed meta-cluster table: {VisualizeArgs.html_table_cols_metacluster_removed}")
 
             # Set max_rows
-            max_rows_series = pd.Series([True] * len(mc_metacluster_removed))
+            max_rows_series = pd.Series([True] * len(mc_metacluster_removed), dtype=bool)
             if args.html_max_rows:
                 html_max_rows = min(args.html_max_rows, len(mc_metacluster_removed))
-                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_metacluster_removed) - html_max_rows), index=mc_metacluster_removed.metadata.index)
+                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_metacluster_removed) - html_max_rows), index=mc_metacluster_removed.metadata.index, dtype=bool)
             mc_metacluster_removed_html = mc_metacluster_removed[max_rows_series]
 
             # Create HTML table
@@ -2357,8 +2396,8 @@ if __name__ == "__main__":
             mc_metacluster_removed_html.summary_table_html(
                 html_out=html_metacluster_removed_path,
                 columns=VisualizeArgs.html_table_cols_metacluster_removed,
-                logo_trimming=args.logo_trimming,
                 editable=VisualizeArgs.editable,
+                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2371,10 +2410,10 @@ if __name__ == "__main__":
                 logging.info(f"Visualizing the following columns for removed cluster table: {VisualizeArgs.html_table_cols_subcluster_removed}")
 
             # Set max_rows
-            max_rows_series = pd.Series([True] * len(mc_subcluster_removed))
+            max_rows_series = pd.Series([True] * len(mc_subcluster_removed), dtype=bool)
             if args.html_max_rows:
                 html_max_rows = min(args.html_max_rows, len(mc_subcluster_removed))
-                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_subcluster_removed) - html_max_rows), index=mc_subcluster_removed.metadata.index)
+                max_rows_series = pd.Series([True] * html_max_rows + [False] * (len(mc_subcluster_removed) - html_max_rows), index=mc_subcluster_removed.metadata.index, dtype=bool)
             mc_subcluster_removed_html = mc_subcluster_removed[max_rows_series]
 
             # Create HTML table
@@ -2387,8 +2426,8 @@ if __name__ == "__main__":
             mc_subcluster_removed_html.summary_table_html(
                 html_out=html_subcluster_removed_path,
                 columns=VisualizeArgs.html_table_cols_subcluster_removed,
-                logo_trimming=args.logo_trimming,
                 editable=VisualizeArgs.editable,
+                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
