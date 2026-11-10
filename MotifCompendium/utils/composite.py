@@ -53,6 +53,7 @@ def run_modified_bellman_ford_composite(
     match_pos_penalty=0.0,
     subunit_groups=None,
     exact_profile=False,
+    batched_similarity=False,
 ):
     '''
     Aligns a composite of subunit motifs of any lengths against a motif: each subunit is trimmed
@@ -155,6 +156,13 @@ def run_modified_bellman_ford_composite(
             match_count_penalty * N), or, while no smaller N reaches target_similarity, reaching it.
             The alignment returned is the same; mbf_profile[N] is then exact where it clears that bar,
             and a lower bound (the best alignment found) where it does not - bool
+        batched_similarity: Compute the candidates' window similarities in one product (every
+            candidate zero-padded to the longest, against every window of that length; window
+            energies from cumulative sums) rather than one GPU call per trimmed length: faster on the
+            GPU, the more so the more distinct trimmed lengths. It changes the summation order, so
+            similarities and scores differ by about 1e-16, and where two alignments tie exactly (e.g.
+            a fully masked extra subunit with collapse="none"), the number of matches chosen can flip
+            (1 to 2 of 399 random cases). If False (the default), the per-length computation - bool
 
     Returns:
         mbf_score: Score of the optimal alignment (cosine), minus match_count_penalty * N - float
@@ -175,9 +183,9 @@ def run_modified_bellman_ford_composite(
             so that the summed aligned subunits are the best fit of the collapsed alignment to the
             target (collapse="none": b) - np.array of shape (N,)
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
-            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile; collapse
-            "none": only up to the most matches the target allows, not match_count_max) -
-            np.array, only if return_match_profile
+            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile), up to
+            match_count_max (collapse="none" with match_count_max=None: up to the most matches the target
+            allows) - np.array, only if return_match_profile
     '''
     ## Check arguments
     F, M, D = subunit_motif_stack.shape
@@ -238,17 +246,29 @@ def run_modified_bellman_ford_composite(
     num_starts = len(target_norm)
 
     ## Similarities and projections, by candidate and start (padded positions)
-    sim = np.zeros((len(cand_motif), num_starts))
-    energy = np.zeros((len(cand_motif), num_starts))
-    valid = np.zeros((len(cand_motif), num_starts), dtype=bool)
-    windows_sim_by_length = {}
-    for m, cands, stack_m, stack_m_gpu in candidates.by_length:  # The candidates of length m, in the similarity space
-        windows = _unroll_motif(target_norm, m, np)  # (L+2M-1-m, m, D)
-        windows_sim = windows if label_unsigned else utils_motif.motif_4_to_8(windows)  # Signed: 8 channels
-        sim[cands, :len(windows)] = compute_aligned_similarity(stack_m_gpu, cp.asarray(windows_sim))
-        energy[cands, :len(windows)] = (windows * windows).sum(axis=(1, 2))[None, :]
-        valid[cands, :len(windows)] = True
-        windows_sim_by_length[m] = windows_sim
+    if batched_similarity:  # Every candidate, zero-padded to the longest (J_c), against every window of that length
+        J_c = int(cand_len.max())
+        target_sim = target_norm if label_unsigned else utils_motif.motif_4_to_8(target_norm)  # Signed: 8 channels
+        windows_sim = _unroll_motif(np.pad(target_sim, ((0, J_c - 1), (0, 0))), J_c, np)  # (L+2M-2, J_c, D'): Window l
+        dots = (_padded_candidates(candidates) @ cp.asarray(windows_sim.reshape(num_starts, -1)).T).get()  # (C, S)
+        cum = np.concatenate([[0.0], np.cumsum((target_norm * target_norm).sum(axis=1))])  # Energy before each position
+        win_end = np.arange(num_starts)[None, :] + cand_len[:, None]  # (C, S): End of each window
+        valid = win_end <= num_starts
+        energy = np.where(valid, cum[np.minimum(win_end, num_starts)] - cum[:num_starts][None, :], 0.0)
+        sim = np.where(valid & (energy > 0), dots / np.sqrt(np.where(energy > 0, energy, 1.0)), 0.0)  # Cosine
+        windows_sim_by_length = {m: windows_sim[:, :m] for m, _, _, _ in candidates.by_length}
+    else:  # One GPU call per trimmed length
+        sim = np.zeros((len(cand_motif), num_starts))
+        energy = np.zeros((len(cand_motif), num_starts))
+        valid = np.zeros((len(cand_motif), num_starts), dtype=bool)
+        windows_sim_by_length = {}
+        for m, cands, stack_m, stack_m_gpu in candidates.by_length:  # The candidates of length m, in the similarity space
+            windows = _unroll_motif(target_norm, m, np)  # (L+2M-1-m, m, D)
+            windows_sim = windows if label_unsigned else utils_motif.motif_4_to_8(windows)  # Signed: 8 channels
+            sim[cands, :len(windows)] = compute_aligned_similarity(stack_m_gpu, cp.asarray(windows_sim))
+            energy[cands, :len(windows)] = (windows * windows).sum(axis=(1, 2))[None, :]
+            valid[cands, :len(windows)] = True
+            windows_sim_by_length[m] = windows_sim
     matchable = valid & (energy > 0) & (sim > sim_threshold)  # Not a window of padding only (sim 0)
     pairs_c, pairs_l = np.nonzero(matchable)  # (K,), (K,): The matchable placements
     proj = np.sqrt(energy[pairs_c, pairs_l]) * np.maximum(sim[pairs_c, pairs_l], 0.0)  # (K,): b = |w| * cosine
@@ -284,8 +304,11 @@ def run_modified_bellman_ford_composite(
         explained, trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len,
                                                   cost if cost is not None else np.zeros((1, len(covered))),
                                                   match_count_max, cost_rows=cost_rows)
-        index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
-        best = {N: ([index[m] for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
+        if match_count_max is not None:  # By N up to match_count_max, as the other collapses (-inf: impossible)
+            explained = np.pad(explained, (0, match_count_max + 1 - len(explained)), constant_values=-np.inf)
+        index = np.full(matchable.shape, -1)  # The placement of each (candidate, start)
+        index[pairs_c, pairs_l] = np.arange(len(pairs_c))
+        best = {N: ([int(index[m]) for m in trace(N)], 1.0) for N in range(len(explained)) if np.isfinite(explained[N])}
     else:
         explained = np.full(match_count_max + 1, -np.inf)
         explained[0] = 0.0
@@ -310,7 +333,8 @@ def run_modified_bellman_ford_composite(
             no_overlap[0, 0] = 0.0
             disjoint, disjoint_trace = _chain_composite_union(energy * sim ** 2, matchable, cand_len, no_overlap,
                                                               match_count_max, cost_rows=np.zeros(matchable.shape, dtype=int))
-            index = {(int(c), int(l)): k for k, (c, l) in enumerate(zip(pairs_c, pairs_l))}
+            index = np.full(matchable.shape, -1)  # The placement of each (candidate, start)
+            index[pairs_c, pairs_l] = np.arange(len(pairs_c))
 
             def member_cost(E_before, b):  # The overlap penalty of placements b, the earlier members reaching E_before
                 j = np.minimum(E_before, ends[b]) - pairs_l[b]
@@ -328,13 +352,15 @@ def run_modified_bellman_ford_composite(
                     floor = np.nextafter(bar * bar, -np.inf) if bar > 0 else -np.inf  # Reaching the bar counts (target_similarity: >=)
                 value, chosen = -np.inf, []
                 if N < len(disjoint) and np.isfinite(disjoint[N]):
-                    value, chosen = float(disjoint[N]), [index[x] for x in disjoint_trace(N)]
+                    value, chosen = float(disjoint[N]), [int(index[x]) for x in disjoint_trace(N)]
                 value, chosen, scale = _best_collapsed_set(
                     proj, pairs_l, ends, pairs_c, unit, N, value, chosen,
-                    seed=best[N - 1][0],
+                    seed=best[N - 1][0] if N - 1 in best else None,
                     member_cost=member_cost if cost is not None else None, floor=floor)
                 if not chosen:
-                    break  # No set of N, nor of more
+                    if floor == -np.inf or N >= len(np.unique(pairs_l)):
+                        break  # No set of N, nor of more (N + 1 matches need N + 1 starts)
+                    continue  # None above floor, which N cannot change the choice below: more matches still may
                 explained[N], best[N] = value, (chosen, scale)
     mbf_profile = np.where(np.isfinite(explained), np.sqrt(np.maximum(explained, 0.0)), -np.inf)  # Cosines
 
@@ -444,6 +470,23 @@ def _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label
     while len(_CANDIDATE_CACHE) > _CANDIDATE_CACHE_SIZE:
         del _CANDIDATE_CACHE[next(iter(_CANDIDATE_CACHE))]  # The oldest
     return out
+
+
+def _padded_candidates(candidates):
+    '''
+    The candidates of _subunit_candidates() in the similarity space, zero-padded to the longest and
+    flattened, on the GPU (batched_similarity): made once per cached stack, on first use.
+
+    Returns:
+        padded - cp.array of shape (C, max(cand_len) * D')
+    '''
+    if getattr(candidates, "padded_gpu", None) is None:
+        unit = candidates.unit
+        padded = np.zeros((len(unit), int(candidates.cand_len.max()), unit[0].shape[1]))
+        for c, u in enumerate(unit):
+            padded[c, :len(u)] = u
+        candidates.padded_gpu = cp.asarray(padded.reshape(len(unit), -1))
+    return candidates.padded_gpu
 
 
 def _trim_threshold(subunit_motif_trim, M):
@@ -576,6 +619,7 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
     order = np.argsort(pairs_l, kind="stable")
     bounds = np.searchsorted(pairs_l[order], starts)
     Es = np.arange(P)
+    J_all = int(cand_len.max())  # Chains of earlier starts reach E <= l - 1 + J_all
     for s_i, l in enumerate(starts):
         ks = order[bounds[s_i]:bounds[s_i + 1] if s_i + 1 < len(starts) else len(order)]  # (K_l,)
         t = ends[ks]
@@ -586,8 +630,10 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
                 else overlap_costs[cost_rows[pairs_c[ks], l]])  # (K_l, >= J+1)
         cost_full = cost[np.arange(len(ks)), lens]  # (K_l,): Covered
         offers = [(np.ones(len(ks), dtype=int), t, scores, ks, np.full(len(ks), -1))]  # (n, E reached, value, candidate, E before)
-        for n in range(2, num_n + 1):
+        for n in range(2, min(num_n, s_i + 1) + 1):  # A chain of n - 1 needs n - 1 earlier starts
             prior = best[:, n - 1]  # (P,): Chains with an earlier start only (this start's are offered after)
+            if not np.isfinite(prior).any():
+                break  # No chain of n - 1 yet, so none of n or more
             pre_max, pre_arg = _first_running_max(prior)
             a_val, a_from = np.full(len(ks), pre_max[l]), np.full(len(ks), pre_arg[l])  # E <= l
             inner = np.where(np.arange(1, J + 1)[None, :] <= lens[:, None],
@@ -598,11 +644,13 @@ def _chain_composite_union(match_scores, matchable, cand_len, overlap_costs, max
             val_t, from_t = np.where(pick, b_val, a_val), np.where(pick, b_from, a_from)
             ok = np.isfinite(val_t)
             offers.append((np.full(int(ok.sum()), n), t[ok], (val_t + scores)[ok], ks[ok], from_t[ok]))
-            cov = np.where(Es[None, :] > t[:, None], prior[None, :] - cost_full[:, None] + scores[:, None], -np.inf)  # (K_l, P)
-            k_best = cov.argmax(axis=0)  # (P,): The best candidate covered by a chain reaching each E
-            v_best = cov[k_best, Es]
+            E_win = Es[l + 1:l + J_all]  # The E an earlier chain can reach past l (elsewhere prior is -inf)
+            cov = np.where(E_win[None, :] > t[:, None],
+                           prior[None, E_win] - cost_full[:, None] + scores[:, None], -np.inf)  # (K_l, len(E_win))
+            k_best = cov.argmax(axis=0)  # The best candidate covered by a chain reaching each E
+            v_best = cov[k_best, np.arange(len(E_win))]
             okE = np.isfinite(v_best)
-            offers.append((np.full(int(okE.sum()), n), Es[okE], v_best[okE], ks[k_best[okE]], Es[okE]))
+            offers.append((np.full(int(okE.sum()), n), E_win[okE], v_best[okE], ks[k_best[okE]], E_win[okE]))
         n_o, e_o, v_o, k_o, from_o = (np.concatenate(x) for x in zip(*offers))
         better = np.flatnonzero(v_o > best[e_o, n_o])  # Than the chains of earlier starts
         if len(better) == 0:
@@ -999,6 +1047,8 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
     if seed is not None and len(seed) == n - 1:
         js = order[:min(K, 4096)]
         js = js[~np.isin(starts[js], starts[seed])]
+        if len(js) == 0:  # The top ones all start where the seed does: the top ones that do not (a set, if one exists)
+            js = order[~np.isin(starts[order], starts[seed])][:4096]
         if len(js):
             U_seed = _placed_units(seed, starts, ends, cands, unit, P)
             Xs = _set_overlap(seed, proj, U_seed)

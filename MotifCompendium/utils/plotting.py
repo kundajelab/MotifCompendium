@@ -6,10 +6,13 @@ import logomaker
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.style as mplstyle
+from matplotlib.collections import PatchCollection
+from matplotlib.transforms import Bbox
 
 mplstyle.use("fast")
 import numpy as np
 import pandas as pd
+from PIL import Image
 import seaborn as sns
 
 import MotifCompendium.utils.config as utils_config
@@ -540,7 +543,9 @@ def plot_many_motif_logos(
 def encode_figure_as_utf8(fig: matplotlib.figure.Figure) -> str:
     """Encodes a figure as a UTF-8 string.
 
-    Encodes a figure as a UTF-8 string and returns the string.
+    Encodes a figure as a UTF-8 string and returns the string. The figure is saved as
+      with bbox_inches="tight" (see _logo_bbox_inches()), as a palette PNG when that
+      changes no pixel by more than _MAX_PALETTE_ERROR (see _palette_png()).
 
     Args:
         fig: A matplotlib.figure.Figure object.
@@ -549,10 +554,70 @@ def encode_figure_as_utf8(fig: matplotlib.figure.Figure) -> str:
         A UTF-8 encoded string of the figure.
     """
     buf = io.BytesIO()
-    fig.savefig(buf, bbox_inches="tight", format="png")
+    fig.savefig(
+        buf,
+        bbox_inches=_logo_bbox_inches(fig),
+        format="png",
+        pil_kwargs={"compress_level": 0},  # Re-encoded by _palette_png()
+    )
     plt.close(fig)
-    buf.seek(0)
-    return base64.b64encode(buf.read()).decode("utf-8")
+    return base64.b64encode(_palette_png(buf.getvalue())).decode("utf-8")
+
+
+def _logo_bbox_inches(fig: matplotlib.figure.Figure) -> Bbox | str:
+    """The area bbox_inches="tight" saves for a logo figure, without its extra draw.
+
+    Logos are axis-off axes whose artists are clipped to them, so the tight bbox is the
+      union of the axes, padded by savefig.pad_inches. Any other figure gets "tight".
+    """
+    axes = [ax for ax in fig.axes if ax.get_visible()]
+    if (not axes) or fig.texts or fig.legends or any(
+        ax.axison
+        or ax.texts
+        or ax.get_legend() is not None
+        or any(ax.get_title(loc) for loc in ("left", "center", "right"))
+        for ax in axes
+    ):
+        return "tight"
+    bbox = Bbox.union([ax.get_position().transformed(fig.transFigure) for ax in axes])
+    return bbox.transformed(fig.dpi_scale_trans.inverted()).padded(
+        matplotlib.rcParams["savefig.pad_inches"]
+    )
+
+
+_MAX_PALETTE_ERROR = 8  # Max change of any pixel channel (of 255) allowed by _palette_png()
+
+
+def _palette_png(png: bytes) -> bytes:
+    """Re-encodes an opaque PNG with a 256 color palette, to shrink embedded logos.
+
+    Exact when the image has at most 256 colors (fast plotting). Otherwise (antialiased
+      logomaker letters) the image is quantized, and kept as an RGB PNG if that would
+      change any pixel channel by more than _MAX_PALETTE_ERROR. PNGs with transparency
+      are only recompressed.
+    """
+    image = Image.open(io.BytesIO(png)).convert("RGBA")
+    rgba = np.asarray(image)
+    out = io.BytesIO()
+    if not (rgba[..., 3] == 255).all():
+        image.save(out, format="png")
+        return out.getvalue()
+    rgb = np.ascontiguousarray(rgba[..., :3])
+    packed = (rgb[..., 0].astype(np.uint32) << 16) | (rgb[..., 1].astype(np.uint32) << 8) | rgb[..., 2]
+    colors, index = np.unique(packed, return_inverse=True)
+    if len(colors) <= 256:  # Exact palette
+        palette_image = Image.fromarray(index.reshape(packed.shape).astype(np.uint8))
+        palette = np.stack([colors >> 16, (colors >> 8) & 255, colors & 255], axis=-1)
+        palette_image.putpalette(palette.astype(np.uint8).ravel().tolist())  # L -> P
+    else:
+        palette_image = Image.fromarray(rgb).quantize(
+            256, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE
+        )
+        error = np.abs(np.asarray(palette_image.convert("RGB"), dtype=int) - rgb).max()
+        if error > _MAX_PALETTE_ERROR:
+            palette_image = Image.fromarray(rgb)
+    palette_image.save(out, format="png")
+    return out.getvalue()
 
 
 ############################
@@ -647,6 +712,7 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
         ax: A matplotlib.axes.Axes object to plot the motif on.
     """
     cols = motif_df.columns
+    patches = []  # Drawn as one collection: adding ~600 patches one by one is slow
     max_y = 0
     min_y = 0
     for index, row in motif_df.iterrows():
@@ -667,13 +733,13 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
         for n_height, n in pos_nucleotides:
             match (n):
                 case "A":
-                    _plot_a(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_a(x + 0.05, y, 0.9, n_height, patches)
                 case "T":
-                    _plot_t(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_t(x + 0.05, y, 0.9, n_height, patches)
                 case "C":
-                    _plot_c(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_c(x + 0.05, y, 0.9, n_height, patches)
                 case "G":
-                    _plot_g(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_g(x + 0.05, y, 0.9, n_height, patches)
                 case _:
                     raise KeyError("Illegal nucleotide")
             y += n_height
@@ -683,43 +749,46 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
         for n_height, n in neg_nucleotides:
             match (n):
                 case "A":
-                    _plot_a(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_a(x + 0.05, y, 0.9, n_height, patches)
                 case "T":
-                    _plot_t(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_t(x + 0.05, y, 0.9, n_height, patches)
                 case "C":
-                    _plot_c(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_c(x + 0.05, y, 0.9, n_height, patches)
                 case "G":
-                    _plot_g(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_g(x + 0.05, y, 0.9, n_height, patches)
                 case _:
                     raise KeyError("Illegal nucleotide")
             y += n_height
         min_y = min(min_y, y)
+    collection = PatchCollection(patches, match_original=True)
+    collection.set_linewidth(0)  # As the edgeless patches draw: pixel snapping depends on it
+    ax.add_collection(collection, autolim=False)
     # Set xlim, ylim
     ax.set_xlim([min(motif_df.index) - 0.5, max(motif_df.index) + 0.5])
     ax.set_ylim([1.1 * min_y, 1.1 * max_y])
 
 
-def _plot_a(x, y, width, height, ax) -> None:
+def _plot_a(x, y, width, height, patches) -> None:
     """Plots adenine."""
     dx = width / 4
     dy = height / 6
     # left
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle((x, y), dx, 5 * dy, facecolor="green", aa=False)
     )
     # right
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y), dx, 5 * dy, facecolor="green", aa=False
         )
     )
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + dx, y + 5 * dy), 2 * dx, dy, facecolor="green", aa=False
         )
     )
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [[x, y + 5 * dy], [x + dx, y + 5 * dy], [x + dx, y + 6 * dy]],
             closed=False,
@@ -727,7 +796,7 @@ def _plot_a(x, y, width, height, ax) -> None:
             aa=False,
         )
     )
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [
                 [x + 4 * dx, y + 5 * dy],
@@ -740,55 +809,55 @@ def _plot_a(x, y, width, height, ax) -> None:
         )
     )
     # middle
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + dx, y + 3 * dy), 2 * dx, dy, facecolor="green", aa=False
         )
     )
 
 
-def _plot_t(x, y, width, height, ax) -> None:
+def _plot_t(x, y, width, height, patches) -> None:
     """Plots thyamine."""
     dx = width / 8
     dy = height / 6
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x, y + 5 * dy), 8 * dx, dy, facecolor="red", aa=False
         )
     )
     # middle
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y), 2 * dx, 5 * dy, facecolor="red", aa=False
         )
     )
 
 
-def _plot_c(x, y, width, height, ax) -> None:
+def _plot_c(x, y, width, height, patches) -> None:
     """Plots cytosine."""
     dx = width / 4
     dy = height / 6
     # right bottom lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + dy), dx, dy, facecolor="mediumblue", aa=False
         )
     )
     # right top lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + 4 * dy), dx, dy, facecolor="mediumblue", aa=False
         )
     )
     # left
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x, y + dy), dx, 4 * dy, facecolor="mediumblue", aa=False
         )
     )
     # bottom
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [[x, y + dy], [x + 4 * dx, y + dy], [x + 3 * dx, y], [x + dx, y]],
             closed=False,
@@ -810,7 +879,7 @@ def _plot_c(x, y, width, height, ax) -> None:
     #     aa=False
     # ))
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [
                 [x, y + 5 * dy],
@@ -839,36 +908,36 @@ def _plot_c(x, y, width, height, ax) -> None:
     return
 
 
-def _plot_g(x, y, width, height, ax) -> None:
+def _plot_g(x, y, width, height, patches) -> None:
     """Plots guanine."""
     dx = width / 4
     dy = height / 6
     # right bottom lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + dy), dx, dy, facecolor="orange", aa=False
         )
     )
     # right top lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + 4 * dy), dx, dy, facecolor="orange", aa=False
         )
     )
     # left
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x, y + dy), dx, 4 * dy, facecolor="orange", aa=False
         )
     )
     # G line
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 2 * dx, y + 2 * dy), 2 * dx, dy, facecolor="orange", aa=False
         )
     )
     # bottom
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [[x, y + dy], [x + 4 * dx, y + dy], [x + 3 * dx, y], [x + dx, y]],
             closed=False,
@@ -890,7 +959,7 @@ def _plot_g(x, y, width, height, ax) -> None:
     #     aa=False
     # ))
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [
                 [x, y + 5 * dy],

@@ -5,6 +5,7 @@ import pandas as pd
 import igraph as ig
 import leidenalg as la
 import scipy.sparse
+import scipy.sparse.csgraph
 import sklearn.cluster
 
 import MotifCompendium.utils.config as utils_config
@@ -518,30 +519,12 @@ def cc_clustering(
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
     """
-    N = adjacency_matrix.shape[0]
-    clustering = np.zeros((N,), dtype=int)
-    current_cluster = 1
-    # Iterate through all nodes
-    for current_node in range(N):
-        # If already clustered, continue
-        if clustering[current_node] != 0:
-            continue
-        # Otherwise, create new cluster
-        considering = np.zeros((N,))
-        considering[current_node] = 1
-        found_cc = False
-        # Keep expanding component until it no longer changes
-        while not found_cc:
-            new_considering = (adjacency_matrix @ considering) > 0
-            found_cc = (new_considering == considering).all()
-            considering = new_considering
-        # Assign cluster values
-        clustering += current_cluster * considering
-        # Move to next cluster
-        current_cluster += 1
-    # Return
-    assert (clustering > 0).all()
-    return (clustering - 1)
+    _, components = scipy.sparse.csgraph.connected_components(
+        scipy.sparse.csr_matrix(adjacency_matrix), directed=False
+    )
+    # Number components in order of their lowest-indexed node
+    _, first_idx, inverse = np.unique(components, return_index=True, return_inverse=True)
+    return np.argsort(np.argsort(first_idx))[inverse].astype(int)
 
 
 def densely_cc_clustering(
@@ -585,20 +568,29 @@ def densely_cc_clustering(
     # Cluster
     clustering = np.zeros((N,), dtype=int)
     current_cluster = 1
+    count_dtype = np.result_type(adjacency_matrix.dtype, np.int64)
     for i, current_node in enumerate(node_order):
         # If already clustered, continue
         if clustering[current_node] != 0:
             continue
         # Otherwise, create new cluster
         clustering[current_node] = current_cluster
-        new_cluster_idxs = [current_node]
-        # Check all remaining nodes in a single pass for clustering
-        for consider_node in node_order[i + 1 :]:
-            num_edges = np.sum(adjacency_matrix[consider_node, new_cluster_idxs])
-            # If sufficient edge density, add to cluster
-            if num_edges / len(new_cluster_idxs) >= density:
-                clustering[consider_node] = current_cluster
-                new_cluster_idxs.append(consider_node)
+        cluster_size = 1
+        num_edges = adjacency_matrix[:, current_node].astype(count_dtype)  # Edges of each node into the cluster
+        # Check all remaining nodes in a single pass for clustering: edge counts only change
+        #   when a node joins, so jump straight to the next node with sufficient edge density
+        remaining = node_order[i + 1 :]
+        start = 0
+        while True:
+            sufficient = np.flatnonzero(num_edges[remaining[start:]] / cluster_size >= density)
+            if sufficient.size == 0:
+                break
+            consider_node = remaining[start + sufficient[0]]
+            # Sufficient edge density, add to cluster
+            clustering[consider_node] = current_cluster
+            num_edges += adjacency_matrix[:, consider_node]
+            cluster_size += 1
+            start += sufficient[0] + 1
         # Move to next cluster
         current_cluster += 1
     # Return
@@ -684,8 +676,9 @@ def _initialize_anchors(
     # Pick at random, then use maximin or kmeans++ to pick subsequent anchors
     first = rng.integers(0, N)
     chosen = [first]
+    closest = similarity_matrix[:, first].copy()  # Similarity to the closest chosen anchor
     while len(chosen) < k:
-        dist = 1 - similarity_matrix[:, chosen].max(axis=1)
+        dist = 1 - closest
         dist = np.clip(dist, 0, None)
         dist[np.array(chosen)] = 0
         # If no remaining points: Pick random remaining point
@@ -699,6 +692,7 @@ def _initialize_anchors(
         else:  # kmeans++
             probs = dist**2 / (dist**2).sum()
             chosen.append(int(rng.choice(np.arange(N), p=probs)))
+        np.maximum(closest, similarity_matrix[:, chosen[-1]], out=closest)
     
     # Return: k anchor points
     return np.array(chosen, dtype=int)  # (k,)
@@ -730,6 +724,8 @@ def _initialize_membership(
           representing the cluster that index corresponds to. All elements with the same
           value have been assigned to the same cluster.
         """
+    if k is None:
+        raise ValueError("k (the number of clusters) is required when no init_membership is given.")
     anchors = _initialize_anchors(
         similarity_matrix=similarity_matrix,
         method=method,

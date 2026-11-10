@@ -212,14 +212,12 @@ def load_modisco(
                         for key in list(f[pattern_type][pattern])
                         if "subpattern" in key
                     ]:
-                        seqlets = f[pattern_type][pattern][subpattern]["seqlets"][
-                            score_type
-                        ][()]
-                        # motif_sim = _sequence_importance_from_seqlets(seqlets, ic)
-                        motif_sim = np.mean(seqlets, axis=0)
+                        motif_sim, num_seqlets = _pattern_motif(
+                            f[pattern_type][pattern][subpattern], score_type
+                        )
                         motifs.append(motif_sim)
                         motif_names.append(f"{pattern_posneg}.{pattern}-{subpattern}")
-                        seqlet_counts.append(seqlets.shape[0])
+                        seqlet_counts.append(num_seqlets)
                         posnegs.append(pattern_posneg)
                         avgdist_summits.append(
                             _median_peak_distance(
@@ -230,12 +228,12 @@ def load_modisco(
                         )
                 # Main patterns
                 else:
-                    seqlets = f[pattern_type][pattern]["seqlets"][score_type][()]
-                    # motif_sim = _sequence_importance_from_seqlets(seqlets, ic)
-                    motif_sim = np.mean(seqlets, axis=0)
+                    motif_sim, num_seqlets = _pattern_motif(
+                        f[pattern_type][pattern], score_type
+                    )
                     motifs.append(motif_sim)
                     motif_names.append(f"{pattern_posneg}.{pattern}")
-                    seqlet_counts.append(seqlets.shape[0])
+                    seqlet_counts.append(num_seqlets)
                     posnegs.append(pattern_posneg)
                     avgdist_summits.append(
                         _median_peak_distance(
@@ -360,6 +358,29 @@ def load_pfm(
 #####################
 # PRIVATE FUNCTIONS #
 #####################
+def _pattern_motif(pattern: h5py.Group, score_type: str) -> tuple[np.ndarray, int]:
+    """The motif of a Modisco pattern or subpattern, and its number of seqlets.
+
+    TF-MoDISco stores each (sub)pattern's mean over its seqlets for every track
+      (contrib_scores, hypothetical_contribs, sequence), so the per-seqlet arrays need not
+      be read. The stored mean is cast to the dtype that averaging the seqlets gives
+      (float32), as motifs were before.
+    """
+    seqlets = pattern["seqlets"]
+    mean_dtype = np.mean(np.zeros(1, dtype=seqlets[score_type].dtype)).dtype
+    if score_type in pattern:
+        motif = pattern[score_type][()].astype(mean_dtype)
+    else:
+        # Files that do not store the (sub)pattern mean (e.g. other or older TF-MoDISco
+        #   versions): average the seqlets, as the stored dataset would be
+        motif = np.mean(seqlets[score_type][()], axis=0)
+    if "n_seqlets" in seqlets:
+        num_seqlets = int(seqlets["n_seqlets"][0])
+    else:
+        num_seqlets = seqlets[score_type].shape[0]
+    return motif, num_seqlets
+
+
 def _median_peak_distance(
     seqlets: h5py.Group, motif_sim: np.ndarray, modisco_region_width: int
 ) -> float:
@@ -481,9 +502,12 @@ def _load_meme_file_meme_format(
             if (not active_pfm) or (looking_for_motif_info and x.startswith("MOTIF")):
                 if x.startswith("MOTIF"):
                     active_pfm = True
-                    current_pfm_name = x.split()[
-                        -1
-                    ]  # MEME ALLOWS FOR ALTERNATE NAMES IN [2]
+                    # MOTIF identifier [alternate name]: the alternate name if it extends
+                    #   the identifier, else identifier.alternate (identifier alone if none)
+                    motif_tokens = x.split()
+                    current_pfm_name = motif_tokens[-1]
+                    if len(motif_tokens) > 2 and not motif_tokens[-1].startswith(motif_tokens[1]):
+                        current_pfm_name = f"{motif_tokens[1]}.{motif_tokens[-1]}"
                     looking_for_motif_info = True
             else:
                 if looking_for_motif_info:
