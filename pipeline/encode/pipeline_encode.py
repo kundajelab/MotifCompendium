@@ -1348,23 +1348,26 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
     """Each motif's category (DirectTypeArgs.category_types): from its atlas, direct type, filter flag (flag_col) and
     cluster of the level (name_col; filtered_names: those of the level's filtered clusters). The motif index's
     category (export_crosscluster_constituents(): the crossclusters), or the encodecluster level's."""
+    # Unvalidated: a cluster named name_unknown. As strings: a level whose kept rows have no cluster name (all NaN,
+    # read back from its TSV as float) has no .str
+    unvalidated = motif_index_df[name_col].astype("string").str.contains(MetadataCols.name_unknown, na=False).to_numpy()
     return np.select(
         [
             # TF Atlas: Direct
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & (motif_index_df[DirectTypeArgs.direct_type_col].isin(DirectTypeArgs.direct_types[:4]))
              & (motif_index_df[flag_col] == False)
-             & (~motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (~unvalidated)),
             # TF Atlas: Indirect
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & (~motif_index_df[DirectTypeArgs.direct_type_col].isin(DirectTypeArgs.direct_types[:4]))
              & (motif_index_df[flag_col] == False)
-             & (~motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (~unvalidated)),
             # TF Atlas: Unvalidated
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & (~motif_index_df[DirectTypeArgs.direct_type_col].isin(DirectTypeArgs.direct_types[:4]))
              & (motif_index_df[flag_col] == False)
-             & (motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (unvalidated)),
             # TF Atlas: Non-canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & ((motif_index_df[flag_col] == True)
@@ -1373,11 +1376,11 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
             # Chromatin Atlas: Canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.chromatlas_id)
              & (motif_index_df[flag_col] == False)
-             & (~motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (~unvalidated)),
             # TF Atlas: Unvalidated
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.chromatlas_id)
              & (motif_index_df[flag_col] == False)
-             & (motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (unvalidated)),
             # Chromatin Atlas: Non-canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.chromatlas_id)
              & ((motif_index_df[flag_col] == True)
@@ -1386,11 +1389,11 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
             # ProCap Atlas: Canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.procapatlas_id)
              & (motif_index_df[flag_col] == False)
-             & (~motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (~unvalidated)),
             # ProCap Atlas: Unvalidated
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.procapatlas_id)
              & (motif_index_df[flag_col] == False)
-             & (motif_index_df[name_col].str.contains(MetadataCols.name_unknown, na=False))),
+             & (unvalidated)),
             # ProCap Atlas: Non-canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.procapatlas_id)
              & ((motif_index_df[flag_col] == True)
