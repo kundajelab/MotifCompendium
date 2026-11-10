@@ -2813,6 +2813,7 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_trimming=0,
+                keep_other_rounds=True,  # rounds 1, 2 of the call above kept
             )
 
             # Annotate human-readable name: TF family
@@ -3051,6 +3052,7 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_trimming=0,
+                keep_other_rounds=True,  # rounds 1, 2 of the call above kept
             )
             
             # Annotate human-readable name: TF

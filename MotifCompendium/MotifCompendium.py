@@ -2583,6 +2583,7 @@ class MotifCompendium:
         logo_trimming: bool | float | int | None = None,
         logo_length: int | None = None,
         utf8_images: dict | None = None,
+        keep_other_rounds: bool = False,
     ) -> None:
         """
         Assign labels to motifs based on an external set of labeled motifs.
@@ -2645,6 +2646,11 @@ class MotifCompendium:
               - f"{save_col_prefix}_alignment_h{i}": Alignment of the matched motif
               - f"{save_col_prefix}_alignment_rc{i}": Whether the matched motif is reverse complemented
               - f"{save_col_prefix}_logo (fwd){i}": Forward logo of the matched motif
+            keep_other_rounds: Whether to keep the columns and logos of match rounds beyond the ones this
+              call saves (from an earlier call with more rounds and the same save_col_prefix). If False
+              (default), they are deleted, so a rerun with fewer rounds leaves none behind; if True, they
+              stay, e.g. to redo round 0 alone (max_submotifs = 1, another min_score) after a composite
+              match.
         """
         # Check arguments
         if logo_trimming is None:  # Default: zero positions trimmed, unless a length is given
@@ -2842,9 +2848,10 @@ class MotifCompendium:
             if ic_scale:
                 utils_config.set_ic_scale(True)
 
-        # Drop columns left by an earlier call that kept more rounds
+        # Drop columns left by an earlier call that kept more rounds (unless keep_other_rounds: this call
+        # only updates its own rounds, e.g. round 0 again after a call with more rounds)
         i = len(match_scores)
-        while f"{save_col_prefix}_score{i}" in self.metadata.columns:
+        while not keep_other_rounds and f"{save_col_prefix}_score{i}" in self.metadata.columns:
             self.delete_columns([c for c in (f"{save_col_prefix}_{x}{i}" for x in ("score", "name", "alignment_h", "alignment_rc")) if c in self.metadata.columns])
             if f"{save_col_prefix}_logo{i}" in self.images():
                 self.delete_images(f"{save_col_prefix}_logo{i}")
