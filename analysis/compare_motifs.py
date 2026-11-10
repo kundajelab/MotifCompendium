@@ -17,7 +17,8 @@ Outputs (--output-dir):
   mc_figure_<set>.tsv        their counts: panel (left: sets_in_<set>, right: <set>_in_sets), set (the motifs
                              counted), against (the set of their best matches), bin, count, fraction
   mc_figure_stacked.{svg,png}
-                             the four stacked, one row per ENCODE set, on a 3:5 (width:height) canvas
+                             the four stacked, one row per ENCODE set, on a 4:5 (width:height) page-sized canvas,
+                             with the final compendium's motifs by model (a Venn diagram) and the two legends
   mc_summary_matched.tsv     per ENCODE set, the fraction of each database's motifs (and of all databases in one)
                              with a match > 0.75 in it, and their mean over the databases
 """
@@ -64,6 +65,7 @@ REFERENCES = [  # (name, argument)
     ("CAP-SELEX\nTaipale-2025", "ref_capselex"),
 ]
 ALL_NAME = "ALL"
+VENN_SOURCES = [("TF", "BPNet"), ("Chrom", "ChromBPNet"), ("ProCap", "ProCapNet")]  # the final compendium's atlas
 
 
 def flat(name: str) -> str:
@@ -158,7 +160,9 @@ def set_plot_style(font_path: str) -> None:
     mpl.rcParams["svg.fonttype"] = "none"
     if os.path.exists(font_path):
         fm.fontManager.addfont(font_path)
-        plt.rcParams["font.family"] = fm.FontProperties(fname=font_path).get_name()
+        name = fm.FontProperties(fname=font_path).get_name()
+        plt.rcParams["font.family"] = name
+        plt.rcParams["font.sans-serif"] = [name]  # generic sans (e.g. logomaker's letters) as well
     else:
         logging.warning(f"Font not found, matplotlib's default used: {font_path}")
     plt.rcParams["font.size"] = 14
@@ -201,19 +205,48 @@ def plot_panel(ax, counts: pd.DataFrame, n_motifs: pd.Series, cmap) -> None:
         handle.set_linewidth(1)
 
 
-def plot_stacked(rows: list, cmaps: tuple, path_stem: str, width: float = 12.0) -> None:
-    """The per-set figures stacked: one row per ENCODE set (rows: dicts of name, counts_j, n_j, counts_i, n_i, as
-    plot_panel's), left / right as in mc_figure_<set>, on a width x 5/3 width canvas (3:5, kept: no tight crop).
+def draw_venn3(ax, counts: dict, labels: list, title: str, fontsize: float) -> None:
+    """Three overlapping circles (not to scale), each region's count; counts: frozenset of set indices -> count."""
+    from matplotlib.patches import Circle
+    centers, radius = [(-0.5, 0.29), (0.5, 0.29), (0.0, -0.58)], 0.85
+    for x, y in centers:
+        ax.add_patch(Circle((x, y), radius, facecolor="none", edgecolor="black", linewidth=0.8))
+    positions = {(0,): (-0.92, 0.55), (1,): (0.92, 0.55), (2,): (0.0, -1.05), (0, 1): (0.0, 0.68),
+                 (0, 2): (-0.55, -0.35), (1, 2): (0.55, -0.35), (0, 1, 2): (0.0, 0.0)}
+    for key, (x, y) in positions.items():
+        ax.text(x, y, f"{counts.get(frozenset(key), 0):,}", ha="center", va="center", fontsize=fontsize)
+    ax.text(-0.85, 1.2, labels[0], ha="center", va="bottom", fontsize=fontsize)
+    ax.text(0.85, 1.2, labels[1], ha="center", va="bottom", fontsize=fontsize)
+    ax.text(0.0, -1.5, labels[2], ha="center", va="top", fontsize=fontsize)
+    ax.set_title(title, fontsize=fontsize + 0.5)
+    ax.set_xlim(-1.55, 1.55)
+    ax.set_ylim(-1.75, 1.55)
+    ax.set_aspect("equal")
+    ax.axis("off")
 
-    Tight: the sets' names under the bottom row only (every row has the same sets); the left column's totals (the
-    sets' sizes, the same in every row) above its top row; the right column's (the row set's size) in the row label;
-    one legend; counts inside the segments tall enough for them."""
-    from matplotlib.legend_handler import HandlerTuple
-    count_size = 7.5
-    fig, axes = plt.subplots(len(rows), 2, figsize=(width, width * 5 / 3), sharex="col", sharey=True,
-                             layout="constrained")
-    fig.get_layout_engine().set(h_pad=0.02, w_pad=0.04, hspace=0.015, wspace=0.02)
-    num_bins = len(BIN_LABELS)
+
+def plot_stacked(rows: list, cmaps: tuple, venn: dict, path_stem: str, width: float = 8.0) -> None:
+    """The per-set figures stacked: one row per ENCODE set (rows: dicts of name, counts_j, n_j, counts_i, n_i, as
+    plot_panel's), left / right as in mc_figure_<set>, on a width x 5/4 width canvas (4:5, kept: no tight crop), its
+    fonts readable at that size (a page). A third column: the final compendium's motifs by model (venn: labels,
+    counts, title; three circles), the left column's legend (red), the right column's (green).
+
+    Tight: the sets' names under the bottom row only (every row has the same sets); each column's totals above its
+    top row (left: the sets' sizes, the same in every row; right: the row set's size, also in the row label); counts
+    inside the segments tall enough for them."""
+    count_size, tick_size, label_size = 5.5, 6.5, 7.0
+    num_rows, num_bins = len(rows), len(BIN_LABELS)
+    fig = plt.figure(figsize=(width, width * 5 / 4), layout="constrained")
+    fig.get_layout_engine().set(h_pad=0.02, w_pad=0.02, hspace=0.02, wspace=0.02)
+    grid = fig.add_gridspec(num_rows, 3, width_ratios=[1, 1, 0.5])
+    axes = np.empty((num_rows, 2), dtype=object)
+    for r in range(num_rows):
+        for c in range(2):
+            axes[r, c] = fig.add_subplot(grid[r, c], sharex=axes[0, c] if r else None,
+                                         sharey=axes[0, 0] if (r or c) else None)
+    side = [fig.add_subplot(grid[r, 2]) for r in range(num_rows)]
+
+    segments = []  # (axes, x, bottom, height, count)
     for r, row in enumerate(rows):
         for c, (counts, n_motifs) in enumerate([(row["counts_j"], row["n_j"]), (row["counts_i"], row["n_i"])]):
             ax = axes[r, c]
@@ -223,40 +256,45 @@ def plot_stacked(rows: list, cmaps: tuple, path_stem: str, width: float = 12.0) 
             for k in range(num_bins):
                 values = norm.iloc[k].to_numpy(dtype=float)
                 ax.bar(x, values, bottom=bottom, width=0.8, color=cmaps[c](k / (num_bins - 1)), edgecolor="black",
-                       linewidth=0.5)
-                row.setdefault("segments", []).append((c, x, bottom.copy(), values, counts.iloc[k].to_numpy()))
+                       linewidth=0.4)
+                segments += [(ax, i, bottom[i], values[i], counts.iloc[k, i]) for i in range(len(x))]
                 bottom += values
             ax.set_ylim([0, 1])
             ax.set_xlim([-0.6, counts.shape[1] - 0.4])
             ax.yaxis.set_major_formatter(FuncFormatter(abs_percent_formatter))
-            ax.tick_params(labelsize=10)
-            ax.spines["top"].set_visible(False)
-            ax.spines["right"].set_visible(False)
+            ax.tick_params(labelsize=tick_size, length=2, width=0.6,
+                           labelbottom=(r == num_rows - 1), labelleft=(c == 0))
+            for spine in ("top", "right"):
+                ax.spines[spine].set_visible(False)
+            for spine in ("left", "bottom"):
+                ax.spines[spine].set_linewidth(0.6)
         n_row = int(row["n_i"].iloc[0])
-        axes[r, 0].set_ylabel(f"{flat(row['name'])} ({n_row:,} motifs)\n% motifs matched", fontsize=11)
+        axes[r, 0].set_ylabel(f"{flat(row['name'])} ({n_row:,})\n% motifs matched", fontsize=label_size)
     for c in range(2):
         axes[-1, c].set_xticks(np.arange(rows[0]["counts_j"].shape[1]))
-        axes[-1, c].set_xticklabels(rows[0]["counts_j"].columns, rotation=90, fontsize=10)
-    axes[0, 0].set_title("Each set's motifs: best match in the row set", fontsize=12, pad=16)
-    axes[0, 1].set_title("Row set's motifs: best match in each set", fontsize=12, pad=16)
-    for i, n in enumerate(rows[0]["n_j"]):  # the sets' sizes, as in every row
-        axes[0, 0].text(i, 1.01, f"{int(n):,}", ha="center", va="bottom", fontsize=count_size, clip_on=False)
-    handles = [tuple(mpatches.Patch(facecolor=cmaps[c](k / (num_bins - 1)), edgecolor="black", linewidth=0.5)
-                     for c in range(2)) for k in range(num_bins)]
-    fig.legend(handles, BIN_LABELS, handler_map={tuple: HandlerTuple(ndivide=None, pad=0.3)}, title="Motif similarity",
-               loc="outside lower center", ncol=num_bins, frameon=False, fontsize=10, title_fontsize=11,
-               handlelength=3.0)
+        axes[-1, c].set_xticklabels(rows[0]["counts_j"].columns, rotation=90, fontsize=tick_size)
+        axes[0, c].set_title("Total motifs in set:", loc="left", fontsize=label_size, pad=10)
+        totals = rows[0]["n_j"] if c == 0 else rows[0]["n_i"]  # the top row's: each set's size; its own size
+        for i, n in enumerate(totals):
+            axes[0, c].text(i, 1.015, f"{int(n):,}", ha="center", va="bottom", fontsize=count_size, clip_on=False)
+
+    # Side column: the models' Venn diagram, the two legends
+    draw_venn3(side[0], venn["counts"], venn["labels"], venn["title"], fontsize=tick_size)
+    for s, c in ((1, 0), (2, 1)):
+        handles = [mpatches.Patch(facecolor=cmaps[c](k / (num_bins - 1)), edgecolor="black", linewidth=0.4)
+                   for k in range(num_bins)]
+        side[s].legend(handles, BIN_LABELS, title="Motif similarity:", loc="center left", frameon=False,
+                       fontsize=tick_size, title_fontsize=label_size, alignment="left")
+        side[s].axis("off")
+    for s in side[3:]:
+        s.axis("off")
+
     # Counts where they fit (1.25 x the text's height, the axes laid out)
     fig.canvas.draw()
     text_in = count_size / 72 * 1.25
-    for r, row in enumerate(rows):
-        for c, x, bottom, values, counts in row.pop("segments"):
-            ax = axes[r, c]
-            ax_h_in = ax.get_window_extent().height / fig.dpi
-            for i in range(len(x)):
-                if values[i] * ax_h_in >= text_in:
-                    ax.text(x[i], bottom[i] + values[i] / 2, str(int(counts[i])), ha="center", va="center",
-                            fontsize=count_size)
+    for ax, x, bottom, value, count in segments:
+        if value * ax.get_window_extent().height / fig.dpi >= text_in:
+            ax.text(x, bottom + value / 2, str(int(count)), ha="center", va="center", fontsize=count_size)
     for fmt in ("svg", "png"):
         fig.savefig(f"{path_stem}.{fmt}", format=fmt, dpi=300, transparent=True)
         logging.info(f"Saved {path_stem}.{fmt}")
@@ -373,8 +411,13 @@ def main() -> None:
                    counts_long(counts_i, n_i, f"{tag}_in_sets", name_i)]).to_csv(f"{stem}.tsv", sep="\t", index=False)
         logging.info(f"Saved {stem}.tsv")
 
-    # The four stacked, in a 3:5 frame
-    plot_stacked(stacked, (red_cmap, green_cmap), os.path.join(args.output_dir, "mc_figure_stacked"))
+    # The four stacked, in a 4:5 frame, with the final compendium's motifs by model
+    index = {atlas: i for i, (atlas, _) in enumerate(VENN_SOURCES)}
+    sources = mc_encode.metadata["atlas"].astype(str).str.split(",").map(
+        lambda atlases: frozenset(index[a] for a in atlases if a in index))
+    venn = {"counts": sources.value_counts().to_dict(), "labels": [label for _, label in VENN_SOURCES],
+            "title": f"{flat(encode_name)}\n({len(mc_encode):,} motifs)"}
+    plot_stacked(stacked, (red_cmap, green_cmap), venn, os.path.join(args.output_dir, "mc_figure_stacked"))
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 import pandas as pd
 
+DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf"
 CHROM_IDS = "/oak/stanford/groups/akundaje/cmyun/sherlock/ids/chromatlas/finemo/finemo_summary.txt"  # col 11: counts bigWig
 TF_BIGWIG = "/oak/stanford/groups/akundaje/vir/tfatlas/shap/release_run_1/meanshap/{encid}/counts_mean_shap_scores.bw"
 PROCAP_BIGWIG = "/oak/stanford/groups/akundaje/ayhe/procap-atlas/attributions/bpnet/bigwigs/{encid}_count.bigWig"
@@ -605,7 +606,15 @@ def cmd_plots(args):
     matplotlib.use("Agg")
     matplotlib.rcParams["pdf.fonttype"] = 42
     matplotlib.rcParams["ps.fonttype"] = 42
+    import matplotlib.font_manager as fm
     import matplotlib.pyplot as plt
+    if os.path.exists(args.font_path):
+        fm.fontManager.addfont(args.font_path)
+        name = fm.FontProperties(fname=args.font_path).get_name()
+        plt.rcParams["font.family"] = name
+        plt.rcParams["font.sans-serif"] = [name]
+    else:
+        print(f"Font not found, matplotlib's default used: {args.font_path}")
     stats = pd.read_csv(f"{args.out_dir}/metrics/hits_metrics_per_experiment.tsv", sep="\t")
     pooled = {g: dict(np.load(f"{args.out_dir}/metrics/hits_metrics_pooled_{g}.npz")) for g in ASSAYS + ["combined"]
               if os.path.exists(f"{args.out_dir}/metrics/hits_metrics_pooled_{g}.npz")}
@@ -629,6 +638,7 @@ def main():
     parser.add_argument("--processes", type=int, default=16)
     parser.add_argument("--overwrite", action="store_true", help="tables: rebuild the experiments already done.")
     parser.add_argument("--limit", type=int, default=0, help="tables: the first N experiments per assay (test); validate: N per assay.")
+    parser.add_argument("--font-path", default=DEFAULT_FONT, help="plots: the figures' font (Arial).")
     parser.add_argument("--contribution", default="abs", choices=["abs", "signed"], help="plots: |SHAP| sums, or vir's signed ones.")
     args = parser.parse_args()
     args.motif_index = args.motif_index or f"{args.run_dir}/encode/metadata/motifcompendium_encode_motif_index.tsv"

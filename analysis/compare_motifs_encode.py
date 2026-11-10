@@ -163,7 +163,9 @@ def set_plot_style(font_path: str) -> None:
     mpl.rcParams["svg.fonttype"] = "none"
     if os.path.exists(font_path):
         fm.fontManager.addfont(font_path)
-        plt.rcParams["font.family"] = fm.FontProperties(fname=font_path).get_name()
+        name = fm.FontProperties(fname=font_path).get_name()
+        plt.rcParams["font.family"] = name
+        plt.rcParams["font.sans-serif"] = [name]  # generic sans (e.g. logomaker's letters) as well
     else:
         logging.warning(f"Font not found, matplotlib's default used: {font_path}")
     plt.rcParams["font.size"] = 14
