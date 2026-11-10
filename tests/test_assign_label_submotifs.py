@@ -138,6 +138,38 @@ def test_invalid_max_submotifs():
         raise AssertionError(f"max_submotifs={bad!r} was accepted")
 
 
+def _label_kw(mc, refs, max_submotifs, min_score=0.5, **kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mc.assign_label_from_motifs(reference_motifs=refs, labels=NAMES, min_score=min_score,
+                                    max_submotifs=max_submotifs, save_images=False, **kwargs)
+    return sorted(int(c[len("match_name"):]) for c in mc.metadata.columns if c.startswith("match_name"))
+
+
+def test_rerun_with_fewer_rounds_drops_the_rest():
+    # e5f880e: a rerun with fewer rounds leaves no columns of the earlier call's extra rounds
+    refs = _references()
+    mc = _compendium(refs, LAYOUTS)
+    assert _label_kw(mc, refs, 3) == [0, 1, 2]
+    assert _label_kw(mc, refs, 1) == [0]
+    assert not any(c.startswith("match_") and c.endswith(("1", "2")) for c in mc.metadata.columns)
+
+
+def test_rerun_keep_other_rounds_redoes_round_zero_only():
+    # The TF atlas's repeat call: round 0 again (min_score 0: every motif named), rounds 1, 2 of the first call kept
+    refs = _references()
+    mc = _compendium(refs, LAYOUTS)
+    _label_kw(mc, refs, 3)
+    first = mc.metadata.copy()
+    assert _label_kw(mc, refs, 1, min_score=0, keep_other_rounds=True) == [0, 1, 2]
+    for col in ("match_name1", "match_score1", "match_name2", "match_score2"):
+        assert first[col].equals(mc.metadata[col]), col
+    fresh = _compendium(refs, LAYOUTS)
+    _label_kw(fresh, refs, 1, min_score=0)
+    for col in ("match_name0", "match_score0"):
+        assert fresh.metadata[col].equals(mc.metadata[col]), col
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
