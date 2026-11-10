@@ -117,3 +117,39 @@ in other projects (modisco-paper, chromatlas, …) use the same API. Options:
   labeling, clustering with the same algorithm, composites);
 - CPU and GPU (TITAN V).
 - The env is `motifcompendium-v1` (a clone of motifcompendium-gpu plus numba, pooch, pytest, openpyxl).
+
+## Status (2026-11-10)
+Phase 1 is done in 4 commits on top of this plan (dcd11a0, cd33fcb, 09e1916, 37daf3b), using the defaults above.
+Also, per the user, assign-label never deletes earlier rounds: `keep_other_rounds=True`, as on next_version da4a6ec.
+
+Verification (env `motifcompendium-v1`):
+- **pytest:** 46 passed, 4 skipped (v1's tests, the ported composite suite, 17 per-round tests). The 4 skips
+  are optional comparisons with historical composite.py versions. Run with those versions, the port gives
+  the same counts as next_version itself (e.g. 563/600, 264/320), because composite's intended changes
+  since those versions (e.g. the whole-chain ZNF "rev") already differ from them on next_version.
+- **Tutorial workflow vs v1point1:** v1point1 fails 6 steps (filtering import, add_motif_strings, k_medoids,
+  cluster_averages with quality stats, annotate_from_pfm_file); the port runs all of them. Everything else
+  is identical (motifs, similarities, alignments, averages, quality, exports) except the intended fixes:
+  - avgdist_summit (RC-aware);
+  - symmetricness (was all 1);
+  - spectral clustering (seeded);
+  - the MEME strands line;
+  - ~1% of composite labels (min_monomeric_match_score now applies);
+  - 1-ulp float32 similarity differences in a few entries (numba vs numpy summation).
+- **CPU vs GPU (TITAN V):** identical on the tutorial workflow.
+- **vs next_version** (by area, same inputs): similarities identical; clustering memberships identical for
+  the algorithms both have; per-round labeling identical in 13 configurations; composite bit-identical
+  (400 random cases and the 320 oracle-test cases).
+- **Speed:** CPU similarity 1000x1000: 37 s -> 1.5 s (numba -> numpy); GPU 3000x3000 OOM -> 0.3 s;
+  fast logos ~5x; clustered export ~7x.
+
+Behaviour changes in v1's own defaults (bug fixes) worth reviewing:
+- `min_monomeric_match_score` (default 0.6) now has an effect: 30/120 default composite labels change on
+  ENCODE CWMs vs JASPAR/HOCOMOCO.
+- Spectral clustering is seeded (seed=100).
+- avgdist_summit changes by up to 17 bp.
+
+Open:
+- D11 (clients) needs a decision.
+- v1's tutorials and docs still call removed v1 APIs (`utils.analysis`, `assign_label_*`); the README is unchanged.
+- numba is no longer a dependency.
