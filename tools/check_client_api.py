@@ -387,8 +387,11 @@ class Checker:
         return f"[signature: ({', '.join(out)})]"
 
     def _notes(self, node, key, label, passed):
+        # A trigger passed as a literal False/None (e.g. compute_quality_stats=False) is off
+        off = {k.arg for k in node.keywords
+               if isinstance(k.value, ast.Constant) and k.value.value in (False, None)}
         for silencers, triggers, msg in NOTES.get(key, []):
-            if triggers is not None and not (passed & set(triggers)):
+            if triggers is not None and not ((passed - off) & set(triggers)):
                 continue
             if passed & set(silencers):
                 continue
