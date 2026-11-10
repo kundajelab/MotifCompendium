@@ -166,9 +166,16 @@ class VisualizeArgs:
             ]
         ])
     html_table_cols_quality: List[str] = field(default_factory=lambda: [
-        "best_match_similarity", "best_match_cluster",
-        "highest_external_similarity", "highest_external_similarity_motif", "highest_external_similarity_cluster",
-        "lowest_internal_similarity", "lowest_internal_similarity_motif1", "lowest_internal_similarity_motif2"
+        # cluster_averages(compute_quality_stats=True): metadata columns and logos (images)
+        "max_external_centroid-centroid_similarity_score",
+        "max_external_centroid-centroid_similarity_cluster",
+        "max_external_centroid-centroid_similarity_motif",
+        "max_external_motif-motif_similarity_score",
+        "max_external_motif-motif_similarity_motif2",
+        "max_external_motif-motif_similarity_motif2_cluster",
+        "min_internal_motif-motif_similarity_score",
+        "min_internal_motif-motif_similarity_motif1",
+        "min_internal_motif-motif_similarity_motif2",
     ])
 
     # HTML table columns per table (automatically filled in)

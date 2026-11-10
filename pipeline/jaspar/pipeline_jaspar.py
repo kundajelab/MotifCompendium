@@ -717,8 +717,6 @@ if __name__ == "__main__":
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
-                    summit_distance="median",
-                    match_seqlet_dtype=True,
                 )
                 mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
@@ -772,7 +770,6 @@ if __name__ == "__main__":
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
         if args.verbose:
@@ -869,7 +866,6 @@ if __name__ == "__main__":
     mc[FilterArgs.filter_flag_col] = False
     filtering.calculate_filters(
         mc=mc,
-        ic_scale=False,
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
@@ -877,7 +873,6 @@ if __name__ == "__main__":
     # Calculate filters: No scaling, trim zeros
     filtering.calculate_filters(
         mc=mc,
-        ic_scale=False,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
     )
@@ -939,7 +934,6 @@ if __name__ == "__main__":
             pfm_dict={os.path.splitext(os.path.basename(args.jaspar_core))[0]: args.jaspar_core},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.jaspar_unvalid.endswith(".mc"):
@@ -949,7 +943,6 @@ if __name__ == "__main__":
             pfm_dict={os.path.splitext(os.path.basename(args.jaspar_unvalid))[0]: args.jaspar_unvalid},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref.endswith(".mc"):
@@ -959,7 +952,6 @@ if __name__ == "__main__":
             pfm_dict={os.path.splitext(os.path.basename(args.ref))[0]: args.ref},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
@@ -969,7 +961,6 @@ if __name__ == "__main__":
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
 
@@ -986,7 +977,6 @@ if __name__ == "__main__":
     mc_jaspar = MotifCompendium.combine(
         [mc_jaspar_core, mc_jaspar_unvalid],
         safe=args.safe,
-        source_col=None,
     )
     mc_jaspar["source_compendium"] = ['JASPAR_CORE'] * len(mc_jaspar_core) + ['JASPAR_UNVALID'] * len(mc_jaspar_unvalid)
 
@@ -1017,7 +1007,6 @@ if __name__ == "__main__":
                 mc_i,
                 mc_jaspar_i,
                 save_col_prefix=ReferenceMatchCols.ref_jaspar_select_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
@@ -1083,7 +1072,6 @@ if __name__ == "__main__":
     mc_ref_invitro_jaspar = MotifCompendium.combine(
         [mc_jaspar, mc_ref_invitro],
         safe=args.safe,
-        source_col=None,
     )
     mc_ref_invitro_jaspar["source_compendium"] = ['JASP'] * len(mc_jaspar) + ['Reference-invitro'] * len(mc_ref_invitro)
 
@@ -1115,7 +1103,6 @@ if __name__ == "__main__":
                     mc_filtered_i,
                     mc_ref_i,
                     save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-                    method="per_round",
                     min_match_similarity=MotifMatchArgs.min_composite_score,
                     max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                     label_unsigned=True,
@@ -1162,7 +1149,6 @@ if __name__ == "__main__":
         mc_filtered,
         mc_ref,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -1193,7 +1179,7 @@ if __name__ == "__main__":
     # Combine the per-target in vitro matches collected above. Targets are not contiguous
     # in `mc_filtered`, so concatenating the per-target slices is NOT the same row order as
     # filtering `mc_filtered` once; the per-target order is the one used downstream.
-    mc_invitro = MotifCompendium.combine(mc_invitro_is, safe=args.safe, source_col=None)
+    mc_invitro = MotifCompendium.combine(mc_invitro_is, safe=args.safe)
     del mc_invitro_is
     # Non-in vitro: every candidate that is not in vitro. The candidate pool already
     # encodes the min_seqlets / min_hits criteria, so nothing further is excluded here.
@@ -1245,7 +1231,6 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
         
@@ -1265,7 +1250,6 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
         
@@ -1285,7 +1269,6 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
         
@@ -1304,7 +1287,6 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
 
@@ -1322,8 +1304,6 @@ if __name__ == "__main__":
         clustering=MetadataCols.cluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -1331,8 +1311,6 @@ if __name__ == "__main__":
         clustering=MetadataCols.cluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -1367,7 +1345,6 @@ if __name__ == "__main__":
             mc_cluster_invitro_i,
             mc_ref_i,
             save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-            method="per_round",
             min_match_similarity=MotifMatchArgs.min_composite_score,
             max_composite_size=MotifMatchArgs.max_submotifs_jasp,
             label_unsigned=True,
@@ -1381,7 +1358,6 @@ if __name__ == "__main__":
                 mc_cluster_invitro_i,
                 mc_jaspar_core_i,
                 save_col_prefix=ReferenceMatchCols.ref_jaspar_core_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
@@ -1395,7 +1371,6 @@ if __name__ == "__main__":
                 mc_cluster_invitro_i,
                 mc_jaspar_unvalid_i,
                 save_col_prefix=ReferenceMatchCols.ref_jaspar_unvalid_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
@@ -1409,7 +1384,6 @@ if __name__ == "__main__":
                 mc_cluster_invitro_i,
                 mc_jaspar_family_i,
                 save_col_prefix=ReferenceMatchCols.ref_invitro_other_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
@@ -1457,7 +1431,6 @@ if __name__ == "__main__":
             mc_cluster_noninvitro,
             mc_ref_invitro,
             save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-            method="per_round",
             min_match_similarity=MotifMatchArgs.min_composite_score,
             max_composite_size=MotifMatchArgs.max_submotifs_jasp,
             label_unsigned=True,
@@ -1469,7 +1442,6 @@ if __name__ == "__main__":
         mc_cluster_noninvitro,
         mc_jaspar,
         save_col_prefix=ReferenceMatchCols.ref_jaspar_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs_jasp,
         label_unsigned=True,
@@ -1554,7 +1526,6 @@ if __name__ == "__main__":
     mc_cluster = MotifCompendium.combine(
         [mc_cluster_invitro, mc_cluster_noninvitro],
         safe=args.safe,
-        source_col=None,
     )
 
 
@@ -1579,7 +1550,6 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=MetadataCols.metacluster_col,
-            cluster_on_reference="medoid",
             save_name=MetadataCols.metacluster_col,
         )
         
@@ -1599,7 +1569,6 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=MetadataCols.metacluster_col,
-            cluster_on_reference="medoid",
             save_name=MetadataCols.metacluster_col,
         )
         
@@ -1617,8 +1586,6 @@ if __name__ == "__main__":
         clustering=MetadataCols.metacluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
     
@@ -1628,7 +1595,6 @@ if __name__ == "__main__":
         mc_metacluster_invitro,
         mc_jaspar,
         save_col_prefix=ReferenceMatchCols.ref_jaspar_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs_jasp,
         label_unsigned=True,
@@ -1760,8 +1726,6 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -1801,8 +1765,6 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 

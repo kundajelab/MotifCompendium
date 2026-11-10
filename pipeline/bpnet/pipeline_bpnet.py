@@ -326,8 +326,7 @@ def assign_direct_composite(
         match_motif,
         alignment_rc,
         alignment_h,
-        clip_to_motif_sign=True,
-    )[0]
+    )
     # Remove motifs with no match
     my_motifs[~match_mask] = 0
     # Save match information
@@ -375,8 +374,7 @@ def assign_direct_composite(
                     match_motif,
                     alignment_rc,
                     alignment_h,
-                    clip_to_motif_sign=True,
-                )[0]
+                )
                 # Remove motifs with no match
                 my_motifs[~match_mask] = 0
                 # Save match information
@@ -1109,8 +1107,6 @@ def run_tf_sequential(args):
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
-                    summit_distance="median",
-                    match_seqlet_dtype=True,
                 )
                 # v1's summit-distance column is avgdist_summit: this pipeline's (next_version's) name
                 mc.rename_columns({"avgdist_summit": MetadataCols.avgdist_summit_col})
@@ -1169,7 +1165,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
         if args.verbose:
@@ -1424,7 +1419,6 @@ def run_tf_sequential(args):
     filtering.calculate_filters(
         mc=mc,
         metric_list=MotifFilterArgs.motif_metrics,
-        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -1432,7 +1426,6 @@ def run_tf_sequential(args):
     filtering.calculate_filters(
         mc=mc,
         metric_list=['posneg_inverted', 'truncated'],
-        ic_scale=False,
         trim_importance=0,
     )
 
@@ -1468,7 +1461,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
@@ -1478,7 +1470,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_znf_b1h.endswith(".mc"):
@@ -1488,7 +1479,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_znf_b1h))[0]: args.ref_znf_b1h},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_direct:
@@ -1499,7 +1489,6 @@ def run_tf_sequential(args):
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
                 prefix_names=True,
-                add_posneg=True,
                 file_col="source",
             )
     else:
@@ -1618,7 +1607,6 @@ def run_tf_sequential(args):
         reference_mc=mc_ref_qc,
         reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -1681,7 +1669,6 @@ def run_tf_sequential(args):
         reference_mc=mc_ref_qc_nonznf,
         reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.nonznf_ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_single_score, # MotifMatchArgs.min_composite_score
         max_composite_size=1, # MotifMatchArgs.max_submotifs
         label_unsigned=True,
@@ -1800,7 +1787,6 @@ def run_tf_sequential(args):
                 reference_mc=mc_ref_alpha_i,
                 reference_label_col=MetadataCols.name_col,
                 save_col_prefix=ReferenceMatchCols.direct_ref_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
@@ -1925,7 +1911,6 @@ def run_tf_sequential(args):
                 reference_mc=mc_ref_beta_nzf_i,
                 reference_label_col=MetadataCols.name_col,
                 save_col_prefix=ReferenceMatchCols.direct_ref_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
@@ -2339,7 +2324,6 @@ def run_tf_sequential(args):
                 similarity_threshold=ClusterArgs.cluster_sim_threshold,
                 cluster_within_on=(ClusterArgs.direct_cluster_within, cluster_direct_cluster_col),
                 cluster_on_weight=ClusterArgs.average_weight_col,
-                cluster_on_reference="medoid",
                 save_name=cluster_direct_cluster_col,
                 largest_clusters_first=True,
                 n_iterations=ClusterArgs.n_iterations,
@@ -2379,7 +2363,6 @@ def run_tf_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.nondirect_cluster_within, cluster_nondirect_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=cluster_nondirect_cluster_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -2422,7 +2405,6 @@ def run_tf_sequential(args):
                 similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
                 cluster_within_on=(ClusterArgs.direct_cluster_within, cluster_direct_cluster_col),
                 cluster_on_weight=ClusterArgs.average_weight_col,
-                cluster_on_reference="medoid",
                 save_name=cluster_direct_cluster_col,
                 largest_clusters_first=True,
                 density=ClusterArgs.cluster_force_density,
@@ -2461,7 +2443,6 @@ def run_tf_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.nondirect_cluster_within, cluster_nondirect_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=cluster_nondirect_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -2554,8 +2535,6 @@ def run_tf_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -2607,7 +2586,6 @@ def run_tf_sequential(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -2639,7 +2617,6 @@ def run_tf_sequential(args):
                 mc=mc_cluster_i,
                 reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                method="per_round",
                 min_match_similarity=0,
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
@@ -2733,7 +2710,6 @@ def run_tf_sequential(args):
         mc=mc_cluster,
         reference_mc=mc_ref_qc,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -2802,7 +2778,6 @@ def run_tf_sequential(args):
     filtering.calculate_filters(
         mc=mc_cluster,
         metric_list=MotifFilterArgs.motif_metrics,
-        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -2811,7 +2786,6 @@ def run_tf_sequential(args):
     filtering.calculate_filters(
         mc=mc_cluster,
         metric_list=['posneg_inverted', 'truncated'],
-        ic_scale=False,
         trim_importance=0,
     )
 
@@ -2861,7 +2835,6 @@ def run_tf_sequential(args):
                 reference_mc=mc_ref_alpha_i,
                 reference_label_col=MetadataCols.name_col,
                 save_col_prefix=ReferenceMatchCols.direct_ref_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
@@ -2876,7 +2849,6 @@ def run_tf_sequential(args):
                 reference_mc=mc_ref_alpha_i,
                 reference_label_col=MetadataCols.name_col,
                 save_col_prefix=ReferenceMatchCols.direct_ref_col,
-                method="per_round",
                 min_match_similarity=0, 
                 max_composite_size=1,
                 label_unsigned=True,
@@ -3105,7 +3077,6 @@ def run_tf_sequential(args):
                 reference_mc=mc_ref_beta_nzf_i,
                 reference_label_col=MetadataCols.name_col,
                 save_col_prefix=ReferenceMatchCols.direct_ref_col,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score, # Direct: Ensure readable name
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
@@ -3120,7 +3091,6 @@ def run_tf_sequential(args):
                 reference_mc=mc_ref_beta_nzf_i,
                 reference_label_col=MetadataCols.name_col,
                 save_col_prefix=ReferenceMatchCols.direct_ref_col,
-                method="per_round",
                 min_match_similarity=0,
                 max_composite_size=1,
                 label_unsigned=True,
@@ -3771,7 +3741,6 @@ def run_tf_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.contribcluster_within, contribcluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=contribcluster_cluster_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -3809,7 +3778,6 @@ def run_tf_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.contribcluster_within, contribcluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=contribcluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -3849,8 +3817,6 @@ def run_tf_sequential(args):
         aggregations=aggregations_contribcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -3904,7 +3870,6 @@ def run_tf_sequential(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -3936,7 +3901,6 @@ def run_tf_sequential(args):
                 mc=mc_contribcluster_i,
                 reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                method="per_round",
                 min_match_similarity=0,
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
@@ -4027,7 +3991,6 @@ def run_tf_sequential(args):
         mc=mc_contribcluster,
         reference_mc=mc_ref_qc,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -4097,7 +4060,6 @@ def run_tf_sequential(args):
     filtering.calculate_filters(
         mc=mc_contribcluster,
         metric_list=MotifFilterArgs.motif_metrics,
-        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -4106,7 +4068,6 @@ def run_tf_sequential(args):
     filtering.calculate_filters(
         mc=mc_contribcluster,
         metric_list=['posneg_inverted', 'truncated',],
-        ic_scale=False,
         trim_importance=0,
     )
 
@@ -4170,7 +4131,6 @@ def run_tf_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -4207,7 +4167,6 @@ def run_tf_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -5678,7 +5637,6 @@ def run_tf_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
@@ -5688,7 +5646,6 @@ def run_tf_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_znf_b1h.endswith(".mc"):
@@ -5698,7 +5655,6 @@ def run_tf_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_znf_b1h))[0]: args.ref_znf_b1h},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_direct:
@@ -5709,7 +5665,6 @@ def run_tf_combine(args):
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
                 prefix_names=True,
-                add_posneg=True,
                 file_col="source",
             )
     else:
@@ -5776,7 +5731,6 @@ def run_tf_combine(args):
     mc_contribcluster_combined = MotifCompendium.combine(
         [mc_contribcluster_filtered_counts, mc_contribcluster_filtered_profile],
         safe=args.safe,
-        source_col=None,
     )
     logging.info(f"  Combined contribclusters: {len(mc_contribcluster_combined)}")
 
@@ -5814,7 +5768,6 @@ def run_tf_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.modelcluster_within, modelcluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=modelcluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -5857,8 +5810,6 @@ def run_tf_combine(args):
         aggregations=aggregations_modelcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -5912,7 +5863,6 @@ def run_tf_combine(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -5943,7 +5893,6 @@ def run_tf_combine(args):
                 mc=mc_tfatlas_i,
                 reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                method="per_round",
                 min_match_similarity=0,
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
@@ -6028,7 +5977,6 @@ def run_tf_combine(args):
         reference_mc=mc_ref_qc,
         reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -6106,7 +6054,6 @@ def run_tf_combine(args):
     filtering.calculate_filters(
         mc=mc_tfatlas,
         metric_list=AtlasFilterArgs.motif_metrics,
-        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -6166,7 +6113,6 @@ def run_tf_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -6203,7 +6149,6 @@ def run_tf_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,

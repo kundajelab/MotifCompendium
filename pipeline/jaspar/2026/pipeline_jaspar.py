@@ -163,7 +163,6 @@ def load_compendium(path: str, safe: bool) -> MotifCompendium.MotifCompendium:
         pfm_dict={os.path.splitext(os.path.basename(path))[0]: path},
         safe=safe,
         prefix_names=True,
-        add_posneg=True,
         file_col="source",
     )
 
@@ -527,7 +526,6 @@ def cluster_iterative(
                 save_name=save_name,
                 weight_col=ClusterArgs.average_weight_col,
                 largest_clusters_first=True,
-                cluster_on_reference="medoid",
                 **on,
                 **algorithm_kwargs,
             )
@@ -573,8 +571,6 @@ def average_clusters(mc: MotifCompendium, clustering_col: str) -> MotifCompendiu
         aggregations=aggregations,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -602,7 +598,6 @@ def average_ppms(mc_ppm: MotifCompendium, mc_level: MotifCompendium, clustering_
         aggregations=[],
         weight_col=ClusterArgs.ppm_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
     order = pd.Index(mc_level_ppm[ClusterArgs.source_cluster_col]).get_indexer(mc_level[ClusterArgs.source_cluster_col])
@@ -1026,8 +1021,6 @@ if __name__ == "__main__":
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
-                    summit_distance="median",
-                    match_seqlet_dtype=True,
                 )
                 mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
@@ -1076,7 +1069,6 @@ if __name__ == "__main__":
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
         if args.verbose:
@@ -1209,7 +1201,6 @@ if __name__ == "__main__":
     mc[flag_type_col] = None
     filtering.calculate_filters(
         mc=mc,
-        ic_scale=False,
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
@@ -1217,7 +1208,6 @@ if __name__ == "__main__":
     # Filter metrics: No scaling, trim zeros
     filtering.calculate_filters(
         mc=mc,
-        ic_scale=False,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
     )
@@ -1250,7 +1240,6 @@ if __name__ == "__main__":
     mc_jaspar = MotifCompendium.combine(
         [mc_jaspar_core, mc_jaspar_unvalid],
         safe=args.safe,
-        source_col=None,
     )
     mc_jaspar["source_compendium"] = ['JASPAR_CORE'] * len(mc_jaspar_core) + ['JASPAR_UNVALID'] * len(mc_jaspar_unvalid)
 
@@ -1261,7 +1250,6 @@ if __name__ == "__main__":
     mc_ref_invitro_jaspar = MotifCompendium.combine(
         [mc_jaspar, mc_ref_invitro],
         safe=args.safe,
-        source_col=None,
     )
     mc_ref_invitro_jaspar["source_compendium"] = ['JASP'] * len(mc_jaspar) + ['Reference-invitro'] * len(mc_ref_invitro)
 
@@ -1304,7 +1292,6 @@ if __name__ == "__main__":
             mc_i,
             mc_ref_i,
             save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-            method="per_round",
             min_match_similarity=MotifMatchArgs.min_composite_score,
             max_composite_size=MotifMatchArgs.max_submotifs_jasp,
             label_unsigned=True,
@@ -1329,7 +1316,6 @@ if __name__ == "__main__":
         mc_ref,
         reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -1390,7 +1376,6 @@ if __name__ == "__main__":
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )
     mc_cluster[unique_id_col] = make_unique_ids(len(mc_cluster), unique_id_initial, 1)
 
@@ -1400,7 +1385,6 @@ if __name__ == "__main__":
         mc_cluster,
         mc_ref,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -1414,14 +1398,12 @@ if __name__ == "__main__":
     mc_cluster[flag_type_col] = None
     filtering.calculate_filters(
         mc=mc_cluster,
-        ic_scale=False,
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
     filtering.calculate_filters(
         mc=mc_cluster,
-        ic_scale=False,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
     )
@@ -1449,7 +1431,6 @@ if __name__ == "__main__":
                     mc_cluster_i,
                     mc_ref_i,
                     save_col_prefix=save_col_prefix,
-                    method="per_round",
                     min_match_similarity=MotifMatchArgs.min_composite_score,
                     max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                     label_unsigned=True,
@@ -1471,7 +1452,6 @@ if __name__ == "__main__":
                 mc_cluster_indirect,
                 mc_ref_i,
                 save_col_prefix=save_col_prefix,
-                method="per_round",
                 min_match_similarity=MotifMatchArgs.min_composite_score,
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
@@ -1567,7 +1547,6 @@ if __name__ == "__main__":
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )
     mc_metacluster[unique_id_col] = make_unique_ids(len(mc_metacluster), unique_id_initial, 2)
     metacluster_direct = is_direct(mc_metacluster[DirectTypeArgs.direct_type_col]).to_numpy()
@@ -1587,7 +1566,6 @@ if __name__ == "__main__":
         mc_metacluster,
         mc_ref,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -1598,7 +1576,6 @@ if __name__ == "__main__":
         mc_metacluster,
         mc_jaspar,
         save_col_prefix=ReferenceMatchCols.ref_jaspar_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs_jasp,
         label_unsigned=True,
@@ -1613,14 +1590,12 @@ if __name__ == "__main__":
     mc_metacluster[flag_type_col] = None
     filtering.calculate_filters(
         mc=mc_metacluster,
-        ic_scale=False,
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
     filtering.calculate_filters(
         mc=mc_metacluster,
-        ic_scale=False,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
     )

@@ -143,7 +143,7 @@ def load_reference(path, safe):
     if path.endswith(".mc"):
         return MotifCompendium.load(path, safe=safe)
     return MotifCompendium.build_from_pfm(pfm_dict={os.path.splitext(os.path.basename(path))[0]: path}, safe=safe,
-                                          prefix_names=True, add_posneg=True, file_col="source")
+                                          prefix_names=True, file_col="source")
 
 
 def align_columns(mcs):
@@ -363,7 +363,7 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
             if image_col not in mc_i.images():
                 mc_i.set_images(image_name=image_col, images=[None] * len(mc_i))
     flag_types = [flag_type for flag_type, mc_i in parts for _ in range(len(mc_i))]
-    mc_removed = (MotifCompendium.combine([mc_i for _, mc_i in parts], safe=safe, source_col=None)
+    mc_removed = (MotifCompendium.combine([mc_i for _, mc_i in parts], safe=safe)
                   if len(parts) > 1 else parts[0][1])
     mc_removed.metadata.drop(columns=[VisualizeArgs.encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
                                       VisualizeArgs.encodecluster_flag_col], errors="ignore", inplace=True)
@@ -430,7 +430,6 @@ def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered,
     mc_encode = MotifCompendium.combine(
         [mc_crosscluster_single, mc_encode_composite],
         safe=args.safe,
-        source_col=None,
     ) if len(mc_encode_composite) else mc_crosscluster_single  # No composites: the singles
 
     ## Name: MCID
@@ -1062,7 +1061,7 @@ def run_encode_composite(args):
                     weight_col = None
             merged = working.cluster_averages(
                 clustering=cluster_col, aggregations=[], weight_col=weight_col,
-                compute_quality_stats=False, reference="medoid",
+                compute_quality_stats=False,
             )
             best = best.loc[merged.metadata["source_cluster"].to_numpy()]
         positions = best["_representative_position"].to_numpy(dtype=int).tolist()
@@ -1167,7 +1166,6 @@ def run_encode_composite(args):
         reference_mc=mc_ref_qc,
         reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -1662,8 +1660,7 @@ def run_encode_composite(args):
                     match_motifs,
                     alignment_rc[np.arange(len(working)), match_idx],
                     alignment_h[np.arange(len(working)), match_idx],
-                    clip_to_motif_sign=True,
-                )[0]
+                )
                 working[~active] = 0
         finally:
             if ic_scale:

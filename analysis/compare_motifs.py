@@ -111,7 +111,7 @@ def reference_all(refs: list, path: str, rebuild: bool) -> "MotifCompendium.Moti
         mc_all = MotifCompendium.load(path, safe=SAFE)
     else:
         logging.info(f"Combining the databases ({motif_length} positions; columns: {columns}) -> {path}")
-        mc_all = MotifCompendium.combine(mcs, safe=SAFE, source_col=None)
+        mc_all = MotifCompendium.combine(mcs, safe=SAFE)
         mc_all.save(path)
     logging.info(f"  {len(mc_all)} motifs")
     return mc_all
@@ -133,7 +133,6 @@ class Annotator:
             to_mc,
             from_mc,
             save_col_prefix=from_name,
-            method="per_round",
             max_composite_size=self.max_submotifs,
             min_match_similarity=self.min_score,
             label_unsigned=True,

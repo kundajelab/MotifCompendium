@@ -336,8 +336,7 @@ def assign_direct_composite(
         match_motif,
         alignment_rc,
         alignment_h,
-        clip_to_motif_sign=True,
-    )[0]
+    )
     # Remove motifs with no match
     my_motifs[~match_mask] = 0
     # Save match information
@@ -385,8 +384,7 @@ def assign_direct_composite(
                     match_motif,
                     alignment_rc,
                     alignment_h,
-                    clip_to_motif_sign=True,
-                )[0]
+                )
                 # Remove motifs with no match
                 my_motifs[~match_mask] = 0
                 # Save match information
@@ -2774,7 +2772,7 @@ def run_encode_combine(args):
         mc_ref_qc = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
-            prefix_names=True, add_posneg=True, file_col="source",
+            prefix_names=True, file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
         mc_ref_invitro = MotifCompendium.load(args.ref_invitro, safe=args.safe)
@@ -2782,7 +2780,7 @@ def run_encode_combine(args):
         mc_ref_invitro = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
-            prefix_names=True, add_posneg=True, file_col="source",
+            prefix_names=True, file_col="source",
         )
     if args.ref_direct:
         if args.ref_direct.endswith(".mc"):
@@ -2791,7 +2789,7 @@ def run_encode_combine(args):
             mc_ref_direct = MotifCompendium.build_from_pfm(
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
-                prefix_names=True, add_posneg=True, file_col="source",
+                prefix_names=True, file_col="source",
             )
     else:
         # Direct: Combine MotifCompendium
@@ -2840,7 +2838,6 @@ def run_encode_combine(args):
     mc_modelcluster_combined = MotifCompendium.combine(
         [mc_modelcluster_filtered_tf, mc_modelcluster_filtered_chrom, mc_modelcluster_filtered_procap],
         safe=args.safe,
-        source_col=None,
     )
 
 
@@ -2878,7 +2875,6 @@ def run_encode_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=crosscluster_cluster_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=crosscluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -2920,8 +2916,6 @@ def run_encode_combine(args):
         aggregations=aggregations_crosscluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
-        concat_split=True,
     )
 
     # Number of FiNeMo hits: NaN, not 0, for a crosscluster without hits information (only modelclusters of
@@ -2981,7 +2975,6 @@ def run_encode_combine(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -3012,7 +3005,6 @@ def run_encode_combine(args):
                 mc=mc_tfatlas_i,
                 reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                method="per_round",
                 min_match_similarity=0,
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
@@ -3095,7 +3087,6 @@ def run_encode_combine(args):
         reference_mc=mc_ref_qc,
         reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        method="per_round",
         min_match_similarity=MotifMatchArgs.min_composite_score,
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
@@ -3173,7 +3164,6 @@ def run_encode_combine(args):
     filtering.calculate_filters(
         mc=mc_crosscluster,
         metric_list=MotifFilterArgs.motif_metrics,
-        ic_scale=False,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -3220,7 +3210,6 @@ def run_encode_combine(args):
             )],  # Do not use: Unvalidated, less than 250 seqlets
             reference_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
             save_col_prefix=MetadataCols.qc_col,
-            method="per_round",
             min_match_similarity=FilterArgs.qc_min_score_removed,
             max_composite_size=1,
             label_unsigned=False,
@@ -3303,7 +3292,6 @@ def run_encode_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -3340,7 +3328,6 @@ def run_encode_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -3690,7 +3677,6 @@ def run_encode_combine(args):
             reference_mc=mc_qc_passed,
             reference_label_col=LabelCols.label_readable_col,  # After v21: Change to label_readable_col
             save_col_prefix=MetadataCols.qc_col,
-            method="per_round",
             min_match_similarity=FilterArgs.qc_min_score_filtered,
             max_composite_size=1,
             label_unsigned=False,
@@ -3845,7 +3831,6 @@ def run_encode_combine(args):
     mc_crosscluster_removed = MotifCompendium.combine(
         [mc_crosscluster_removed, mc_crosscluster_filtered_removed],
         safe=args.safe,
-        source_col=None,
     )
 
 
@@ -3985,7 +3970,6 @@ def run_encode_combine(args):
             reference_mc=mc_qc_lowq,
             reference_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
             save_col_prefix=MetadataCols.qc_col,
-            method="per_round",
             min_match_similarity=FilterArgs.qc_min_score_filtered,
             max_composite_size=1,
             label_unsigned=False,

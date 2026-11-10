@@ -422,8 +422,7 @@ def assign_direct_composite(
         match_motif,
         alignment_rc,
         alignment_h,
-        clip_to_motif_sign=True,
-    )[0]
+    )
     # Remove motifs with no match
     my_motifs[~match_mask] = 0
     # Save match information
@@ -471,8 +470,7 @@ def assign_direct_composite(
                     match_motif,
                     alignment_rc,
                     alignment_h,
-                    clip_to_motif_sign=True,
-                )[0]
+                )
                 # Remove motifs with no match
                 my_motifs[~match_mask] = 0
                 # Save match information
@@ -1058,8 +1056,6 @@ def run_tf_sequential(args):
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
                     score_type="contrib_scores",
-                    summit_distance="median",
-                    match_seqlet_dtype=True,
                 )
                 mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
@@ -1114,7 +1110,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
         if args.verbose:
@@ -1363,14 +1358,12 @@ def run_tf_sequential(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
     # Calculate filters: No scaling, trim zeros
     filtering.calculate_filters(
         mc=mc,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
-        ic_scale=False,
     )
 
     # Save MotifCompendium: Initial checkpoint (pre-annotation)
@@ -1405,7 +1398,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
@@ -1415,7 +1407,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_znf_b1h.endswith(".mc"):
@@ -1425,7 +1416,6 @@ def run_tf_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_znf_b1h))[0]: args.ref_znf_b1h},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_direct:
@@ -1436,7 +1426,6 @@ def run_tf_sequential(args):
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
                 prefix_names=True,
-                add_posneg=True,
                 file_col="source",
             )
     else:
@@ -1568,7 +1557,6 @@ def run_tf_sequential(args):
         label_unsigned=True,
         save_images=False,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate:
@@ -1639,7 +1627,6 @@ def run_tf_sequential(args):
         label_unsigned=True,
         save_images=False,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     # Map human-readable name
@@ -1757,7 +1744,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=False,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
             # Annotate human-readable name: TF family
@@ -1897,7 +1883,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=False,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
             # Annotate human-readable name: TF family
@@ -2350,7 +2335,6 @@ def run_tf_sequential(args):
                 largest_clusters_first=True,
                 n_iterations=ClusterArgs.n_iterations,
                 seeds=ClusterArgs.seeds,
-                cluster_on_reference="medoid",
             )
             # Reassign: K-means
             mc_direct_i.cluster(
@@ -2390,7 +2374,6 @@ def run_tf_sequential(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
 
         # Reassign: K-means
@@ -2433,7 +2416,6 @@ def run_tf_sequential(args):
                 largest_clusters_first=True,
                 density=ClusterArgs.cluster_force_density,
                 seed=ClusterArgs.seeds[0],
-                cluster_on_reference="medoid",
             )
             # Reassign: K-means
             mc_direct_i.cluster(
@@ -2472,7 +2454,6 @@ def run_tf_sequential(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
 
         # Reassign: K-means
@@ -2566,9 +2547,7 @@ def run_tf_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
 
     # Weighted ClusterArgs.aggregations
@@ -2619,7 +2598,6 @@ def run_tf_sequential(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -2656,7 +2634,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
         ## [Direct] Reference annotations 
@@ -2750,7 +2727,6 @@ def run_tf_sequential(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate: Centroids (Indirect)
@@ -2824,7 +2800,6 @@ def run_tf_sequential(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
 
     # Calculate filters: No scaling, trim zeros
@@ -2832,7 +2807,6 @@ def run_tf_sequential(args):
         mc=mc_cluster,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
-        ic_scale=False,
     )
 
     # ### Annotate: Clusters (Direct)
@@ -2886,7 +2860,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
             # (Repeat) Direct: Ensure at least one readable name
@@ -2900,7 +2873,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
             # Annotate human-readable name: TF family
@@ -3149,7 +3121,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
             # (Repeat) Direct: Ensure readable name
@@ -3163,7 +3134,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
             
             # Annotate human-readable name: TF
@@ -3875,7 +3845,6 @@ def run_tf_sequential(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_cluster_filtered.cluster(
@@ -3913,7 +3882,6 @@ def run_tf_sequential(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_cluster_filtered.cluster(
@@ -3949,9 +3917,7 @@ def run_tf_sequential(args):
         aggregations=aggregations_metacluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
 
     # Weighted ClusterArgs.aggregations
@@ -4004,7 +3970,6 @@ def run_tf_sequential(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -4041,7 +4006,6 @@ def run_tf_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
         ## [Direct] Reference annotations 
@@ -4131,7 +4095,6 @@ def run_tf_sequential(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate: Centroids (Indirect)
@@ -4205,7 +4168,6 @@ def run_tf_sequential(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
 
     # Calculate filters: No scaling, trim zeros
@@ -4213,7 +4175,6 @@ def run_tf_sequential(args):
         mc=mc_metacluster,
         metric_list=['posneg_inverted', 'truncated',],
         trim_importance=0,
-        ic_scale=False,
     )
 
 
@@ -4280,7 +4241,6 @@ def run_tf_sequential(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_metacluster_filtered.cluster(
@@ -4317,7 +4277,6 @@ def run_tf_sequential(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_metacluster_filtered.cluster(
@@ -5633,7 +5592,6 @@ def run_tf_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
@@ -5643,7 +5601,6 @@ def run_tf_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_znf_b1h.endswith(".mc"):
@@ -5653,7 +5610,6 @@ def run_tf_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_znf_b1h))[0]: args.ref_znf_b1h},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_direct:
@@ -5664,7 +5620,6 @@ def run_tf_combine(args):
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
                 prefix_names=True,
-                add_posneg=True,
                 file_col="source",
             )
     else:
@@ -5719,7 +5674,6 @@ def run_tf_combine(args):
     mc_metacluster_combined = MotifCompendium.combine(
         [mc_metacluster_filtered_counts, mc_metacluster_filtered_profile],
         safe=args.safe,
-        source_col=None,
     )
     logging.info(f"  Combined meta-clusters: {len(mc_metacluster_combined)}")
 
@@ -5761,7 +5715,6 @@ def run_tf_combine(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-mean distance
         mc_metacluster_combined.cluster(
@@ -5800,9 +5753,7 @@ def run_tf_combine(args):
         aggregations=aggregations_atlascluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
 
     # Weighted aggregations
@@ -5855,7 +5806,6 @@ def run_tf_combine(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -5891,7 +5841,6 @@ def run_tf_combine(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
         ## [Direct] Reference annotations 
@@ -5975,7 +5924,6 @@ def run_tf_combine(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate: Centroids (Indirect)
@@ -6049,7 +5997,6 @@ def run_tf_combine(args):
         metric_list=AtlasFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
 
     # Apply filters
@@ -6111,7 +6058,6 @@ def run_tf_combine(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_tfatlas_filtered.cluster(
@@ -6148,7 +6094,6 @@ def run_tf_combine(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_tfatlas_filtered.cluster(
@@ -7205,8 +7150,6 @@ def run_chrom_sequential(args):
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
                     score_type="contrib_scores",
-                    summit_distance="median",
-                    match_seqlet_dtype=True,
                 )
                 mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
@@ -7261,7 +7204,6 @@ def run_chrom_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
         if args.verbose:
@@ -7419,14 +7361,12 @@ def run_chrom_sequential(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
     # Calculate filters: No scaling, trim zeros
     filtering.calculate_filters(
         mc=mc,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
-        ic_scale=False,
     )
 
     # Save MotifCompendium: Initial checkpoint (pre-annotation)
@@ -7446,7 +7386,6 @@ def run_chrom_sequential(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
 
@@ -7504,7 +7443,6 @@ def run_chrom_sequential(args):
         label_unsigned=True,
         save_images=False,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate:
@@ -7633,7 +7571,6 @@ def run_chrom_sequential(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_filtered.cluster(
@@ -7670,7 +7607,6 @@ def run_chrom_sequential(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_filtered.cluster(
@@ -7709,9 +7645,7 @@ def run_chrom_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
 
     # Weighted ClusterArgs.aggregations
@@ -7762,7 +7696,6 @@ def run_chrom_sequential(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -7795,7 +7728,6 @@ def run_chrom_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
         
         ## Update: Metadata, Images
@@ -7852,7 +7784,6 @@ def run_chrom_sequential(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate: Centroids
@@ -7919,14 +7850,12 @@ def run_chrom_sequential(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
     # Calculate filters: No scaling, trim zeros
     filtering.calculate_filters(
         mc=mc_cluster,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
-        ic_scale=False,
     )
 
     # ### Filter: Clusters
@@ -8114,7 +8043,6 @@ def run_chrom_sequential(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_cluster_filtered.cluster(
@@ -8151,7 +8079,6 @@ def run_chrom_sequential(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_cluster_filtered.cluster(
@@ -8188,9 +8115,7 @@ def run_chrom_sequential(args):
         aggregations=aggregations_metacluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
 
     # Weighted ClusterArgs.aggregations
@@ -8243,7 +8168,6 @@ def run_chrom_sequential(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -8275,7 +8199,6 @@ def run_chrom_sequential(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
         
         ## Update: Metadata, Images
@@ -8331,7 +8254,6 @@ def run_chrom_sequential(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate: Centroids
@@ -8400,14 +8322,12 @@ def run_chrom_sequential(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
     # Calculate filters: No scaling, trim zeros
     filtering.calculate_filters(
         mc=mc_metacluster,
         metric_list=['posneg_inverted', 'truncated',],
         trim_importance=0,
-        ic_scale=False,
     )
 
     # Apply filters
@@ -8464,7 +8384,6 @@ def run_chrom_sequential(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_metacluster_filtered.cluster(
@@ -8501,7 +8420,6 @@ def run_chrom_sequential(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_metacluster_filtered.cluster(
@@ -9549,7 +9467,6 @@ def run_chrom_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
 
@@ -9581,7 +9498,6 @@ def run_chrom_combine(args):
     mc_metacluster_combined = MotifCompendium.combine(
         [mc_metacluster_filtered_counts, mc_metacluster_filtered_profile],
         safe=args.safe,
-        source_col=None,
     )
 
 
@@ -9622,7 +9538,6 @@ def run_chrom_combine(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-mean distance
         mc_metacluster_combined.cluster(
@@ -9740,9 +9655,7 @@ def run_chrom_combine(args):
         aggregations=aggregations_atlascluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
     # Weighted aggregations
     weighted_aggregations_atlascluster = []
@@ -9793,7 +9706,6 @@ def run_chrom_combine(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -9825,7 +9737,6 @@ def run_chrom_combine(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
     
         ## Update: Metadata, Images
@@ -9878,7 +9789,6 @@ def run_chrom_combine(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
     ## Annotate: Centroids
     # Map human-readable name
@@ -9948,7 +9858,6 @@ def run_chrom_combine(args):
         metric_list=AtlasFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
     # Apply filters
     apply_filter_clusters(
@@ -10004,7 +9913,6 @@ def run_chrom_combine(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_chromatlas_filtered.cluster(
@@ -10041,7 +9949,6 @@ def run_chrom_combine(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_chromatlas_filtered.cluster(
@@ -10942,7 +10849,6 @@ def run_encode_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
@@ -10952,7 +10858,6 @@ def run_encode_combine(args):
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
     if args.ref_direct:
@@ -10963,7 +10868,6 @@ def run_encode_combine(args):
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
                 prefix_names=True,
-                add_posneg=True,
                 file_col="source",
             )
     else:
@@ -11013,7 +10917,6 @@ def run_encode_combine(args):
     mc_atlascluster_combined = MotifCompendium.combine(
         [mc_atlascluster_filtered_tf, mc_atlascluster_filtered_chrom],
         safe=args.safe,
-        source_col=None,
     )
 
 
@@ -11099,9 +11002,7 @@ def run_encode_combine(args):
         aggregations=aggregations_encodecluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
-        concat_split=True,
     )
 
     # Weighted aggregations
@@ -11154,7 +11055,6 @@ def run_encode_combine(args):
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity,
-        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -11190,7 +11090,6 @@ def run_encode_combine(args):
                 label_unsigned=True,
                 save_images=True,
                 logo_plotting_kws={"ic_scale": False, "trim": 0},
-                method="per_round",
             )
 
         ## [Direct] Reference annotations 
@@ -11272,7 +11171,6 @@ def run_encode_combine(args):
         label_unsigned=True,
         save_images=True,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
-        method="per_round",
     )
 
     ## Annotate: Centroids (Indirect)
@@ -11346,7 +11244,6 @@ def run_encode_combine(args):
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
-        ic_scale=False,
     )
 
     # Apply filters
@@ -11396,7 +11293,6 @@ def run_encode_combine(args):
             label_unsigned=False,
             save_images=False,
             logo_plotting_kws={"ic_scale": False, "trim": True},
-            method="per_round",
         )
 
         # Scale: On
@@ -11477,7 +11373,6 @@ def run_encode_combine(args):
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
             seeds=ClusterArgs.seeds,
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_encode_filtered.cluster(
@@ -11514,7 +11409,6 @@ def run_encode_combine(args):
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
-            cluster_on_reference="medoid",
         )
         # Reassign: K-means
         mc_encode_filtered.cluster(
@@ -11864,7 +11758,6 @@ def run_encode_combine(args):
             label_unsigned=False,
             save_images=False,
             logo_plotting_kws={"ic_scale": False, "trim": True},
-            method="per_round",
         )
 
         # Scale: On
@@ -12013,7 +11906,6 @@ def run_encode_combine(args):
     mc_encode_removed = MotifCompendium.combine(
         [mc_encode_removed, mc_encode_filtered_removed],
         safe=args.safe,
-        source_col=None,
     )
 
 
@@ -12158,7 +12050,6 @@ def run_encode_combine(args):
             label_unsigned=False,
             save_images=False,
             logo_plotting_kws={"ic_scale": False, "trim": True},
-            method="per_round",
         )
 
         # Scale: On

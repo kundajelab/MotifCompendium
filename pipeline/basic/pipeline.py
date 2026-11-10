@@ -163,7 +163,6 @@ def label_motifs(
             ref_mc,
             reference_label_col="name",
             save_col_prefix=label_col,
-            method="per_round",
             min_match_similarity=min_score,
             max_composite_size=max_submotifs,
             label_unsigned=True,
@@ -176,7 +175,6 @@ def label_motifs(
             mc,
             pfm_file=reference,
             save_col_prefix=label_col,
-            method="per_round",
             min_match_similarity=min_score,
             max_composite_size=max_submotifs,
             label_unsigned=True,
@@ -219,7 +217,6 @@ def filter_motifs(
     filtering.calculate_filters(
         mc=mc,
         metric_list=MotifFilterArgs.motif_metrics,
-        ic_scale=False,
     )
     if args.time:
         logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -348,7 +345,6 @@ def filter_clusters(
     filtering.calculate_filters(
         mc=mc,
         metric_list=MotifFilterArgs.motif_metrics,
-        ic_scale=False,
     )
     if args.time:
         logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -815,8 +811,6 @@ if __name__ == "__main__":
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=args.modisco_region_width,
                     safe=args.safe,
-                    summit_distance="median",
-                    match_seqlet_dtype=True,
                 )
                 mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
@@ -875,7 +869,6 @@ if __name__ == "__main__":
             pfm_dict=pfm_dict,
             safe=args.safe,
             prefix_names=True,
-            add_posneg=True,
             file_col="source",
         )
         if args.verbose:
@@ -976,7 +969,6 @@ if __name__ == "__main__":
     mc.add_motif_strings(
         name=MetadataCols.motif_string_col,
         importance=True,
-        ic_scale=False,
     )
 
     # Save MotifCompendium object
@@ -1148,7 +1140,6 @@ if __name__ == "__main__":
                         algorithm=ClusterArgs.algorithm,
                         similarity_threshold=sim_threshold,
                         cluster_within_on=(args.cluster_within, args.cluster_on),
-                        cluster_on_reference="medoid",
                         cluster_on_weight=ClusterArgs.scaled_weight_col,
                         save_name=cluster_col_name,
                         largest_clusters_first=True,
@@ -1160,7 +1151,6 @@ if __name__ == "__main__":
                         algorithm=ClusterArgs.algorithm,
                         similarity_threshold=sim_threshold,
                         cluster_on=args.cluster_on,
-                        cluster_on_reference="medoid",
                         cluster_on_weight=ClusterArgs.scaled_weight_col,
                         save_name=cluster_col_name,
                         largest_clusters_first=True,
@@ -1214,7 +1204,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm,
                                 similarity_threshold=sim_threshold,
                                 cluster_within_on=(args.cluster_within, cluster_col_name),
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1226,7 +1215,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm,
                                 similarity_threshold=sim_threshold,
                                 cluster_on=cluster_col_name,
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1267,7 +1255,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_within_on=(args.cluster_within, cluster_col_name),
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1279,7 +1266,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_on=cluster_col_name,
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=cluster_col_name,
                                 largest_clusters_first=True,
@@ -1326,7 +1312,6 @@ if __name__ == "__main__":
                         algorithm=ClusterArgs.algorithm_meta,
                         similarity_threshold=args.sim_threshold_meta,
                         cluster_on=cluster_col_name,
-                        cluster_on_reference="medoid",
                         cluster_on_weight=ClusterArgs.scaled_weight_col,
                         save_name=metacluster_col_name,
                         largest_clusters_first=True,
@@ -1360,7 +1345,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_meta,
                                 similarity_threshold=args.sim_threshold_meta,
                                 cluster_on=metacluster_col_name,
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=metacluster_col_name,
                                 largest_clusters_first=True,
@@ -1402,7 +1386,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_on=metacluster_col_name,
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=metacluster_col_name,
                                 largest_clusters_first=True,
@@ -1482,7 +1465,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_sub,
                                 similarity_threshold=args.sim_threshold_sub,
                                 cluster_within_on=(cluster_col_name, subcluster_col_name),
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=subcluster_col_name,
                                 largest_clusters_first=True,
@@ -1522,7 +1504,6 @@ if __name__ == "__main__":
                                 algorithm=ClusterArgs.algorithm_force,
                                 similarity_threshold=args.sim_threshold_force,
                                 cluster_within_on=(cluster_col_name, subcluster_col_name),
-                                cluster_on_reference="medoid",
                                 cluster_on_weight=ClusterArgs.scaled_weight_col,
                                 save_name=subcluster_col_name,
                                 largest_clusters_first=True,
@@ -1661,8 +1642,6 @@ if __name__ == "__main__":
                 aggregations=ClusterArgs.aggregate_metadata,
                 weight_col=ClusterArgs.scaled_weight_col,
                 compute_quality_stats=args.quality,
-                reference="medoid",
-                concat_split=True,
                 logo_plotting_kws={"ic_scale": False, "trim": False},
             )
             if args.verbose:
@@ -1692,7 +1671,6 @@ if __name__ == "__main__":
     mc_cluster.add_motif_strings(
         name=MetadataCols.motif_string_col,
         importance=True,
-        ic_scale=False,
     )
     # Update scale, with weight only
     if ClusterArgs.select_scale_col:
@@ -1753,8 +1731,6 @@ if __name__ == "__main__":
             aggregations=aggregate_metadata_meta,
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
-            reference="medoid",
-            concat_split=True,
             logo_plotting_kws={"ic_scale": False, "trim": False},
         )
         if args.verbose:
@@ -1771,7 +1747,6 @@ if __name__ == "__main__":
         mc_metacluster.add_motif_strings(
             name=MetadataCols.motif_string_col,
             importance=True,
-            ic_scale=False,
         )
         # Update scale, with weight only
         if ClusterArgs.select_scale_col:
@@ -1826,8 +1801,6 @@ if __name__ == "__main__":
             aggregations=aggregate_metadata_sub,
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
-            reference="medoid",
-            concat_split=True,
             logo_plotting_kws={"ic_scale": False, "trim": False},
         )
         if args.verbose:
@@ -1844,7 +1817,6 @@ if __name__ == "__main__":
         mc_subcluster.add_motif_strings(
             name=MetadataCols.motif_string_col,
             importance=True,
-            ic_scale=False,
         )
         # Update scale, with weight only
         if ClusterArgs.select_scale_col:
@@ -2172,7 +2144,6 @@ if __name__ == "__main__":
             html_out=html_motif_collection_path,
             group_by=cluster_col_name,
             average_motif=True,
-            ic_scale=False,
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")

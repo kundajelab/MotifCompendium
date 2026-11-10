@@ -110,7 +110,6 @@ class Annotator:
             to_mc,
             from_mc,
             save_col_prefix=from_name,
-            method="per_round",
             max_composite_size=self.max_submotifs,
             min_match_similarity=self.min_score,
             label_unsigned=True,

@@ -49,6 +49,8 @@ optimizations, and about 40k lines of pipelines and analysis scripts).
 
 ## Decisions, and the default taken from the rules
 
+(D1-D6, D8 and D9 are superseded by Phase 3 below: the defaults are now next_version's.)
+
 | # | Question | Default (rule) | Alternative |
 |---|---|---|---|
 | D1 | Labeling with more than one match (k>1) | v1's composite annotation stays the default; next_version's per-round labeling (columns `{p}_name{i}`, `{p}_score{i}`, `{p}_alignment_*{i}`) is added as an extra method (P1+P4) | next_version's as the default |
@@ -192,3 +194,41 @@ D11 decision (user): port everything to the v1 API inside this repo, (b).
 - **Tutorials:** all 8 run on CPU and are committed executed. **Docs:** API pages for the current modules, all
   tutorials and the porting guide; sphinx -W passes. The README needed no correction.
 - **Tests:** 55 passed, 4 skipped (the optional historical-composite oracles).
+
+## Phase 3 (2026-11-10): follow next_version where v1point1 carried its older code
+Rule (user): where v1point1's behaviour is that of an older next_version (or main) and next_version has
+since changed it, v1point1 was carrying deprecated code: take next_version's current behaviour. v1point1's own
+changes (next_version unchanged since the fork) stay. Where next_version has no option, the parity option is
+removed and the behaviour hardcoded.
+
+Audit: every function of origin/v1point1 (2401919) and of the port was compared with all 277 next_version/main
+package commits (statement-level: statements next_version once had and later removed, still in v1), then
+function by function for behaviour (defaults, outputs, algorithms), with next_version's history for each
+difference.
+
+Taken from next_version (with the next_version commit that changed it):
+- calculate_filters on non-IC-scaled motifs, no ic_scale (option 714178e, removed 3191360); default metric
+  list with the ratio metrics (cfaecab); "truncated" by calculate_truncated() (3a05a67); public metrics take
+  trim_importance (af2c29c, 668da84);
+- build_from_pfm posneg (always in next_version); build_from_modisco median summit distance and seqlet-dtype
+  motifs (d28e999 review); combine's source column only with names;
+- cluster(): default chain cpm_leiden -> k_centroids (ad3d969); cluster_on averages at the medoid;
+- cluster_averages: medoid by default, concat splits (both next_version); quality statistics and
+  clustering_quality(with_stats=True) as next_version's (7e9d1c2, 4886214);
+- export_meme probabilities=True (e1471ae); clustered export at the medoid;
+- annotation: per_round by default, label_unsigned=True, one round, logos not IC-scaled;
+- remove_motif_component clips and returns the residual (clip in every next_version version);
+- logos and motif strings not IC-scaled; plot_motif show=False (cfaecab); add_motif_strings importance=True
+  (aa950d4); trim_motif importance=0 (668da84);
+- summary table: next_version's template, table_html and update_from_summary_table (a0ff866, 3191360,
+  1f6b799), keeping v1point1's n[min,max] / r[regex] column filters;
+- spectral clustering thresholds the similarities, dense_cc seed 100, algorithms return arrays (af2c29c,
+  ad3d969); modularity_leiden_clustering_gpu removed; mc[pd.Index], nullable boolean masks (d65768e,
+  aa950d4); MEME names id.alt (a4e8396); nothing plotted for an all-zero stack (9269add); logos resized
+  before reverse complementing (668da84); l1_norm_position.
+
+Kept (v1point1's own, or both changed): the API and module layout, avgdist_summit and avg_contrib,
+build_from_pfm's file column and unprefixed names (options), composite annotation (an option),
+normalize_over_seqlets, load_pfm's format detection by content, mc[...] errors for empty or out-of-range keys,
+plot_motif_stack(length=) on the aligned span (next_version's was wrong and is fixed there too),
+utils.clustering.cluster()'s signature, 4-channel motifs, ic_scaled_similarity.
