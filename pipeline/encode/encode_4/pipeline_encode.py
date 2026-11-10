@@ -3002,12 +3002,14 @@ def run_tf_sequential(args):
     # del mc_cluster_direct_alpha_is
 
     # Apply update: Metadata, Images
-    mc_cluster_direct_alpha_metadata_updates_df = pd.concat(mc_cluster_direct_alpha_metadata_updates)
-    mc_cluster_direct_alpha.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_cluster_direct_alpha.metadata = mc_cluster_direct_alpha.metadata.combine_first(mc_cluster_direct_alpha_metadata_updates_df)
-    mc_cluster_direct_alpha.metadata.update(mc_cluster_direct_alpha_metadata_updates_df)
-    mc_cluster_direct_alpha.metadata.reset_index(inplace=True)
-    del mc_cluster_direct_alpha_metadata_updates_df, mc_cluster_direct_alpha_metadata_updates
+    if mc_cluster_direct_alpha_metadata_updates:  # None if there are no such clusters
+        mc_cluster_direct_alpha_metadata_updates_df = pd.concat(mc_cluster_direct_alpha_metadata_updates)
+        mc_cluster_direct_alpha.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_cluster_direct_alpha.metadata = mc_cluster_direct_alpha.metadata.combine_first(mc_cluster_direct_alpha_metadata_updates_df)
+        mc_cluster_direct_alpha.metadata.update(mc_cluster_direct_alpha_metadata_updates_df)
+        mc_cluster_direct_alpha.metadata.reset_index(inplace=True)
+        del mc_cluster_direct_alpha_metadata_updates_df
+    del mc_cluster_direct_alpha_metadata_updates
 
     for image_col in mc_cluster_direct_alpha_images_updated.columns:
         mc_cluster_direct_alpha.set_images(
@@ -3019,12 +3021,13 @@ def run_tf_sequential(args):
 
 
     # Concatenate all unique direct annotations
-    mc_cluster_direct_alpha[ReferenceMatchCols.direct_ref_name_col] = mc_cluster_direct_alpha.metadata[
-        [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
-    ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
-        axis=1
-    )
+    if len(mc_cluster_direct_alpha) > 0:  # The direct reference columns exist only if there are such clusters
+        mc_cluster_direct_alpha[ReferenceMatchCols.direct_ref_name_col] = mc_cluster_direct_alpha.metadata[
+            [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
+        ].agg(
+            lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+            axis=1
+        )
 
     ## Direct: Beta (Non-ZNF)
     logging.info("Cluster: Direct BETA (non-ZNF)")
@@ -3259,12 +3262,14 @@ def run_tf_sequential(args):
     # del mc_cluster_direct_beta_nzf_is
 
     # Apply update: Metadata, Images
-    mc_cluster_direct_beta_nzf_metadata_updates_df = pd.concat(mc_cluster_direct_beta_nzf_metadata_updates)
-    mc_cluster_direct_beta_nzf.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_cluster_direct_beta_nzf.metadata = mc_cluster_direct_beta_nzf.metadata.combine_first(mc_cluster_direct_beta_nzf_metadata_updates_df)
-    mc_cluster_direct_beta_nzf.metadata.update(mc_cluster_direct_beta_nzf_metadata_updates_df)
-    mc_cluster_direct_beta_nzf.metadata.reset_index(inplace=True)
-    del mc_cluster_direct_beta_nzf_metadata_updates_df, mc_cluster_direct_beta_nzf_metadata_updates
+    if mc_cluster_direct_beta_nzf_metadata_updates:  # None if there are no such clusters
+        mc_cluster_direct_beta_nzf_metadata_updates_df = pd.concat(mc_cluster_direct_beta_nzf_metadata_updates)
+        mc_cluster_direct_beta_nzf.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_cluster_direct_beta_nzf.metadata = mc_cluster_direct_beta_nzf.metadata.combine_first(mc_cluster_direct_beta_nzf_metadata_updates_df)
+        mc_cluster_direct_beta_nzf.metadata.update(mc_cluster_direct_beta_nzf_metadata_updates_df)
+        mc_cluster_direct_beta_nzf.metadata.reset_index(inplace=True)
+        del mc_cluster_direct_beta_nzf_metadata_updates_df
+    del mc_cluster_direct_beta_nzf_metadata_updates
 
     for image_col in mc_cluster_direct_beta_nzf_images_updated.columns:
         mc_cluster_direct_beta_nzf.set_images(
@@ -3275,12 +3280,13 @@ def run_tf_sequential(args):
     del mc_cluster_direct_beta_nzf_images_updated, mc_cluster_direct_beta_nzf_images_existing
 
     # Concatenate all unique direct annotations
-    mc_cluster_direct_beta_nzf[ReferenceMatchCols.direct_ref_name_col] = mc_cluster_direct_beta_nzf.metadata[
-        [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
-    ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
-        axis=1
-    )
+    if len(mc_cluster_direct_beta_nzf) > 0:  # The direct reference columns exist only if there are such clusters
+        mc_cluster_direct_beta_nzf[ReferenceMatchCols.direct_ref_name_col] = mc_cluster_direct_beta_nzf.metadata[
+            [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
+        ].agg(
+            lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+            axis=1
+        )
 
 
     ## Direct: Beta (ZNF)
@@ -3440,6 +3446,7 @@ def run_tf_sequential(args):
         DirectTypeArgs.direct_beta_zf_key,
         DirectTypeArgs.direct_gamma_key,
     ]
+    direct_type_keys = [key for key in direct_type_keys if len(mc_cluster_direct_is[key]) > 0]  # Types with clusters
 
     ## Direct cluster label: TF-{counts/profile}-{TF-ChIP}_{A/B/C}{direct_score}_{tf_core}::{tf_composite}
     ref_score_cols = [f"{ReferenceMatchCols.direct_ref_col}_score{iter}" for iter in range(MotifMatchArgs.max_submotifs)]
