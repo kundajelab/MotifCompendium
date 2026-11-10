@@ -785,7 +785,7 @@ def assign_label_from_other_compendium(
     save_images: bool = True,
     logo_trimming: bool | float | int | None = None,
     logo_length: int | None = None,
-    keep_other_rounds: bool = False,
+    keep_other_rounds: bool = True,
 ) -> None:
     """Automatic labeling of motifs from another MotifCompendium.
 
@@ -835,7 +835,7 @@ def assign_label_from_other_compendium(
           None indicating how the motif should be trimmed when plotting.
         (Note: logo_trimming and logo_length cannot both be given.)
         keep_other_rounds: Keep the columns and logos of match rounds beyond the ones this call
-          saves (MotifCompendium.assign_label_from_motifs(); default False: deleted).
+          saves (MotifCompendium.assign_label_from_motifs(); default True: kept).
     """
     if not (
         isinstance(assign_to_mc, MotifCompendium)

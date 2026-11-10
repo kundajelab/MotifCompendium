@@ -2583,7 +2583,7 @@ class MotifCompendium:
         logo_trimming: bool | float | int | None = None,
         logo_length: int | None = None,
         utf8_images: dict | None = None,
-        keep_other_rounds: bool = False,
+        keep_other_rounds: bool = True,
     ) -> None:
         """
         Assign labels to motifs based on an external set of labeled motifs.
@@ -2647,10 +2647,10 @@ class MotifCompendium:
               - f"{save_col_prefix}_alignment_rc{i}": Whether the matched motif is reverse complemented
               - f"{save_col_prefix}_logo (fwd){i}": Forward logo of the matched motif
             keep_other_rounds: Whether to keep the columns and logos of match rounds beyond the ones this
-              call saves (from an earlier call with more rounds and the same save_col_prefix). If False
-              (default), they are deleted, so a rerun with fewer rounds leaves none behind; if True, they
-              stay, e.g. to redo round 0 alone (max_submotifs = 1, another min_score) after a composite
-              match.
+              call saves (from an earlier call with more rounds and the same save_col_prefix). If True
+              (default), they stay, e.g. to redo round 0 alone (max_submotifs = 1, another min_score) after
+              a composite match; if False, they are deleted, so a rerun with fewer rounds leaves none
+              behind.
         """
         # Check arguments
         if logo_trimming is None:  # Default: zero positions trimmed, unless a length is given
