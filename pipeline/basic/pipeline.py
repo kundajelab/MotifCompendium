@@ -244,7 +244,7 @@ def filter_motifs(
         if args.verbose:
             logging.info(
                 f"Overriding flags for matches above threshold:\n"
-                f'Threshold {i}: {MotifFilterArgs.override_filters[i].threshold}\n' for i in enumerate(MotifFilterArgs.override_filters)
+                + "".join(f"Threshold {i}: {override_filter.threshold}\n" for i, override_filter in enumerate(MotifFilterArgs.override_filters))
             )
         if args.time:
             start_time = time.time()
@@ -385,7 +385,7 @@ def filter_clusters(
         if args.verbose:
             logging.info(
                 f"Overriding flags for matches above threshold:\n"
-                f'Threshold {i}: {MotifFilterArgs.override_filters[i].threshold}\n' for i in enumerate(MotifFilterArgs.override_filters)
+                + "".join(f"Threshold {i}: {override_filter.threshold}\n" for i, override_filter in enumerate(MotifFilterArgs.override_filters))
             )
         if args.time:
             start_time = time.time()
@@ -1815,18 +1815,12 @@ if __name__ == "__main__":
                 weight_col=ClusterArgs.select_weight_col,
             )
 
-        # Sort Sub MotifCompendium object
-        if args.sort_cluster:
-            # Sort by cluster
-            mc_subcluster.metadata.rename(
-                columns={cluster_col_name: MetadataCols.sort_cluster_col},
-                inplace=True,
-            )
-            mc_subcluster.sort(by=["num_motifs"], ascending=False, inplace=True)
-            mc_subcluster.sort(by=[MetadataCols.sort_cluster_col], ascending=True, inplace=True)
-        else:
-            # Sort by positive, then negative clusters
-            mc_metacluster.sort(by=["posneg", "num_motifs"], ascending=False, inplace=True)
+        # Sort by cluster: the sub-clusters of each cluster together, largest first
+        mc_subcluster.metadata.rename(
+            columns={cluster_col_name: MetadataCols.sort_cluster_col},
+            inplace=True,
+        )
+        mc_subcluster.sort(by=[MetadataCols.sort_cluster_col, "num_motifs"], ascending=[True, False], inplace=True)
 
         # Save Average MotifCompendium object (sub-cluster)
         mc_subcluster_path = os.path.join(mc_dir, OutputPaths.mc_subcluster)
