@@ -301,6 +301,17 @@ def align_compendiums(mcs: list) -> None:
             mc.set_images(image_name=image_name, images=[None] * len(mc))
 
 
+# Hits annotation (run_encode_combine) runs in fork-context ProcessPoolExecutors. A submitted task must be
+# picklable, which the stage's nested functions are not, so they are registered here and run by name; the
+# forked workers inherit both. _worker_fasta is each worker's own FASTA handle, opened by the initializer.
+_FORK_TASKS = {}
+_worker_fasta = None
+
+
+def _run_fork_task(task_name, *task_args):
+    return _FORK_TASKS[task_name](*task_args)
+
+
 def assign_direct_composite(
     target_mc: MotifCompendium.MotifCompendium,
     direct_reference_mc: MotifCompendium.MotifCompendium,
@@ -13032,8 +13043,6 @@ def run_encode_combine(args):
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor, as_completed
 
-    _worker_fasta = None
-
     def _init_worker():
         # each worker opens its own handle -- pysam.FastaFile isn't safe to share
         # across processes (the underlying fd's read position would race)
@@ -13041,7 +13050,22 @@ def run_encode_combine(args):
         import pysam
         _worker_fasta = pysam.FastaFile(args.hg38)
 
-    def annotate_hits_row(hits_tsv, peaks_bed, hits_tsv_annotated):
+    # Raw FiNeMo hits (chrom, start, end, name, score, strand) have no cluster: each hit gets the ENCODE
+    # cluster of its motif (counts head), matched by experiment and pos/neg pattern number
+    def pattern_key(posneg, names):
+        return posneg.astype(str).str[:3] + "." + names.astype(str).str.extract(r"(?:^|[^A-Za-z])pattern_(\d+)$", expand=False)
+
+    mc_motif_index_counts = mc_motif_index[mc_motif_index[MetadataCols.head_col] == 'counts']
+    hits_cluster_lookup = pd.Series(
+        mc_motif_index_counts[VisualizeArgs.encodecluster_name_col].to_numpy(),
+        index=pd.MultiIndex.from_arrays([
+            mc_motif_index_counts[MetadataCols.id_col].astype(str).to_numpy(),
+            pattern_key(mc_motif_index_counts[MetadataCols.posneg_col], mc_motif_index_counts[MetadataCols.name_col]).to_numpy(),
+        ]),
+    )
+    hits_cluster_lookup = hits_cluster_lookup[~hits_cluster_lookup.index.duplicated(keep="first")]
+
+    def annotate_hits_row(experiment_id, hits_tsv, peaks_bed, hits_tsv_annotated):
         hits_df = pd.read_csv(
             hits_tsv,
             sep="\t",
@@ -13049,6 +13073,13 @@ def run_encode_combine(args):
             names=NARROWPEAKS_CUSTOM_COLS,
             keep_default_na=False,
         )
+        if (hits_df[hits_bed_cluster_col] == "").all():  # Raw FiNeMo hits
+            keys = pattern_key(hits_df['name'].str.split(".").str[0], hits_df['name'])
+            hits_df[hits_bed_cluster_col] = hits_cluster_lookup.reindex(
+                pd.MultiIndex.from_arrays([np.full(len(hits_df), str(experiment_id)), keys.to_numpy()])
+            ).fillna("None").to_numpy()
+            hits_df[name_tfmodisco_col] = hits_df['name']
+            hits_df[MetadataCols.head_col] = 'counts'
         hits_anno_df = annotate_hits(hits_df, peaks_bed, _worker_fasta)
         hits_anno_df.to_csv(hits_tsv_annotated, sep="\t", index=False)
         return len(hits_anno_df)
@@ -13060,6 +13091,8 @@ def run_encode_combine(args):
     n_workers = min(8, len(os.sched_getaffinity(0)))
     mp_context = multiprocessing.get_context("fork")
 
+    _FORK_TASKS["annotate_hits_row"] = annotate_hits_row
+    hits_tsv_annotated_paths = []  # Annotated in this run
     with ProcessPoolExecutor(max_workers=n_workers, initializer=_init_worker, mp_context=mp_context) as executor:
         futures = {}
         for i, row in metadata_hits_df.iterrows():
@@ -13092,18 +13125,18 @@ def run_encode_combine(args):
                 continue
             hits_tsv_annotated = os.path.join(hits_annotated_dir, f"{i}.hits.annotated.tsv.gz")
 
-            future = executor.submit(annotate_hits_row, hits_tsv, peaks_bed, hits_tsv_annotated)
-            futures[future] = i
+            future = executor.submit(_run_fork_task, "annotate_hits_row", i, hits_tsv, peaks_bed, hits_tsv_annotated)
+            futures[future] = (i, hits_tsv_annotated)
 
         for n_done, future in enumerate(as_completed(futures), start=1):
-            i = futures[future]
+            i, hits_tsv_annotated = futures[future]
             try:
                 n_hits = future.result()
+                hits_tsv_annotated_paths.append(hits_tsv_annotated)
                 if args.verbose:
                     logging.info(f"[{n_done}/{len(futures)}] {i}: {n_hits} hits")
             except Exception as e:
-                if args.verbose:
-                    logging.info(f"[{n_done}/{len(futures)}] {i}: FAILED - {e}")
+                logging.warning(f"[{n_done}/{len(futures)}] {i}: FAILED - {e}")
 
     # Functions: Compile hits summary per motif
     def summarize_hits_file(hits_tsv_annotated):
@@ -13125,11 +13158,9 @@ def run_encode_combine(args):
     # parallelized across annotated files
     from collections import defaultdict
 
-    hits_tsv_annotated_paths = [
-        os.path.join(hits_annotated_dir, f"{i}.hits.annotated.tsv.gz")
-        for i in metadata_hits_df.index
-    ]
-    hits_tsv_annotated_paths = [p for p in hits_tsv_annotated_paths if os.path.exists(p)]
+    if not hits_tsv_annotated_paths:
+        raise RuntimeError("No hits were annotated (see the warnings above): no hits summary to compile.")
+    hits_tsv_annotated_paths = sorted(hits_tsv_annotated_paths)
 
     peak_type_counts_total = None
     dist_tss_by_cluster = defaultdict(list)
@@ -13138,8 +13169,9 @@ def run_encode_combine(args):
     n_workers = min(8, len(os.sched_getaffinity(0)))
     mp_context = multiprocessing.get_context("fork")
 
+    _FORK_TASKS["summarize_hits_file"] = summarize_hits_file
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=mp_context) as executor:
-        futures = {executor.submit(summarize_hits_file, p): p for p in hits_tsv_annotated_paths}
+        futures = {executor.submit(_run_fork_task, "summarize_hits_file", p): p for p in hits_tsv_annotated_paths}
         for n_done, future in enumerate(as_completed(futures), start=1):
             p = futures[future]
             try:
