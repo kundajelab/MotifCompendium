@@ -2910,6 +2910,13 @@ def run_encode_combine(args):
         reference="medoid",
     )
 
+    # "concat": the unique comma-separated values of the members ("A,X" and "X": "A,X"), sorted, as
+    # next_version's cluster_averages() lists them; v1's lists the unique whole values ("A,X,X", with "" kept)
+    for (_, agg, agg_col_out) in aggregations_crosscluster:
+        if agg in ("concat", "concatenate"):
+            mc_crosscluster.metadata[agg_col_out] = mc_crosscluster.metadata[agg_col_out].map(
+                lambda values: ",".join(sorted({x.strip() for x in str(values).split(",") if x.strip()})))
+
     # Number of FiNeMo hits: NaN, not 0, for a crosscluster without hits information (only modelclusters of
     # an atlas without FiNeMo paths, e.g. ProCap; cluster_averages() sums the non-NaN values, so 0), so that
     # 1_minhits does not flag it. A mixed cluster sums the hits of its modelclusters that have them.
