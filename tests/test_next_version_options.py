@@ -166,3 +166,16 @@ def test_motif_strings_no_ic_scale():
     motif[[3, 4, 6], [0, 2, 3]] = 1.0  # A G - T
     assert utils_motif.motif_to_string(motif, ic_scale=False) == ("AG-T", "A-CT")
     assert utils_motif.motif_to_string(np.zeros((10, 4)), ic_scale=False) == (None, None)
+
+
+def test_cluster_averages_concat_split():
+    rng = np.random.default_rng(0)
+    motifs = np.abs(rng.normal(size=(3, 12, 4)))
+    motifs[1] = motifs[0] * 1.01  # same cluster
+    motifs[2] = motifs[0] * 0.99
+    meta = pd.DataFrame({"name": ["a", "b", "c"], "refs": ["Z,X", "", "Y"], "cluster": [0, 0, 0]})
+    mc = MotifCompendium.build(motifs, meta)
+    default = mc.cluster_averages("cluster", [("refs", "concat", "refs")])
+    split = mc.cluster_averages("cluster", [("refs", "concat", "refs")], concat_split=True)
+    assert default["refs"].tolist() == [",Y,Z,X"]
+    assert split["refs"].tolist() == ["X,Y,Z"]

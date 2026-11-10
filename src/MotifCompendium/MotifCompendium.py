@@ -1853,6 +1853,7 @@ class MotifCompendium:
         weight_col: str | None = None,
         logo_plotting_kws: dict = {"ic_scale": True, "trim": 0},
         reference: str = "first",
+        concat_split: bool = False,
     ) -> MotifCompendium:
         """Creates a MotifCompendium where each motif represents a cluster of motifs.
 
@@ -1902,6 +1903,9 @@ class MotifCompendium:
               "medoid" uses the member with the highest (weighted) similarity to the
               rest of its cluster, and so depends only on cluster membership, not on
               motif order.
+            concat_split: For "concat" aggregations, treat each value as a comma-separated
+              list: its items are stripped, empty ones dropped, and the sorted unique items
+              joined (as next_version did). If False (default), whole values are joined.
 
         Returns:
             A MotifCompendium where each entry represents a motif cluster in the current
@@ -2024,9 +2028,17 @@ class MotifCompendium:
                                 np.average(agg_c_data, weights=weights_c)
                             )
                     case "concatenate" | "concat":
-                        agg_dict["values"].append(
-                            ",".join(sorted(set(map(str, agg_c_data))))
-                        )
+                        if concat_split:  # Values are comma-separated lists: their items
+                            agg_dict["values"].append(
+                                ",".join(sorted(set(
+                                    x.strip() for val in agg_c_data
+                                    for x in str(val).split(",") if x.strip()
+                                )))
+                            )
+                        else:
+                            agg_dict["values"].append(
+                                ",".join(sorted(set(map(str, agg_c_data))))
+                            )
                     case "concat_counted":
                         val_counts = defaultdict(int)
                         for x in agg_c_data:
