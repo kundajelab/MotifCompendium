@@ -511,6 +511,49 @@ def aggregate_weighted_avg(mc: MotifCompendium, mc_cluster: MotifCompendium,
     
     mc_cluster[new_col] = weighted_avgs
 
+def concat_aggregations(mc: MotifCompendium, mc_cluster: MotifCompendium,
+        cluster_col: str, aggregations: list[tuple[str, str, str]]) -> None:
+    """
+    Recompute the "concat" aggregations of mc.cluster_averages() as the pipeline expects.
+
+    The pipeline concatenates columns that are already comma-separated lists, at every level.
+    It relies on "concat" splitting each value on ",", stripping the items and dropping empty
+    ones before joining the sorted unique items. MotifCompendium's "concat" joins the sorted
+    unique values as whole strings, which keeps empty values and nests the lists.
+
+    Args:
+        mc (MotifCompendium): The MotifCompendium object that was cluster averaged.
+        mc_cluster (MotifCompendium): Its cluster averaged MotifCompendium object.
+        cluster_col (str): The column name of clusterings.
+        aggregations (list[tuple[str, str, str]]): The (source, method, save) aggregations
+          passed to cluster_averages().
+
+    Returns:
+        None
+    """
+    concats = [(src, save) for src, method, save in aggregations if method in ("concat", "concatenate")]
+    if not concats:
+        return
+    # Members per cluster, in mc_cluster's (sorted cluster) order
+    member_idxs = {}
+    for i, c in enumerate(mc.metadata[cluster_col]):
+        member_idxs.setdefault(c, []).append(i)
+    clusters = sorted(member_idxs)
+    if list(mc_cluster["source_cluster"]) != clusters:
+        raise ValueError(f"{cluster_col}: cluster averages are not in sorted cluster order.")
+    for src, save in concats:
+        values = mc.metadata[src]
+        mc_cluster[save] = [
+            ",".join(sorted(set(
+                x.strip()
+                for val in values.iloc[member_idxs[c]]
+                if pd.notna(val)
+                for x in str(val).split(",")
+                if x.strip()
+            )))
+            for c in clusters
+        ]
+
 def apply_filter_threshold(
     mc: MotifCompendium,
     flag_col: str,
@@ -2543,6 +2586,7 @@ def run_tf_sequential(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_filtered, mc_cluster, cluster_cluster_col, aggregations_cluster)
 
     # Weighted ClusterArgs.aggregations
     weighted_aggregations_cluster = []
@@ -3917,6 +3961,7 @@ def run_tf_sequential(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_cluster_filtered, mc_metacluster, metacluster_cluster_col, aggregations_metacluster)
 
     # Weighted ClusterArgs.aggregations
     weighted_aggregations_metacluster = []
@@ -5766,6 +5811,7 @@ def run_tf_combine(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_metacluster_combined, mc_tfatlas, atlascluster_cluster_col, aggregations_atlascluster)
 
     # Weighted aggregations
     weighted_aggregations_atlascluster = []
@@ -7674,6 +7720,7 @@ def run_chrom_sequential(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_filtered, mc_cluster, cluster_cluster_col, aggregations_cluster)
 
     # Weighted ClusterArgs.aggregations
     weighted_aggregations_cluster = []
@@ -8152,6 +8199,7 @@ def run_chrom_sequential(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_cluster_filtered, mc_metacluster, metacluster_cluster_col, aggregations_metacluster)
 
     # Weighted ClusterArgs.aggregations
     weighted_aggregations_metacluster = []
@@ -9702,6 +9750,7 @@ def run_chrom_combine(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_metacluster_combined, mc_chromatlas, atlascluster_cluster_col, aggregations_atlascluster)
     # Weighted aggregations
     weighted_aggregations_atlascluster = []
     for (agg_col_in, agg, agg_col_out) in ClusterArgs.weighted_aggregations:
@@ -11038,6 +11087,7 @@ def run_encode_combine(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_atlascluster_combined, mc_encode, encodecluster_cluster_col, aggregations_encodecluster)
 
     # Weighted aggregations
     weighted_aggregations_encodecluster = []
