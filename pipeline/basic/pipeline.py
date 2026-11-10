@@ -1662,6 +1662,7 @@ if __name__ == "__main__":
                 weight_col=ClusterArgs.scaled_weight_col,
                 compute_quality_stats=args.quality,
                 reference="medoid",
+                concat_split=True,
                 logo_plotting_kws={"ic_scale": False, "trim": False},
             )
             if args.verbose:
@@ -1753,6 +1754,7 @@ if __name__ == "__main__":
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
             reference="medoid",
+            concat_split=True,
             logo_plotting_kws={"ic_scale": False, "trim": False},
         )
         if args.verbose:
@@ -1825,6 +1827,7 @@ if __name__ == "__main__":
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
             reference="medoid",
+            concat_split=True,
             logo_plotting_kws={"ic_scale": False, "trim": False},
         )
         if args.verbose:

@@ -574,6 +574,7 @@ def average_clusters(mc: MotifCompendium, clustering_col: str) -> MotifCompendiu
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
         reference="medoid",
+        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 

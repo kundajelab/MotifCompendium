@@ -1324,6 +1324,7 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
         reference="medoid",
+        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -1332,6 +1333,7 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
         reference="medoid",
+        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -1617,6 +1619,7 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
         reference="medoid",
+        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
     
@@ -1759,6 +1762,7 @@ if __name__ == "__main__":
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
         reference="medoid",
+        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
@@ -1799,6 +1803,7 @@ if __name__ == "__main__":
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
         reference="medoid",
+        concat_split=True,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
