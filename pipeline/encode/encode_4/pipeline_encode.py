@@ -12909,8 +12909,9 @@ def run_encode_combine(args):
 
     # Recompile metadata: 
     def join_unique(values):
+        # Unique items: the values (e.g. cell_slims) can be comma-separated lists themselves
         values = values.dropna().astype(str)
-        return ",".join(sorted(set(values)))
+        return ",".join(sorted(set(x.strip() for value in values for x in value.split(",") if x.strip())))
 
     def recompile_metadata(mc_encode_i, encode_metadata_df, recompile_cols):
         rows_to_ids = (
