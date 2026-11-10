@@ -151,8 +151,16 @@ def test_rerun_with_fewer_rounds_drops_the_rest():
     refs = _references()
     mc = _compendium(refs, LAYOUTS)
     assert _label_kw(mc, refs, 3) == [0, 1, 2]
-    assert _label_kw(mc, refs, 1) == [0]
+    assert _label_kw(mc, refs, 1, keep_other_rounds=False) == [0]
     assert not any(c.startswith("match_") and c.endswith(("1", "2")) for c in mc.metadata.columns)
+
+
+def test_rerun_keeps_other_rounds_by_default():
+    # keep_other_rounds defaults to True: a rerun with fewer rounds leaves the earlier extra rounds
+    refs = _references()
+    mc = _compendium(refs, LAYOUTS)
+    _label_kw(mc, refs, 3)
+    assert _label_kw(mc, refs, 1) == [0, 1, 2]
 
 
 def test_rerun_keep_other_rounds_redoes_round_zero_only():
