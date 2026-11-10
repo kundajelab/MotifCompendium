@@ -879,6 +879,25 @@ def save_replace(mc, path):
     os.replace(temp_path, path)
 
 
+def combine_references(mcs, names, safe):
+    """MotifCompendium.combine(mcs, names) with each motif's reference name in source_compendium.
+
+    combine() may not be given a source_compendium column (the in vitro reference has one): it is left out of
+    the combine and restored in mcs afterwards (next_version's combine() replaced it with the names).
+    """
+    source_col = "source_compendium"
+    saved = []
+    for mc_ref in mcs:
+        if source_col in mc_ref.columns():
+            saved.append((mc_ref, mc_ref.columns().index(source_col), mc_ref[source_col].copy()))
+            mc_ref.delete_columns(source_col)
+    try:
+        return MotifCompendium.combine(mcs, names, safe=safe)
+    finally:
+        for mc_ref, loc, values in saved:
+            mc_ref.metadata.insert(loc, source_col, values)
+
+
 #### STAGE BODIES -----------------------------------------------------------
 
 def run_tf_sequential(args):
@@ -1490,7 +1509,7 @@ def run_tf_sequential(args):
                 if col not in mc_ref.columns():
                     mc_ref[col] = None
 
-        mc_ref_direct = MotifCompendium.combine(
+        mc_ref_direct = combine_references(
             [mc_ref_qc, mc_ref_invitro,],
             ['reference-qc', 'reference-invitro',],
             safe=args.safe,
@@ -5692,7 +5711,7 @@ def run_tf_combine(args):
                 if col not in mc_ref.columns():
                     mc_ref[col] = None
 
-        mc_ref_direct = MotifCompendium.combine(
+        mc_ref_direct = combine_references(
             [mc_ref_qc, mc_ref_invitro,],
             ['reference-qc', 'reference-invitro',],
             safe=args.safe,
