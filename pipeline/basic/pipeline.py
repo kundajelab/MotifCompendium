@@ -2178,6 +2178,7 @@ if __name__ == "__main__":
             html_out=html_motif_collection_path,
             group_by=cluster_col_name,
             average_motif=True,
+            ic_scale=False,
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
