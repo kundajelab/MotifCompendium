@@ -1441,7 +1441,7 @@ def run_tf_sequential(args):
             )
     else:
         # Direct: Combine MotifCompendium
-        for col in list(set(mc_ref_qc.columns() + mc_ref_invitro.columns())):
+        for col in sorted(set(mc_ref_qc.columns() + mc_ref_invitro.columns())):
             for mc_ref in [mc_ref_qc, mc_ref_invitro,]:
                 if col not in mc_ref.columns():
                     mc_ref[col] = None
@@ -4351,15 +4351,15 @@ def run_tf_sequential(args):
     mc_cluster_filtered_name.metadata.loc[mask_direct_c, LabelCols.label_flank_col] = None
 
     # Count occurrence: Core readable TF, TF family (Direct)
-    mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_core_readable_direct = mc_cluster_filtered_name.metadata.explode(LabelCols.direct_label_core_readable_col_set)
 
     # Count occurrence: Core readable TF, TF family
-    mc_cluster_filtered_name[LabelCols.label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered_name[LabelCols.label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_core_readable = mc_cluster_filtered_name.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Flank readable TF family
-    mc_cluster_filtered_name[LabelCols.label_flank_col_set] = mc_cluster_filtered_name[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered_name[LabelCols.label_flank_col_set] = mc_cluster_filtered_name[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_readable_composite = mc_cluster_filtered_name.metadata.explode(LabelCols.label_flank_col_set)
 
 
@@ -5669,7 +5669,7 @@ def run_tf_combine(args):
             )
     else:
         # Direct: Combine MotifCompendium
-        for col in list(set(mc_ref_qc.columns() + mc_ref_invitro.columns())):
+        for col in sorted(set(mc_ref_qc.columns() + mc_ref_invitro.columns())):
             for mc_ref in [mc_ref_qc, mc_ref_invitro,]:
                 if col not in mc_ref.columns():
                     mc_ref[col] = None
@@ -6173,15 +6173,15 @@ def run_tf_combine(args):
 
     # #### Name: Aggregate TF, Composite TF family
     # Count occurrence: Core TF family (Direct)
-    mc_metacluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_metacluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_metacluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_metacluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_metacluster_explode_core_readable_direct = mc_metacluster_combined.metadata.explode(LabelCols.direct_label_core_readable_col_set)
 
     # Count occurrence: Core TF family
-    mc_metacluster_combined[LabelCols.label_core_readable_col_set] = mc_metacluster_combined[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_metacluster_combined[LabelCols.label_core_readable_col_set] = mc_metacluster_combined[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_metacluster_explode_core_readable = mc_metacluster_combined.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_metacluster_combined[LabelCols.label_flank_col_set] = mc_metacluster_combined[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_metacluster_combined[LabelCols.label_flank_col_set] = mc_metacluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_metacluster_explode_flank = mc_metacluster_combined.metadata.explode(LabelCols.label_flank_col_set)
 
     ## Count occurrences: Create pivot table
@@ -8526,11 +8526,11 @@ def run_chrom_sequential(args):
     # ### Final meta-cluster names
     logging.info("Assigning final meta-cluster names...")
     # Count occurrence: Core TF family
-    mc_cluster_filtered[LabelCols.label_core_readable_col_set] = mc_cluster_filtered[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered[LabelCols.label_core_readable_col_set] = mc_cluster_filtered[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_core_readable = mc_cluster_filtered.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_cluster_filtered[LabelCols.label_flank_col_set] = mc_cluster_filtered[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered[LabelCols.label_flank_col_set] = mc_cluster_filtered[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_readable_composite = mc_cluster_filtered.metadata.explode(LabelCols.label_flank_col_set)
 
     ## Count occurrences: Create pivot table
@@ -10066,11 +10066,11 @@ def run_chrom_combine(args):
 
     # #### Final name: Chromatin Atlas
     # Count occurrence: Core TF family
-    mc_metacluster_combined[LabelCols.label_core_readable_col_set] = mc_metacluster_combined[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_metacluster_combined[LabelCols.label_core_readable_col_set] = mc_metacluster_combined[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_metacluster_explode_readable_core = mc_metacluster_combined.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_metacluster_combined[LabelCols.label_flank_col_set] = mc_metacluster_combined[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_metacluster_combined[LabelCols.label_flank_col_set] = mc_metacluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_metacluster_explode_readable_composite = mc_metacluster_combined.metadata.explode(LabelCols.label_flank_col_set)
     ## Count occurrences: Create pivot table
     # Core: All
@@ -10968,7 +10968,7 @@ def run_encode_combine(args):
             )
     else:
         # Direct: Combine MotifCompendium
-        for col in list(set(mc_ref_qc.columns() + mc_ref_invitro.columns())):
+        for col in sorted(set(mc_ref_qc.columns() + mc_ref_invitro.columns())):
             for mc_ref in [mc_ref_qc, mc_ref_invitro,]:
                 if col not in mc_ref.columns():
                     mc_ref[col] = None
@@ -11539,15 +11539,15 @@ def run_encode_combine(args):
 
     # #### Final name: ENCODE Atlas
     # Count occurrence: Core TF family (Direct)
-    mc_atlascluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_atlascluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_atlascluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_atlascluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_atlascluster_explode_core_readable_direct = mc_atlascluster_combined.metadata.explode(LabelCols.direct_label_core_readable_col_set)
 
     # Count occurrence: Core TF family
-    mc_atlascluster_combined[LabelCols.label_core_readable_col_set] = mc_atlascluster_combined[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_atlascluster_combined[LabelCols.label_core_readable_col_set] = mc_atlascluster_combined[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_atlascluster_explode_core_readable = mc_atlascluster_combined.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_atlascluster_combined[LabelCols.label_flank_col_set] = mc_atlascluster_combined[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_atlascluster_combined[LabelCols.label_flank_col_set] = mc_atlascluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_atlascluster_explode_flank = mc_atlascluster_combined.metadata.explode(LabelCols.label_flank_col_set)
 
     ## Count occurrences: Create pivot table
