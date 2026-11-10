@@ -1658,6 +1658,7 @@ def _annotate_per_round(
                     alignment_h_list=match_alignment_hs[i],
                     trim=logo_plotting_kws.get("trim", False),
                     length=logo_plotting_kws.get("length", None),
+                    ic_scale=logo_plotting_kws.get("ic_scale", True),
                 )
             else:
                 mc.add_logos(
