@@ -7,6 +7,7 @@ _IC_SCALED_SIMILARITY = True
 _MAX_CHUNK = -1
 _PROGRESS_BAR = False
 _FAST_PLOTTING = False
+_FLOAT32 = False
 
 
 def get_max_cpus() -> int:
@@ -39,11 +40,16 @@ def get_fast_plotting() -> bool:
     return _FAST_PLOTTING
 
 
+def get_float32() -> bool:
+    """Whether or not to compute similarities in float32 rather than float64."""
+    return _FLOAT32
+
+
 def set_max_cpus(max_cpus: int) -> None:
     """Set the maximum number of CPUs to use."""
     if not isinstance(max_cpus, int):
         raise TypeError("Max CPUs must be an integer.")
-    if max_cpus < 0:
+    if max_cpus < 1:
         raise ValueError("Max CPUs must be >= 1.")
     global _MAX_CPUS
     _MAX_CPUS = max_cpus
@@ -89,3 +95,15 @@ def set_fast_plotting(fast_plotting: bool) -> None:
         raise TypeError("Fast plotting must be a boolean.")
     global _FAST_PLOTTING
     _FAST_PLOTTING = fast_plotting
+
+
+def set_float32(float32: bool) -> None:
+    """Set whether or not to compute similarities in float32 rather than float64.
+
+    float32 is faster and uses half the memory; similarities then differ from float64 in
+    the last bits (about 1e-7), which can flip alignments at near ties.
+    """
+    if not isinstance(float32, bool):
+        raise TypeError("Float32 must be a boolean.")
+    global _FLOAT32
+    _FLOAT32 = float32

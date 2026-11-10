@@ -1,32 +1,34 @@
 # DEVELOPED BY SALIL DESHPANDE
 
-import os
-
-os.environ["NUMBA_CACHE_DIR"] = (
-    f"{os.path.dirname(os.path.abspath(__file__))}/.numba_cache"
-)
-
-from numba import njit
 import numpy as np
+
+import MotifCompendium.utils.config as utils_config
 
 
 ####################
 # PUBLIC FUNCTIONS #
 ####################
 def compute_similarity_and_align(
-    motifsA: np.ndarray, motifsB: np.ndarray
+    motifsA: np.ndarray, motifsB: np.ndarray, float32: bool | None = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Computes similarity and alignment taking into account reverse complements."""
+    """Computes similarity and alignment taking into account reverse complements.
+
+    float32: compute in float32 rather than float64. None reads utils_config.get_float32();
+      worker processes are passed the caller's setting explicitly.
+    """
+    if float32 is None:
+        float32 = utils_config.get_float32()
+    dtype = np.float32 if float32 else np.float64
     # Normalize motifs
-    # Normalize motifs
-    motifsA_normalized = _normalize_mtx(motifsA)
-    motifsB_normalized = _normalize_mtx(motifsB)
+    motifsA_normalized = _normalize_mtx(np.asarray(motifsA, dtype=dtype))
+    motifsB_normalized = _normalize_mtx(np.asarray(motifsB, dtype=dtype))
     # Forward similarity
     sim_1, sim_1_alignment = _compute_similarity(
         motifsA_normalized, motifsB_normalized
     )  # skew-symmetric alignment
     # Reverse complement
     motifsB_normalized_revcomp = _reverse_complement(motifsB_normalized)
+    del motifsB_normalized  # Free up memory
     # Backward similarity
     sim_2, sim_2_alignment = _compute_similarity(
         motifsA_normalized, motifsB_normalized_revcomp
@@ -50,144 +52,61 @@ def compute_similarity_and_align(
 #####################
 # PRIVATE FUNCTIONS #
 #####################
-@njit(cache=True)
 def _normalize_mtx(X):
-    N, L, K = X.shape
-    X_normalized = np.empty_like(X)
-    for i in range(N):
-        norm = 0.0
-        for j in range(L):
-            for k in range(K):
-                norm += X[i, j, k] ** 2
-        invnorm = 1.0 / np.sqrt(norm)
-        for j in range(L):
-            for k in range(K):
-                X_normalized[i, j, k] = X[i, j, k] * invnorm
-    return X_normalized
+    """L2 normalizes each motif. An all-zero motif stays zero, so its similarities are 0."""
+    norm = np.linalg.norm(X, axis=(1, 2), keepdims=True)
+    norm[norm == 0] = 1
+    return X / norm
 
 
-@njit(cache=True)
 def _compute_similarity(motif_set_1, motif_set_2):
-    """Computes similarity and alignment for two sets of motifs."""
+    """Computes similarity and alignment for two sets of motifs.
+
+    For each shift h in [-(L-1), L-1], sim_h[n, m] = sum_p motif_set_1[n, p+h] . motif_set_2[m, p]
+      over the positions where both overlap, as one matmul per shift. A running max keeps the
+      best shift, so only (N, M) arrays are held.
+    On ties, the first maximum in shift order is kept: the smallest h, or the largest h when
+      N < M (as the former kernel, which computed that case transposed).
+    """
     # Get shapes
     N, L, K = motif_set_1.shape
     M, L2, K2 = motif_set_2.shape
     assert L == L2
     assert K == K2
-    # Transpose for efficiency
-    transpose = N < M
-    if transpose:
-        temp = motif_set_1
-        motif_set_1 = motif_set_2
-        motif_set_2 = temp
-    # Compute right side matrices
-    right_side_matrix = _compute_similarity_right_side(motif_set_1)  # (K, 3L-2, N)
-    # Compute left side matrices
-    left_side_matrix = _compute_similarity_left_side(motif_set_2)  # (K, M, 2L-1, 3L-2)
-    # Compute similarity
-    total_sum = _tensor3_matmul_tensor2(
-        left_side_matrix[0], right_side_matrix[0]
-    )  # (M, 2L-1, N)
-    for i in range(1, K):
-        total_sum += _tensor3_matmul_tensor2(
-            left_side_matrix[i].copy(), right_side_matrix[i]
-        )  # (M, 2L-1, N)
-    # Compute best similarity and alignments
-    total_sum = np.transpose(total_sum, (0, 2, 1))  # (N, M, 2L-1)
-    best_similarity, best_alignments = _max_and_shifted_argmax_along_axis2(
-        total_sum, shift=-(L - 1)
-    )  # (N, M), (N, M)
-    # Undo transpose if needed
-    if transpose:
-        best_similarity = best_similarity.T
-        best_alignments = (
-            -best_alignments.T
-        )  # negative because transposing flips alignment
-    assert best_similarity.shape == (M, N)
-    assert best_alignments.shape == (M, N)
-    return best_similarity.T, best_alignments.T  # (N, M), (N, M)
+    # Contiguous copies: a reverse-complemented view has negative strides, which numpy keeps
+    #   through the window reshape and then multiplies without BLAS, roughly 10x slower
+    motif_set_1 = np.ascontiguousarray(motif_set_1)
+    motif_set_2 = np.ascontiguousarray(motif_set_2)
+    shifts = range(-(L - 1), L)
+    if N < M:
+        shifts = reversed(shifts)
+    best_similarity = np.full((N, M), -np.inf, dtype=motif_set_1.dtype)
+    best_alignments = np.zeros((N, M), dtype=np.int16)
+    for h in shifts:
+        width = (L - abs(h)) * K  # Explicit: reshape(-1) fails on an empty stack
+        window_1 = motif_set_1[:, max(h, 0) : L + min(h, 0), :].reshape(N, width)
+        window_2 = motif_set_2[:, max(-h, 0) : L - max(h, 0), :].reshape(M, width)
+        sim_h = window_1 @ window_2.T  # (N, M)
+        improved = sim_h > best_similarity
+        np.copyto(best_similarity, sim_h, where=improved)
+        np.copyto(best_alignments, h, where=improved)
+        del window_1, window_2, sim_h, improved  # Free up memory
+    return best_similarity, best_alignments  # (N, M), (N, M)
 
 
-@njit(cache=True)
-def _compute_similarity_left_side(motifs):
-    """Prepares the left side of the similarity calculation."""
-    M, L, K = motifs.shape
-    left_side_matrix = np.zeros((K, M, 2 * L - 1, 3 * L - 2))
-    for i in range(M):
-        motifs_i = motifs[i]
-        for k in range(K):
-            motifs_i_k = motifs_i[:, k]
-            for j in range(2 * L - 1):
-                left_side_matrix[k, i, j, j : j + L] = motifs_i_k
-    return left_side_matrix  # (K, M, 2L-1, 3L-2)
-
-
-@njit(cache=True)
-def _compute_similarity_right_side(motifs):
-    """Prepares the right side of the similarity calculation."""
-    N, L, K = motifs.shape  # (N, L, K)
-    right_side_matrices = np.zeros((K, 3 * L - 2, N))
-    for i in range(N):
-        right_side_matrices[:, L - 1 : 2 * L - 1, i] = motifs[i].T
-    return right_side_matrices  # (K, 3L-2, N)
-
-
-@njit(cache=True)
-def _tensor3_matmul_tensor2(X, Y):
-    """Multiplies a (N, L, K) tensor with a (K, M) tensor efficiently."""
-    # Old way
-    N, L, K = X.shape
-    M = Y.shape[1]
-    out = np.zeros((N, L, M))  # (N, L, M)
-    for n in range(N):
-        for l in range(L):
-            input_l = X[n, l]
-            out_l = np.zeros(M)
-            for k in range(K):
-                for m in range(M):
-                    out_l[m] += input_l[k] * Y[k, m]
-            out[n, l] = out_l
-    return out
-
-
-@njit
-def _max_and_shifted_argmax_along_axis2(X, shift=0):
-    N, M, L = X.shape
-    max_vals = np.empty((N, M), dtype=np.float64)
-    max_idxs = np.empty((N, M), dtype=np.short)
-    for i in range(N):
-        for j in range(M):
-            max_val = -1.0
-            max_idx = 0
-            for l in range(L):
-                if X[i, j, l] > max_val:
-                    max_val = X[i, j, l]
-                    max_idx = l + shift
-            max_vals[i, j] = max_val
-            max_idxs[i, j] = max_idx
-    return max_vals, max_idxs
-
-
-@njit(cache=True)
 def _reverse_complement(motifs):
     """Computes the reverse complement of a (N, L, K) motif stack."""
     return motifs[:, ::-1, ::-1]
 
 
-@njit
 def _get_alignment_over_rc(sim_1, sim_1_alignment, sim_2, sim_2_alignment):
-    N, M = sim_1.shape
-    sim = np.empty((N, M), dtype=np.single)
-    alignment_rc = np.empty((N, M), dtype=np.bool_)
-    alignment_h = np.empty((N, M), dtype=np.short)
-    for i in range(N):
-        for j in range(M):
-            if sim_1[i, j] > sim_2[i, j]:
-                sim[i, j] = sim_1[i, j]
-                alignment_rc[i, j] = False
-                alignment_h[i, j] = sim_1_alignment[i, j]
-            else:
-                sim[i, j] = sim_2[i, j]
-                alignment_rc[i, j] = True
-                alignment_h[i, j] = sim_2_alignment[i, j]
+    """Picks the better of the forward and reverse complement alignments.
+
+    Ties go to the forward strand, as on the GPU. Similarities are clipped at 1, which
+      float32 rounding can exceed.
+    """
+    alignment_rc = sim_2 > sim_1
+    sim = np.where(alignment_rc, sim_2, sim_1)
+    np.minimum(sim, 1, out=sim)
+    alignment_h = np.where(alignment_rc, sim_2_alignment, sim_1_alignment)
     return sim, alignment_rc, alignment_h

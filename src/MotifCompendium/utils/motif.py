@@ -32,6 +32,57 @@ def single_or_many_motifs(func):
     return wrapper
 
 
+def calculate_metrics(func):
+    """Decorator for motif metrics: single or many motifs, plus optional flank trimming.
+
+    Wraps func with single_or_many_motifs() and adds a keyword-only trim_importance. When it
+    is None (the default), func is called on the motifs as given. Otherwise each motif is
+    trimmed as trim_motif() trims it (left untrimmed if no position passes the threshold),
+    L1 normalized, and func is called once per trimmed length on all motifs of that length.
+    """
+    decorated = single_or_many_motifs(func)
+
+    @functools.wraps(func)
+    def wrapper(motifs, *args, trim_importance: float | int | None = None, **kwargs):
+        validate_motif(motifs)
+        # No trim
+        if trim_importance is None:
+            return decorated(motifs, *args, **kwargs)
+        if not (
+            isinstance(trim_importance, (int, float)) and 0 <= trim_importance <= 1
+        ):
+            raise ValueError("trim_importance must be a number in [0, 1].")
+        single = motifs.ndim == 2
+        if single:
+            motifs = motifs[np.newaxis, :, :]  # (1, L, 4)
+        N, L, _ = motifs.shape
+        if N == 0:
+            raise ValueError("Cannot compute metrics for an empty motif stack.")
+        per_position_totals = np.sum(np.abs(motifs), axis=2)  # (N, L)
+        included_positions = per_position_totals > trim_importance * np.sum(
+            per_position_totals, axis=1, keepdims=True
+        )  # (N, L)
+        kept = included_positions.any(axis=1)
+        starts = np.where(kept, np.argmax(included_positions, axis=1), 0)
+        lengths = (
+            np.where(kept, L - np.argmax(included_positions[:, ::-1], axis=1), L)
+            - starts
+        )
+        results = None
+        for length in np.unique(lengths):
+            idxs = np.flatnonzero(lengths == length)
+            trimmed = l1_norm_motif(
+                motifs[idxs[:, None], starts[idxs, None] + np.arange(length)]
+            )  # (n, length, 4)
+            trimmed_results = decorated(trimmed, *args, **kwargs)
+            if results is None:
+                results = np.empty(N, dtype=np.asarray(trimmed_results).dtype)
+            results[idxs] = trimmed_results
+        return results[0] if single else results
+
+    return wrapper
+
+
 def validate_motif(motifs: np.ndarray) -> None:
     """Validate that a variable represents a motif/stack."""
     if not isinstance(motifs, np.ndarray):
@@ -54,6 +105,14 @@ def validate_motif_stack(motifs: np.ndarray) -> None:
     validate_motif(motifs)
     if not len(motifs.shape) == 3:
         raise ValueError(f"Motifs must be of shape (N, L, 4).")
+
+
+def validate_motif_stack_standard(motifs: np.ndarray) -> None:
+    """Validate that a motif stack is a (N, L, 4) np.ndarray.
+
+    Same as validate_motif_stack(), as motifs are always 4 channels (ACGT).
+    """
+    validate_motif_stack(motifs)
 
 
 #######################
@@ -90,7 +149,7 @@ def pad_motif(motifs: np.ndarray, pad_to: int) -> np.ndarray:
 
 
 @single_or_many_motifs
-def resize_motif(motifs: np.ndarray, resize_to: int) -> np.ndarray:
+def resize_motif(motifs: np.ndarray, resize_to: int, ic: bool = False) -> np.ndarray:
     """Resize a motif or motif stacks (by squashing or padding) to a specified length.
 
     If the given motifs are shorter than resize_to, pad with 0s until it is large
@@ -100,6 +159,8 @@ def resize_motif(motifs: np.ndarray, resize_to: int) -> np.ndarray:
     Args:
         motifs: A (L, 4) motif or (N, L, 4) motif stack.
         resize_to: The length to squash or pad the motifs to.
+        ic: Whether to pick the window by information content scaled importance, as
+          needed for PFMs/PPMs, whose positions all have the same total.
 
     Returns:
         A (resize_to, 4) motif or (N, resize_to, 4) motif stack.
@@ -112,10 +173,11 @@ def resize_motif(motifs: np.ndarray, resize_to: int) -> np.ndarray:
     elif L > resize_to:
         # Squash to the desired length
         num_squashes = L - resize_to + 1
+        motifs_scored = np.abs(ic_scale(motifs) if ic else motifs)
         squash_sums = np.empty((N, num_squashes))
         for i in range(num_squashes):
             squash_sums[:, i] = np.sum(
-                np.abs(motifs[:, i : i + resize_to, :]), axis=(1, 2)
+                motifs_scored[:, i : i + resize_to, :], axis=(1, 2)
             )
         top_i = np.argmax(squash_sums, axis=1)
         return motifs[
@@ -271,6 +333,64 @@ def align_motifs(
     return aligned_motifs
 
 
+def select_alignments(
+    alignment_rc_matrix: np.ndarray,
+    alignment_h_matrix: np.ndarray,
+    cluster_idxs: list[np.ndarray],
+    similarity_matrix: np.ndarray | None = None,
+    weights: np.ndarray | None = None,
+    reference: str = "medoid",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Select per-motif alignment vectors placing each motif in its cluster's frame.
+
+    Pairwise alignment matrices describe how any motif aligns to any other motif.
+    Averaging a cluster requires collapsing that down to one vector per motif, relative to
+    a single reference motif per cluster. This picks that reference and reads off its row.
+
+    Args:
+        alignment_rc_matrix: An (N, N) forward/reverse complement alignment matrix.
+        alignment_h_matrix: An (N, N) horizontal alignment matrix.
+        cluster_idxs: One array of member indices per cluster.
+        similarity_matrix: An (N, N) similarity matrix. Required for reference="medoid".
+        weights: An optional (N, ) vector of motif weights.
+        reference: Which member provides each cluster's reference frame. "medoid" uses
+          the member with the highest weighted similarity to the rest of its cluster.
+          "first" uses the lowest-indexed member.
+
+    Returns:
+        A tuple of an (N, ) alignment_rc vector and an (N, ) alignment_h vector.
+
+    Note:
+        "medoid" depends only on which motifs are in a cluster, never on their ordering,
+          so a cluster average is stable under row permutations. With "first", the average
+          changes whenever the lowest-indexed member leaves the cluster.
+    """
+    if reference not in ("medoid", "first"):
+        raise ValueError(
+            f"{reference} is not a supported reference. Use 'medoid' or 'first'."
+        )
+    if reference == "medoid" and similarity_matrix is None:
+        raise ValueError("similarity_matrix is required when reference='medoid'.")
+    N = alignment_rc_matrix.shape[0]
+    alignment_rc = np.zeros(N, dtype=alignment_rc_matrix.dtype)
+    alignment_h = np.zeros(N, dtype=alignment_h_matrix.dtype)
+    for c_idxs in cluster_idxs:
+        c_idxs = np.asarray(c_idxs)
+        if reference == "first":
+            ref_idx = c_idxs[0]
+        else:
+            weights_c = (
+                np.ones(c_idxs.shape[0]) if weights is None else weights[c_idxs]
+            )
+            similarity_c = similarity_matrix[np.ix_(c_idxs, c_idxs)].astype(np.double)
+            np.fill_diagonal(similarity_c, 0)  # Centrality is about the rest of the cluster
+            # argmax breaks ties toward the lowest index, keeping the choice deterministic
+            ref_idx = c_idxs[np.argmax(similarity_c @ weights_c)]
+        alignment_rc[c_idxs] = alignment_rc_matrix[ref_idx, c_idxs]
+        alignment_h[c_idxs] = alignment_h_matrix[ref_idx, c_idxs]
+    return alignment_rc, alignment_h
+
+
 def average_motifs(
     motif_stack: np.ndarray,
     alignment_rc: np.ndarray,
@@ -278,6 +398,7 @@ def average_motifs(
     *,
     weights: np.ndarray | None = None,
     match_original_length: bool = True,
+    cluster_idxs: list[np.ndarray] | None = None,
 ) -> np.ndarray:
     """Compute the average motif of a stack of motifs.
 
@@ -297,13 +418,37 @@ def average_motifs(
         match_original_length: Whether to match the original length of the motifs. If
           True, the average motif will be made to be the same length as the original
           motifs. If False, the average motif will have the length of the original motif
-          stack.
+          stack. Must be True when averaging clusters.
+        cluster_idxs: If given, one array of member indices per cluster. Each cluster is
+          averaged separately and the averages are returned as a (k, L, 4) stack. The
+          alignment vectors must place each motif in its own cluster's frame (see
+          select_alignments()).
 
     Returns:
-        The average motif.
+        The average motif, or a stack of per-cluster averages when cluster_idxs is given.
     """
     # Check inputs
     validate_motif_stack(motif_stack)
+    if cluster_idxs is not None:
+        if not match_original_length:
+            raise ValueError(
+                "match_original_length must be True when averaging clusters, as averages"
+                " of differing lengths cannot be stacked."
+            )
+        if len(cluster_idxs) == 0:
+            return np.zeros((0, motif_stack.shape[1], motif_stack.shape[2]))
+        return np.stack(
+            [
+                average_motifs(
+                    motif_stack[c_idxs, :, :],
+                    alignment_rc[c_idxs],
+                    alignment_h[c_idxs],
+                    weights=None if weights is None else weights[c_idxs],
+                )
+                for c_idxs in cluster_idxs
+            ],
+            axis=0,
+        )
     N, L, K = motif_stack.shape
     if weights is None:
         weights = np.ones(N)
@@ -369,6 +514,8 @@ def remove_motif_component(
     remove_motifs: np.ndarray,
     alignment_rc: np.ndarray,
     alignment_h: np.ndarray,
+    *,
+    clip_to_motif_sign: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Remove the component of one set of motifs from another set of motifs.
 
@@ -392,6 +539,9 @@ def remove_motif_component(
           remove_motifs align with main_motifs. alignment_h[i] represents how many
           positions to the right remove_motifs[i] must be shifted to align with
           main_motifs[i].
+        clip_to_motif_sign: If True, values of the residual whose sign is opposite to
+          that of the motif (by its sum) are set to 0: negative values of positive motifs
+          and positive values of negative motifs. If False, the residual is not clipped.
 
     Returns:
         A (N, L, 4) motif stack representing the subtracted motifs after main_motifs has
@@ -416,7 +566,13 @@ def remove_motif_component(
         scalar_projection * remove_motifs_aligned
     )  # Component in main_motifs
     main_motifs_updated = main_motifs - scaled_removed_motifs
-    # NOTE: no longer clipping: main_motifs_updated = np.clip(main_motifs_updated, a_min=0, a_max=None)
+    if clip_to_motif_sign:
+        motif_sign = np.where(
+            np.sum(main_motifs, axis=(1, 2), keepdims=True) < 0, -1, 1
+        )
+        main_motifs_updated = (
+            np.clip(main_motifs_updated * motif_sign, a_min=0, a_max=None) * motif_sign
+        )  # Clip values of the opposite sign to the motif
     # Return
     return main_motifs_updated, scaled_removed_motifs
 
@@ -435,6 +591,8 @@ def minusxlogx(x: np.ndarray, base: int) -> np.ndarray:
 
 def normalized_last_axis_entropy(x: np.ndarray) -> np.ndarray:
     """Computes the entropy on the last axis assuming that x >= 0."""
+    if x.shape[-1] <= 1:  # A single (or no) outcome has zero entropy; avoids a log of base 1
+        return np.zeros(x.shape[:-1] + (1,), dtype=np.result_type(x.dtype, np.float64))
     x_sum = np.sum(x, axis=-1, keepdims=True)
     x_normalized = np.divide(
         x, x_sum, out=np.zeros_like(x, dtype=x.dtype), where=(x_sum != 0)
@@ -470,11 +628,34 @@ def ic_scale(motifs: np.ndarray) -> np.ndarray:
 
 @single_or_many_motifs
 def abs_ic_scale_normalize(x: np.ndarray) -> np.ndarray:
-    """Takes the absolute value then IC scales and L1 normalizes."""
+    """Takes the absolute value then IC scales and L1 normalizes.
+
+    A motif that is all zero after IC scaling stays all zero.
+    """
     x = np.abs(x)
     x = ic_scale(x)
-    x /= np.sum(x, axis=(1, 2), keepdims=True)
-    return x
+    return l1_norm_motif(x)
+
+
+@single_or_many_motifs
+def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
+    """L1 normalizes each motif, so that the absolute values of each motif sum to 1.
+
+    An all-zero motif stays all zero.
+
+    Args:
+        motifs: A (L, 4) motif or (N, L, 4) motif stack.
+
+    Returns:
+        The L1 normalized motif or motif stack.
+    """
+    norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
+    return np.divide(
+        motifs,
+        norm,
+        out=np.zeros_like(motifs, dtype=np.result_type(motifs.dtype, np.float32)),
+        where=(norm != 0),
+    )
 
 
 @single_or_many_motifs
@@ -485,8 +666,15 @@ def motif_posneg_sum(x: np.ndarray) -> str | list[str]:
 
 @single_or_many_motifs
 def motif_posneg_max(x: np.ndarray) -> str | list[str]:
-    """Classifies each motif as being positive or negative based on max value."""
-    return ["pos" if np.max(m) > 0 else "neg" for m in np.sum(x, axis=(1, 2)) > 0]
+    """Classifies each motif as being positive or negative based on max value.
+
+    A motif is positive if its largest value is at least as large as its most negative
+    value is in magnitude.
+    """
+    return [
+        "pos" if p else "neg"
+        for p in np.max(x, axis=(1, 2)) >= -np.min(x, axis=(1, 2))
+    ]
 
 
 ################################

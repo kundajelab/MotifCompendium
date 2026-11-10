@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 
 from MotifCompendium import MotifCompendium as MotifCompendiumClass
@@ -90,34 +92,62 @@ def calculate_filters(
           filter out low quality or low information content motifs. For guidance on the
           value of thresholds to use, see MotifCompendium Tutorial 6 - Motif Filtering.
     """
+    # Motifs that are all zero once IC scaled have no defined entropy or composition: NaN
+    undefined = ~(
+        np.sum(utils_motif.abs_ic_scale_normalize(mc.motifs), axis=(1, 2)) > 0
+    )
+
+    def _nan_if_undefined(values: np.ndarray) -> np.ndarray:
+        values = np.asarray(values, dtype=float)
+        values[undefined] = np.nan
+        return values
+
     # Calculate filter metrics
     for filter_metric in metric_list:
         match filter_metric:
             case "motif_entropy":
-                mc["motif_entropy"] = calculate_full_motif_entropy(mc.motifs)
+                mc["motif_entropy"] = _nan_if_undefined(
+                    calculate_full_motif_entropy(mc.motifs)
+                )
             case "weighted_base_entropy":
-                mc["weighted_base_entropy"] = calculate_weighted_base_entropy(mc.motifs)
+                mc["weighted_base_entropy"] = _nan_if_undefined(
+                    calculate_weighted_base_entropy(mc.motifs)
+                )
             case "weighted_position_entropy":
-                mc["weighted_position_entropy"] = calculate_weighted_position_entropy(
-                    mc.motifs
+                mc["weighted_position_entropy"] = _nan_if_undefined(
+                    calculate_weighted_position_entropy(mc.motifs)
                 )
             case "posbase_entropy_score":
-                mc["posbase_entropy_score"] = calculate_position_versus_base_entropy(
-                    mc.motifs
+                mc["posbase_entropy_score"] = _nan_if_undefined(
+                    calculate_position_versus_base_entropy(mc.motifs)
                 )
             case "copair_entropy_score":
-                mc["copair_entropy_score"] = calculate_copair_entropy(mc.motifs)
+                mc["copair_entropy_score"] = _nan_if_undefined(
+                    calculate_copair_entropy(mc.motifs)
+                )
             case "copair_composition":
-                mc["copair_composition"] = calculate_copair_composition(mc.motifs)
+                mc["copair_composition"] = _nan_if_undefined(
+                    calculate_copair_composition(mc.motifs)
+                )
             case "dinuc_entropy_score":
-                mc["dinuc_entropy_score"] = calculate_dinucleotide_entropy(mc.motifs)
+                mc["dinuc_entropy_score"] = _nan_if_undefined(
+                    calculate_dinucleotide_entropy(mc.motifs)
+                )
             case "dinuc_composition":
-                mc["dinuc_composition"] = (
+                mc["dinuc_composition"] = _nan_if_undefined(
                     calculate_dinucleotide_alternating_composition(mc.motifs)
                 )
             case "dinuc_score":
-                mc["dinuc_score"] = calculate_dinucleotide_score(mc.motifs)
+                mc["dinuc_score"] = _nan_if_undefined(
+                    calculate_dinucleotide_score(mc.motifs)
+                )
             case "posneg_inverted":
+                if "posneg" not in mc.columns():  # e.g. from build() of motif arrays
+                    warnings.warn(
+                        "Skipping posneg_inverted: the MotifCompendium has no 'posneg'"
+                        " column."
+                    )
+                    continue
                 mc["posneg_inverted"] = (
                     utils_motif.motif_posneg_max(mc.motifs) != mc["posneg"]
                 )
@@ -160,7 +190,7 @@ def calculate_full_motif_entropy(x: np.ndarray) -> float | np.ndarray:
     """
     x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
     x_fullmotif = np.reshape(x, (x.shape[0], -1))
-    return utils_motif.normalized_last_axis_entropy(x_fullmotif)
+    return utils_motif.normalized_last_axis_entropy(x_fullmotif).squeeze(axis=-1)
 
 
 @utils_motif.single_or_many_motifs
@@ -214,7 +244,7 @@ def calculate_weighted_position_entropy(x: np.ndarray) -> float | np.ndarray:
     x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
     across_position_entropy = np.stack(
         [
-            utils_motif.normalized_last_axis_entropy(x[:, :, i]).squeeze()
+            utils_motif.normalized_last_axis_entropy(x[:, :, i]).squeeze(axis=-1)
             for i in range(x.shape[2])
         ],
         axis=1,
@@ -248,10 +278,10 @@ def calculate_position_versus_base_entropy(x: np.ndarray) -> float | np.ndarray:
     x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(x, axis=2)
-    ).squeeze()  # (N, )
+    ).squeeze(axis=-1)  # (N, )
     across_base_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(x, axis=1)
-    ).squeeze()  # (N, )
+    ).squeeze(axis=-1)  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
 
 
@@ -283,14 +313,17 @@ def calculate_copair_entropy(x: np.ndarray) -> float | np.ndarray:
     x_cross = x[:, :, :, np.newaxis] @ x[:, :, np.newaxis, :]  # (N, L, 4, 4)
     copair_mask = np.triu(np.ones(x.shape[2]), k=1).astype(np.bool_)
     copair = x_cross[:, :, copair_mask]  # (N, L, 6)
-    copair /= np.sum(copair, axis=(1, 2), keepdims=True)  # Normalize copair
+    copair_sum = np.sum(copair, axis=(1, 2), keepdims=True)
+    copair = np.divide(
+        copair, copair_sum, out=np.zeros_like(copair), where=(copair_sum != 0)
+    )  # Normalize copair (a motif without co-occurring bases stays zero)
     # across-position entropy * (1 - across-base entropy) for copair
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(copair, axis=2)
-    ).squeeze()  # (N, )
+    ).squeeze(axis=-1)  # (N, )
     across_base_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(copair, axis=1)
-    ).squeeze()  # (N, )
+    ).squeeze(axis=-1)  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
 
 
@@ -366,18 +399,22 @@ def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
         x_even[:, :, :, np.newaxis] @ x_odd[:, :, np.newaxis, :]
     )  # (N, L/2, 4, 4)
     dinucleotide = np.reshape(
-        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], -1)
+        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], x.shape[2] ** 2)
     )  # (N, L/2, 16)
-    dinucleotide /= np.sum(
-        dinucleotide, axis=(1, 2), keepdims=True
-    )  # Normalize dinucleotide
+    dinucleotide_sum = np.sum(dinucleotide, axis=(1, 2), keepdims=True)
+    dinucleotide = np.divide(
+        dinucleotide,
+        dinucleotide_sum,
+        out=np.zeros_like(dinucleotide),
+        where=(dinucleotide_sum != 0),
+    )  # Normalize dinucleotide (a motif without dinucleotides stays zero)
     # across-position entropy * (1 - across-base entropy) for dinucleotide
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(dinucleotide, axis=2)
-    ).squeeze()  # (N, )
+    ).squeeze(axis=-1)  # (N, )
     across_base_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(dinucleotide, axis=1)
-    ).squeeze()  # (N, )
+    ).squeeze(axis=-1)  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
 
 
@@ -470,7 +507,7 @@ def calculate_dinucleotide_score(x: np.ndarray) -> float | np.ndarray:
     return np.max(np.sum(dinucleotide_scores, axis=1), axis=(1, 2))  # (N, )
 
 
-@calculate_metrics
+@utils_motif.calculate_metrics
 def calculate_truncated(x: np.ndarray, threshold: float = 0.1) -> bool | np.ndarray:
     """Calculate whether a motif or motif stack is truncated.
 
@@ -489,11 +526,11 @@ def calculate_truncated(x: np.ndarray, threshold: float = 0.1) -> bool | np.ndar
     max_pos = np.argmax(np.sum(np.abs(x), axis=2), axis=1)  # (N, )
     motif_length = x.shape[1]
     return (max_pos < threshold * motif_length) | (
-        max_pos > (1 - threshold) * motif_length
-    )
+        motif_length - 1 - max_pos < threshold * motif_length
+    )  # The same margin at both ends
 
 
-@calculate_metrics
+@utils_motif.calculate_metrics
 def calculate_possum_vs_negsum(x: np.ndarray) -> float | np.ndarray:
     """Calculate the ratio of the sum of positive values to the absolute value of the sum of negative values in a motif or motif stack.
 
@@ -516,7 +553,7 @@ def calculate_possum_vs_negsum(x: np.ndarray) -> float | np.ndarray:
         - When either positive or negative signal is 0, the ratio will be +inf.
         - When both positive and negative signal are 0, the ratio will be 0.
     """
-    validate_motif_stack_standard(x)
+    utils_motif.validate_motif_stack_standard(x)
 
     sum_positive = np.sum(x * (x > 0), axis=(1, 2))  # (N,)
     abs_sum_negative = np.abs(np.sum(x * (x < 0), axis=(1, 2)))  # (N,)
@@ -537,7 +574,7 @@ def calculate_possum_vs_negsum(x: np.ndarray) -> float | np.ndarray:
     return ratio
 
 
-@calculate_metrics
+@utils_motif.calculate_metrics
 def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
     """Calculate the ratio of the dominant signal to the weaker signal in a motif or motif stack.
 
@@ -560,10 +597,10 @@ def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
         - When either positive or negative signal is 0, the ratio will be +inf.
         - When both positive and negative signal are 0, the ratio will be 0.
     """
-    validate_motif_stack_standard(x)
+    utils_motif.validate_motif_stack_standard(x)
 
-    max_positive = np.max(x, axis=(1, 2))  # (N,)
-    abs_min_negative = np.abs(np.min(x, axis=(1, 2)))  # (N,)
+    max_positive = np.maximum(np.max(x, axis=(1, 2)), 0)  # (N,)
+    abs_min_negative = np.maximum(-np.min(x, axis=(1, 2)), 0)  # (N,)
 
     pos_dominant = max_positive >= abs_min_negative
 
@@ -581,7 +618,7 @@ def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
     return ratio
 
 
-@calculate_metrics
+@utils_motif.calculate_metrics
 def calculate_max_vs_mean(x: np.ndarray) -> float | np.ndarray:
     """Calculate the ratio of the max value to the mean value in a motif or motif stack.
 
@@ -602,7 +639,7 @@ def calculate_max_vs_mean(x: np.ndarray) -> float | np.ndarray:
         compared to the rest of the signal. This suggests that the motif has a
         very sharp peak.
     """
-    validate_motif_stack_standard(x)
+    utils_motif.validate_motif_stack_standard(x)
     max_abs = np.max(np.abs(x), axis=(1, 2))  # (N, )
     mean_abs = np.mean(np.abs(x), axis=(1, 2))  # (N, )
     return np.divide(

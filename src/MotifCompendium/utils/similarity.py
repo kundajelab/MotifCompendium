@@ -123,18 +123,22 @@ def compute_similarity_prealigned(
     else:
         motif_stack_A = _motif_4_to_8(motif_stack_A)  # 8 channel
         motif_stack_B = _motif_4_to_8(motif_stack_B)  # 8 channel
-    motif_stack_A /= np.linalg.norm(
-        motif_stack_A, axis=(1, 2), keepdims=True
-    )  # L2 normalize
-    motif_stack_B /= np.linalg.norm(
-        motif_stack_B, axis=(1, 2), keepdims=True
-    )  # L2 normalize
+    motif_stack_A = _l2_normalize(motif_stack_A)  # L2 normalize
+    motif_stack_B = _l2_normalize(motif_stack_B)  # L2 normalize
     # COMPUTE
     similarity = np.sum(motif_stack_A * motif_stack_B, axis=(1, 2))
     np.clip(
         similarity, 0, 1, out=similarity
     )  # Clip similarity to [0, 1] due to numerical precision issues
     return similarity
+
+
+def _l2_normalize(motif_stack: np.ndarray) -> np.ndarray:
+    """L2 normalizes each motif. An all-zero motif stays zero, so its similarity is 0."""
+    norm = np.linalg.norm(motif_stack, axis=(1, 2), keepdims=True)
+    return np.divide(
+        motif_stack, norm, out=np.zeros_like(motif_stack, dtype=float), where=(norm != 0)
+    )
 
 
 ###############################################
@@ -222,7 +226,7 @@ def _compute_similarity_and_align_parallel(
                 for c in to_do_calculations
             ]
     else:
-        if utils_config.get_max_cpus() == 1 or len(calculations) == 1:
+        if utils_config.get_max_cpus() == 1 or len(to_do_calculations) == 1:
             # SINGLE CPU CALCULATIONS
             to_do_results = [
                 compute_similarity_and_align(
@@ -233,9 +237,13 @@ def _compute_similarity_and_align_parallel(
         else:
             # MULTI-CPU CALCULATIONS
             inputs = [
-                (motif_stack_list[c[0]], motif_stack_list[c[1]])
+                (
+                    motif_stack_list[c[0]],
+                    motif_stack_list[c[1]],
+                    utils_config.get_float32(),
+                )
                 for c in to_do_calculations
-            ]
+            ]  # float32 passed explicitly, as a worker may not inherit this process' config
             num_processes = min(
                 utils_config.get_max_cpus(), multiprocessing.cpu_count()
             )  # don't use more CPUs than available
