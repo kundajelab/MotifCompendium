@@ -40,7 +40,9 @@ import numpy as np
 import pandas as pd
 
 import MotifCompendium
-import MotifCompendium.utils.analysis as utils_analysis
+import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.export as export
+import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
@@ -263,12 +265,12 @@ def assign_direct_composite(
     indirect_reference_motifs_raw = indirect_reference_motifs
 
     # Initial: IC-scale (only once)
-    if utils_config.get_ic_scale():
+    if utils_config.get_ic_scaled_similarity():
         ic_scale = True
         my_motifs = utils_motif.ic_scale(my_motifs)
         direct_reference_motifs = utils_motif.ic_scale(direct_reference_motifs)
         indirect_reference_motifs = utils_motif.ic_scale(indirect_reference_motifs)
-        utils_config.set_ic_scale(False)  # Turn off IC scale for rest of function
+        utils_config.set_ic_scaled_similarity(False)  # Turn off IC scale for rest of function
     else:
         ic_scale = False
 
@@ -334,7 +336,8 @@ def assign_direct_composite(
         match_motif,
         alignment_rc,
         alignment_h,
-    )
+        clip_to_motif_sign=True,
+    )[0]
     # Remove motifs with no match
     my_motifs[~match_mask] = 0
     # Save match information
@@ -382,7 +385,8 @@ def assign_direct_composite(
                     match_motif,
                     alignment_rc,
                     alignment_h,
-                )
+                    clip_to_motif_sign=True,
+                )[0]
                 # Remove motifs with no match
                 my_motifs[~match_mask] = 0
                 # Save match information
@@ -398,7 +402,7 @@ def assign_direct_composite(
 
     # Restore IC-scale setting
     if ic_scale:
-        utils_config.set_ic_scale(True)
+        utils_config.set_ic_scaled_similarity(True)
     
     # Save match information
     for i in range(len(match_scores)):
@@ -408,7 +412,8 @@ def assign_direct_composite(
         if save_images:
             # Generate forward logos if not provided
             target_mc.add_logos(
-                match_motifs[i], f"{save_col_prefix}_logo{i}", logo_trimming
+                match_motifs[i], f"{save_col_prefix}_logo{i}",
+                logo_plotting_kws={"ic_scale": False, "trim": logo_trimming},
             )
 
 
@@ -1036,7 +1041,7 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
     mc_crosscluster.add_logos(
         motifs=aligned_motifs,
         image_name=CompositeArgs.bellman_logo_col,
-        trim=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
     )
 
 
@@ -1208,7 +1213,7 @@ def identify_composites(mc_crosscluster, mc_ref_direct_monomer, mc_ref_qc_cluste
             mc_encode_composite.delete_images(image_name)
         width = max(len(segment) for segment in logos[j])
         stack = np.stack([np.pad(segment, ((0, width - len(segment)), (0, 0))) for segment in logos[j]])
-        mc_encode_composite.add_logos(stack, image_name, trim=0)
+        mc_encode_composite.add_logos(stack, image_name, logo_plotting_kws={"ic_scale": False, "trim": 0})
     for j in range(2, n_sub):  # Further subunits: no logo (the composite HTML tables list them)
         image_name = f"{composite_ref_col}_logo{j}"
         if image_name in mc_encode_composite.images():
@@ -1271,8 +1276,8 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
             CompositeArgs.bellman_name_col, CompositeArgs.bellman_label_col, CompositeArgs.bellman_logo_col,
             f'{LabelCols.best_label_ref_col}_score0', f'{LabelCols.best_label_ref_col}_name0', f'{LabelCols.best_label_ref_col}_logo0',
         ],
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict_crosscluster,
     )
 
@@ -1326,8 +1331,8 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
     mc_encode_composite.summary_table_html(
         html_out=composite_paths_ns.html_composite_path,
         columns=html_columns_crosscluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict,
     )
 
@@ -1523,8 +1528,8 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
     mc_crosscluster.summary_table_html(
         html_out=paths.html_crosscluster_path,
         columns=html_columns_crosscluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict_crosscluster,
     )
 
@@ -1533,8 +1538,8 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
     mc_crosscluster_filtered.summary_table_html(
         html_out=paths.html_crosscluster_filtered_path,
         columns=html_columns_crosscluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict_crosscluster,
     )
 
@@ -1544,8 +1549,8 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
         mc_crosscluster_removed.summary_table_html(
             html_out=paths.html_crosscluster_removed_path,
             columns=html_columns_crosscluster,
-            logo_trimming=VisualizeArgs.html_logo_trim,
             editable=True,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             column_desc_dict=html_column_desc_dict_crosscluster,
         )
 
@@ -1609,7 +1614,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
     # ### Export
     # Export as MEME txt
     os.makedirs(os.path.dirname(paths.meme_crosscluster_path), exist_ok=True)
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_crosscluster,
         name_col=MetadataCols.name_col,
         save_loc=paths.meme_crosscluster_path,
@@ -1617,7 +1622,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
     )
 
     os.makedirs(os.path.dirname(paths.meme_crosscluster_filtered_path), exist_ok=True)
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_crosscluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=paths.meme_crosscluster_filtered_path,
@@ -1626,7 +1631,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
 
     if getattr(args, "save_all", False):
         os.makedirs(os.path.dirname(paths.meme_crosscluster_removed_path), exist_ok=True)
-        utils_analysis.export_compendium_meme(
+        export.export_meme(
             mc=mc_crosscluster_removed,
             name_col=MetadataCols.name_col,
             save_loc=paths.meme_crosscluster_removed_path,
@@ -1666,7 +1671,7 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
 
     # MEME txt
     path = out_path('export', '', '.meme.txt')
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_level_flag,
         name_col=MetadataCols.name_col,
         save_loc=path,
@@ -1678,7 +1683,7 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
     # MoDISco HDF5
     if args.export_modisco:
         path = out_path('export', '', '.h5')
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_level_flag,
             name_col=MetadataCols.name_col,
             save_loc=path,
@@ -1700,8 +1705,8 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
         mc_level_flag.summary_table_html(
             html_out=path,
             columns=html_columns_level,
-            logo_trimming=VisualizeArgs.html_logo_trim,
             editable=True,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             column_desc_dict=column_desc_dict,
         )
         if args.verbose:
@@ -2118,7 +2123,8 @@ def _draw_missing_logos(mc, what):
             mc_missing = mc[missing]
             mc_missing.delete_images(image_name)
             motifs = mc_missing.get_standard_motif_stack()
-            mc_missing.add_logos(utils_motif.reverse_complement(motifs) if reverse else motifs, image_name, VisualizeArgs.html_logo_trim)
+            mc_missing.add_logos(utils_motif.reverse_complement(motifs) if reverse else motifs, image_name,
+                                 logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim})
             for i, image in zip(missing, mc_missing.get_images(image_name)):
                 images[i] = image
             mc.set_images(image_name, images)
@@ -2149,11 +2155,11 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
     mc_encodecluster.summary_table_html(
         html_out=cpaths.html_encodecluster_filtered_path,
         columns=html_columns_level,
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict_level,
     )
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_encodecluster,
         name_col=name_col,
         save_loc=cpaths.meme_encodecluster_filtered_path,
@@ -2179,11 +2185,11 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
         mc_encodecluster_removed.summary_table_html(
             html_out=cpaths.html_encodecluster_removed_path,
             columns=html_columns_removed,
-            logo_trimming=VisualizeArgs.html_logo_trim,
             editable=True,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             column_desc_dict={col: html_column_desc_dict.get(col, col) for col in html_columns_removed},
         )
-        utils_analysis.export_compendium_meme(
+        export.export_meme(
             mc=mc_encodecluster_removed,
             name_col=name_col,
             save_loc=cpaths.meme_encodecluster_removed_path,
@@ -2576,7 +2582,7 @@ def run_crosscluster_constituents(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
     paths = crosscluster_paths(args)
@@ -2619,7 +2625,7 @@ def run_encodecluster_constituents(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
     cpaths = composite_paths(getattr(args, "composite_dir", None) or default_composite_dir(args.output_dir))
@@ -2668,7 +2674,7 @@ def run_encode_combine(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 
@@ -2755,6 +2761,7 @@ def run_encode_combine(args):
         mc_ref_qc = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
+            prefix_names=True, add_posneg=True, file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
         mc_ref_invitro = MotifCompendium.load(args.ref_invitro, safe=args.safe)
@@ -2762,6 +2769,7 @@ def run_encode_combine(args):
         mc_ref_invitro = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
+            prefix_names=True, add_posneg=True, file_col="source",
         )
     if args.ref_direct:
         if args.ref_direct.endswith(".mc"):
@@ -2770,6 +2778,7 @@ def run_encode_combine(args):
             mc_ref_direct = MotifCompendium.build_from_pfm(
                 pfm_dict={os.path.splitext(os.path.basename(args.ref_direct))[0]: args.ref_direct},
                 safe=args.safe,
+                prefix_names=True, add_posneg=True, file_col="source",
             )
     else:
         # Direct: Combine MotifCompendium
@@ -2818,6 +2827,7 @@ def run_encode_combine(args):
     mc_modelcluster_combined = MotifCompendium.combine(
         [mc_modelcluster_filtered_tf, mc_modelcluster_filtered_chrom, mc_modelcluster_filtered_procap],
         safe=args.safe,
+        source_col=None,
     )
 
 
@@ -2855,6 +2865,7 @@ def run_encode_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=crosscluster_cluster_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=crosscluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -2896,6 +2907,7 @@ def run_encode_combine(args):
         aggregations=aggregations_crosscluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
+        reference="medoid",
     )
 
     # Number of FiNeMo hits: NaN, not 0, for a crosscluster without hits information (only modelclusters of
@@ -2954,7 +2966,8 @@ def run_encode_combine(args):
     mc_crosscluster.add_motif_strings(
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
-        specificity=VisualizeArgs.motif_string_specificity
+        specificity=VisualizeArgs.motif_string_specificity,
+        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -2981,15 +2994,17 @@ def run_encode_combine(args):
             mc_ref_qc_i = mc_ref_qc[mc_ref_qc[MetadataCols.name_col].isin(ref_name_constituents_i)]
 
             # Annotate with best reference constituents
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_tfatlas_i,
-                assign_from_mc=mc_ref_qc_i,
+            annotation.annotate_from_compendium(
+                mc=mc_tfatlas_i,
+                reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                min_score=0,
-                max_submotifs=max_submotifs_i,
+                method="per_round",
+                min_match_similarity=0,
+                max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                keep_other_rounds=True,
             )
 
         ## [Direct] Reference annotations 
@@ -3061,16 +3076,18 @@ def run_encode_combine(args):
     # mc_crosscluster[ref_readable_name_col] = None
 
     ## [General] Label contribclusters
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_crosscluster,
-        assign_from_mc=mc_ref_qc,
-        from_label_col=MetadataCols.name_col,
+    annotation.annotate_from_compendium(
+        mc=mc_crosscluster,
+        reference_mc=mc_ref_qc,
+        reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        keep_other_rounds=True,
     )
 
     ## Annotate: Centroids (Indirect)
@@ -3139,9 +3156,10 @@ def run_encode_combine(args):
     # #### Filter
     # Calculate filters
     mc_crosscluster[FilterArgs.filter_flag_col] = False
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc_crosscluster,
         metric_list=MotifFilterArgs.motif_metrics,
+        ic_scale=False,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -3175,23 +3193,26 @@ def run_encode_combine(args):
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
             use_gpu=args.use_gpu,
-            ic_scale=ic_scale,
+            ic_scaled_similarity=ic_scale,
             fast_plotting=args.fast_plot,
         )
 
         # Assign label: From QC Removed
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_crosscluster,
-            assign_from_mc=mc_qc_removed[~(
+        annotation.annotate_from_compendium(
+            mc=mc_crosscluster,
+            reference_mc=mc_qc_removed[~(
                 (mc_qc_removed[LabelCols.label_readable_col] == FilterArgs.filter_flag_types[-1])
                 & (mc_qc_removed[MetadataCols.num_seqlet_col] < 250)
             )],  # Do not use: Unvalidated, less than 250 seqlets
-            from_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
+            reference_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
             save_col_prefix=MetadataCols.qc_col,
-            min_score=FilterArgs.qc_min_score_removed,
-            max_submotifs=1,
+            method="per_round",
+            min_match_similarity=FilterArgs.qc_min_score_removed,
+            max_composite_size=1,
             label_unsigned=False,
             save_images=False,
+            logo_plotting_kws={"ic_scale": False, "trim": True},
+            keep_other_rounds=True,
         )
 
         # Scale: On
@@ -3200,7 +3221,7 @@ def run_encode_combine(args):
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
             use_gpu=args.use_gpu,
-            ic_scale=ic_scale,
+            ic_scaled_similarity=ic_scale,
             fast_plotting=args.fast_plot,
         )
 
@@ -3268,6 +3289,7 @@ def run_encode_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -3304,6 +3326,7 @@ def run_encode_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -3642,20 +3665,23 @@ def run_encode_combine(args):
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
             use_gpu=args.use_gpu,
-            ic_scale=ic_scale,
+            ic_scaled_similarity=ic_scale,
             fast_plotting=args.fast_plot,
         )
 
         # Assign label: From QC Filtered
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_crosscluster_filtered,
-            assign_from_mc=mc_qc_passed,
-            from_label_col=LabelCols.label_readable_col,  # After v21: Change to label_readable_col
+        annotation.annotate_from_compendium(
+            mc=mc_crosscluster_filtered,
+            reference_mc=mc_qc_passed,
+            reference_label_col=LabelCols.label_readable_col,  # After v21: Change to label_readable_col
             save_col_prefix=MetadataCols.qc_col,
-            min_score=FilterArgs.qc_min_score_filtered,
-            max_submotifs=1,
+            method="per_round",
+            min_match_similarity=FilterArgs.qc_min_score_filtered,
+            max_composite_size=1,
             label_unsigned=False,
             save_images=False,
+            logo_plotting_kws={"ic_scale": False, "trim": True},
+            keep_other_rounds=True,
         )
 
         # Scale: On
@@ -3664,7 +3690,7 @@ def run_encode_combine(args):
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
             use_gpu=args.use_gpu,
-            ic_scale=ic_scale,
+            ic_scaled_similarity=ic_scale,
             fast_plotting=args.fast_plot,
         )
 
@@ -3804,6 +3830,7 @@ def run_encode_combine(args):
     mc_crosscluster_removed = MotifCompendium.combine(
         [mc_crosscluster_removed, mc_crosscluster_filtered_removed],
         safe=args.safe,
+        source_col=None,
     )
 
 
@@ -3933,20 +3960,23 @@ def run_encode_combine(args):
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
             use_gpu=args.use_gpu,
-            ic_scale=ic_scale,
+            ic_scaled_similarity=ic_scale,
             fast_plotting=args.fast_plot,
         )
 
         # Assign label: From QC Filtered
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_crosscluster_filtered,
-            assign_from_mc=mc_qc_lowq,
-            from_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
+        annotation.annotate_from_compendium(
+            mc=mc_crosscluster_filtered,
+            reference_mc=mc_qc_lowq,
+            reference_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
             save_col_prefix=MetadataCols.qc_col,
-            min_score=FilterArgs.qc_min_score_filtered,
-            max_submotifs=1,
+            method="per_round",
+            min_match_similarity=FilterArgs.qc_min_score_filtered,
+            max_composite_size=1,
             label_unsigned=False,
             save_images=False,
+            logo_plotting_kws={"ic_scale": False, "trim": True},
+            keep_other_rounds=True,
         )
 
         # Scale: On
@@ -3955,7 +3985,7 @@ def run_encode_combine(args):
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
             use_gpu=args.use_gpu,
-            ic_scale=ic_scale,
+            ic_scaled_similarity=ic_scale,
             fast_plotting=args.fast_plot,
         )
 
