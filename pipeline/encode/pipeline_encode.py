@@ -3331,16 +3331,17 @@ def run_encode_combine(args):
 
 
     # #### Final name: ENCODE Atlas
-    # Count occurrence: Core TF family (Direct)
-    mc_modelcluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_modelcluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    # Count occurrence: Core TF family (Direct). The *_set columns hold the families sorted, a list: a set prints in
+    # its string-hash order, which differs between runs (they are saved in the modelclusters' .mc and TSVs)
+    mc_modelcluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_modelcluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_modelcluster_explode_core_readable_direct = mc_modelcluster_combined.metadata.explode(LabelCols.direct_label_core_readable_col_set)
 
     # Count occurrence: Core TF family
-    mc_modelcluster_combined[LabelCols.label_core_readable_col_set] = mc_modelcluster_combined[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_modelcluster_combined[LabelCols.label_core_readable_col_set] = mc_modelcluster_combined[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_modelcluster_explode_core_readable = mc_modelcluster_combined.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_modelcluster_combined[LabelCols.label_flank_col_set] = mc_modelcluster_combined[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_modelcluster_combined[LabelCols.label_flank_col_set] = mc_modelcluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_modelcluster_explode_flank = mc_modelcluster_combined.metadata.explode(LabelCols.label_flank_col_set)
 
     ## Count occurrences: Create pivot table
