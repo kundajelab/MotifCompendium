@@ -8,12 +8,14 @@ cluster (C1: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of
   procapnet   the same for the ProCapNet atlas
   encode      columns: the final ENCODE motifs (--encode-mc) with a ChromBPNet or ProCapNet constituent, via each
               cluster's C3 and its encodecluster_name; each cell coloured by the models it comes from: red ChromBPNet,
-              blue ProCapNet, purple both (BPNet's motifs left out: its models have no cell types)
+              blue ProCapNet, black both (BPNet's motifs left out: its models have no cell types)
 Rows: the cell types of --organ-tsv, by system, then organ, then cell type, each system's rows ordered by a
 clustering; all other cell types (cell lines and the cell types the table does not have) collapsed into one row,
-"cell-line", at the end. Columns: hierarchical clustering (weighted Euclidean, average linkage) into --n-col-clusters
-groups, ordered by their mean fill, then by a clustering within each group (encode: on whether any model has the
-motif in the cell type). Only the compendiums' metadata is read.
+"cell-line", at the end; labels sized to the rows (no overlap), the systems' brackets left of them. Columns: the single
+motifs (left), then the composite ones (right; composite of C3, encode: of C5), each half by hierarchical clustering
+(weighted Euclidean, average linkage) into --n-col-clusters groups, ordered by their mean fill, then by a clustering
+within each group (encode: on whether any model has the motif in the cell type). Only the compendiums' metadata is
+read.
 
 Outputs, per matrix (by default <chrombpnet-combined-dir>/eval, <procapnet-combined-dir>/eval and
 <--encode-mc's directory>/../eval):
@@ -50,13 +52,14 @@ NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
 CELLTYPE_COL = "celltype"
 MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
-ENCODECLUSTER_NAME_COL = "encodecluster_name"  # C3 -> its final ENCODE motif (NaN: none)
+ENCODECLUSTER_NAME_COL = "encodecluster_name"
+COMPOSITE_COL = "composite"  # C3 -> its final ENCODE motif (NaN: none)
 CELL_LINE = "cell-line"
 
 MATRICES = ["chrombpnet", "procapnet", "encode"]
 # The final ENCODE matrix: model sources as bits; colours by code (0: none, 1: ChromBPNet, 2: ProCapNet, 3: both)
 SOURCES = [("chrombpnet", "ChromBPNet", 1), ("procapnet", "ProCapNet", 2)]
-SOURCE_COLORS = ["white", "red", "blue", "purple"]
+SOURCE_COLORS = ["white", "red", "blue", "black"]
 
 
 def read_metadata(path: str) -> pd.DataFrame:
@@ -85,7 +88,9 @@ def set_plot_style(font_path: str) -> None:
     mpl.rcParams["svg.fonttype"] = "none"
     if os.path.exists(font_path):
         fm.fontManager.addfont(font_path)
-        plt.rcParams["font.family"] = fm.FontProperties(fname=font_path).get_name()
+        name = fm.FontProperties(fname=font_path).get_name()
+        plt.rcParams["font.family"] = name
+        plt.rcParams["font.sans-serif"] = [name]  # generic sans (e.g. logomaker's letters) as well
     else:
         logging.warning(f"Font not found, matplotlib's default used: {font_path}")
 
@@ -151,7 +156,47 @@ def order_columns(binary: pd.DataFrame, n_clusters: int) -> list:
     return column_order
 
 
+def ordered_halves(binary: pd.DataFrame, composite: dict, n_clusters: int) -> list:
+    """[(label, columns)]: the single motifs, then the composite ones, each half ordered by order_columns."""
+    halves = []
+    for label, is_composite in (("Single motifs", False), ("Composite motifs", True)):
+        cols = [c for c in binary.columns if bool(composite.get(c, False)) == is_composite]
+        if len(cols) > 2:
+            cols = order_columns(binary[cols], min(n_clusters, len(cols) - 1))
+        halves.append((label, list(cols)))
+    return halves
+
+
 #### PLOT ---------------------------------------------------------------------------------------------------------
+def mark_halves(ax, halves: list, fontsize: float) -> None:
+    """A line between the halves of a heatmap's columns; each half's name and size above it."""
+    start = 0
+    for i, (label, cols) in enumerate(halves):
+        if i:
+            ax.axvline(start, color="black", linewidth=1.5)
+        if cols:
+            text = f"{label} ({len(cols):,})"
+            if len(cols) / sum(len(c) for _, c in halves) < 0.2:  # a narrow half: its name on two lines
+                text = text.replace(" ", "\n", 1)
+            ax.text(start + len(cols) / 2, 1.005, text, transform=ax.get_xaxis_transform(), ha="center",
+                    va="bottom", fontsize=fontsize)
+        start += len(cols)
+
+
+def fit_ytick_labels(ax, labels: list, max_size: float = 10.0, min_size: float = 6.0) -> float:
+    """One label per k rows of a heatmap, k the smallest at which a label of min_size fits (0.8 x k rows' height,
+    the axes laid out): no two overlap. Returns the font size."""
+    ax.figure.canvas.draw()
+    row_pt = ax.get_window_extent().height / ax.figure.dpi * 72 / len(labels)
+    step = 1
+    while min(max_size, 0.8 * step * row_pt) < min_size:
+        step += 1
+    size = min(max_size, 0.8 * step * row_pt)
+    ax.set_yticks(np.arange(len(labels)) + 0.5)
+    ax.set_yticklabels([label if i % step == 0 else "" for i, label in enumerate(labels)], rotation=0, fontsize=size)
+    return size
+
+
 def add_category_brackets(ax, categories: list, x_pos: float, line_width: float, font_size: float) -> None:
     """A bracket and label left of the heatmap for each run of equal categories (one per row, top to bottom).
 
@@ -173,30 +218,39 @@ def add_category_brackets(ax, categories: list, x_pos: float, line_width: float,
 
 
 def plot_matrix(codes: pd.DataFrame, colors: list, rows: pd.DataFrame, column_labels: dict, xlabel: str,
-                output_dir: str, bracket_x: float, legend: list | None = None) -> None:
-    """Heatmap of integer codes (code i -> colors[i]), its systems bracketed; saves the matrix and the figure."""
+                output_dir: str, halves: list, bracket_x: float | None = None, legend: list | None = None) -> None:
+    """Heatmap of integer codes (code i -> colors[i]), its columns in halves (single, composite motifs), its systems
+    bracketed left of the row labels (bracket_x: axes coordinates; None: just left of the longest label); saves the
+    matrix and the figure."""
     os.makedirs(output_dir, exist_ok=True)
     tsv_path = os.path.join(output_dir, "motif-celltype_matrix.tsv")
     codes.to_csv(tsv_path, sep="\t")
     logging.info(f"Saved {tsv_path}")
 
-    plt.figure(figsize=(15, 15))
-    ax = sns.heatmap(codes.rename(columns=column_labels), cmap=ListedColormap(colors), vmin=-0.5,
-                     vmax=len(colors) - 0.5, cbar=False)
-    plt.subplots_adjust(left=0.25)  # space for the brackets
-    systems = rows.set_index(CELLTYPE_COL).loc[codes.index, "system"].str.replace("-system", "").tolist()
-    add_category_brackets(ax, systems, x_pos=bracket_x, font_size=10, line_width=1)
-    plt.yticks(np.arange(codes.shape[0]) + 0.5, codes.index, rotation=0)
-    plt.xlabel(xlabel)
-    plt.ylabel("")
+    fig, ax = plt.subplots(figsize=(15, 15))
+    sns.heatmap(codes.rename(columns=column_labels), ax=ax, cmap=ListedColormap(colors), vmin=-0.5,
+                vmax=len(colors) - 0.5, cbar=False)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("")
     if legend:
         ax.legend(handles=legend, title="Model", loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
-    plt.tight_layout()
+    fig.tight_layout()
+    size = fit_ytick_labels(ax, list(codes.index))
+    mark_halves(ax, halves, fontsize=11)
+    fig.tight_layout()
+    # The systems' brackets: left of the row labels
+    fig.canvas.draw()
+    if bracket_x is None:
+        renderer = fig.canvas.get_renderer()
+        left = min(t.get_window_extent(renderer).x0 for t in ax.get_yticklabels() if t.get_text())
+        bracket_x = ax.transAxes.inverted().transform((left, 0))[0] - 0.004
+    systems = rows.set_index(CELLTYPE_COL).loc[codes.index, "system"].str.replace("-system", "").tolist()
+    add_category_brackets(ax, systems, x_pos=bracket_x, font_size=size + 1, line_width=1)
     for fmt in ("svg", "png"):
         path = os.path.join(output_dir, f"motif-celltype_matrix.{fmt}")
-        plt.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
+        fig.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
         logging.info(f"Saved {path}")
-    plt.close()
+    plt.close(fig)
 
 
 def simplest_names(metadata: pd.DataFrame) -> dict:
@@ -213,9 +267,11 @@ def atlas_matrix(combined_dir: str, label: str, organ_df: pd.DataFrame, args, ou
     logging.info(f"{binary.shape[0]} cell types, {binary.shape[1]} of the {len(c3)} motifs")
     rows, binary = collapse_rows(binary, organ_df)
     binary = binary.loc[order_rows(binary, rows)]
-    binary = binary.loc[:, order_columns(binary, args.n_col_clusters)]
+    halves = ordered_halves(binary, dict(zip(c3[NAME_COL], c3[COMPOSITE_COL])), args.n_col_clusters)
+    binary = binary.loc[:, [c for _, cols in halves for c in cols]]
+    logging.info(", ".join(f"{h}: {len(cols)}" for h, cols in halves))
     plot_matrix(binary, ["white", "black"], rows, simplest_names(c3), f"ENCODE MotifCompendium: {label} motifs",
-                output_dir, args.bracket_x)
+                output_dir, halves, args.bracket_x)
 
 
 def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
@@ -244,13 +300,15 @@ def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
         rows, collapsed[source] = collapse_rows(b, organ_df)
     any_model = (sum(collapsed.values()) > 0).astype(int)
     any_model = any_model.loc[order_rows(any_model, rows)]
-    any_model = any_model.loc[:, order_columns(any_model, args.n_col_clusters)]
+    halves = ordered_halves(any_model, dict(zip(encode[NAME_COL], encode[COMPOSITE_COL])), args.n_col_clusters)
+    any_model = any_model.loc[:, [c for _, cols in halves for c in cols]]
+    logging.info(", ".join(f"{h}: {len(cols)}" for h, cols in halves))
     codes = sum(bit * collapsed[s].loc[any_model.index, any_model.columns] for s, _, bit in SOURCES)
 
     legend = [mpatches.Patch(facecolor=SOURCE_COLORS[code], edgecolor="black", linewidth=0.5,
                              label=" + ".join(label for (_, label, bit) in SOURCES if code & bit))
               for code in range(1, len(SOURCE_COLORS))]
-    plot_matrix(codes, SOURCE_COLORS, rows, simplest_names(encode), "ENCODE MotifCompendium", output_dir,
+    plot_matrix(codes, SOURCE_COLORS, rows, simplest_names(encode), "ENCODE MotifCompendium", output_dir, halves,
                 args.bracket_x, legend=legend)
 
 
@@ -266,8 +324,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--procapnet-output-dir", help="Default: <procapnet-combined-dir>/eval")
     parser.add_argument("--encode-output-dir", help="Default: <directory of --encode-mc>/../eval")
     parser.add_argument("--n-col-clusters", type=int, default=15, help="Column groups (default: 15)")
-    parser.add_argument("--bracket-x", type=float, default=-0.075,
-                        help="The system brackets' x, in axes coordinates (default: -0.075)")
+    parser.add_argument("--bracket-x", type=float, default=None,
+                        help="The system brackets' x, in axes coordinates (default: just left of the row labels)")
     parser.add_argument("--font-path", default=DEFAULT_FONT)
     args = parser.parse_args()
     needed = {"chrombpnet": ["chrombpnet_combined_dir"], "procapnet": ["procapnet_combined_dir"],

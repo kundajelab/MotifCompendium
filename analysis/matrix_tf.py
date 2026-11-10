@@ -5,9 +5,10 @@ From tfatlas/encode/src/eval/eval_motif-tf_matrix.ipynb, on the run's level name
 motifs (its modelclusters, C3: <combined-dir>/mc/motifcompendium_modelcluster_filtered.mc), the rows the TF
 families of its per-head clusters (C1: <counts-dir>, <profile-dir> /mc/motifcompendium_cluster_filtered.mc). A cell
 is grey when a cluster of that family belongs to the motif (its modelcluster_name), red when one of them is direct
-(direct_type A, B-NZ or B-Z). Columns: hierarchical clustering (weighted Euclidean, average linkage) into
---n-col-clusters groups, ordered by their mean fill, then by a clustering within each group. Only the compendiums'
-metadata is read.
+(direct_type A, B-NZ or B-Z). Columns: the single motifs (left), then the composite ones (right), each half by
+hierarchical clustering (weighted Euclidean, average linkage) into --n-col-clusters groups, ordered by their mean
+fill, then by a clustering within each group. Row labels: every k-th family, k the smallest at which they do not
+overlap. Only the compendiums' metadata is read.
 
 Outputs (--output-dir, by default <combined-dir>/eval):
   motif-tf_matrix.svg, motif-tf_matrix.png
@@ -40,6 +41,7 @@ NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
 FAMILY_COL = "family"
 MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
+COMPOSITE_COL = "composite"
 DIRECT_TYPE_COL = "direct_type"
 DIRECT_TYPES = ["A", "B-NZ", "B-Z"]  # of "A", "B-NZ", "B-Z", "C", "X"
 
@@ -56,7 +58,9 @@ def set_plot_style(font_path: str) -> None:
     mpl.rcParams["svg.fonttype"] = "none"
     if os.path.exists(font_path):
         fm.fontManager.addfont(font_path)
-        plt.rcParams["font.family"] = fm.FontProperties(fname=font_path).get_name()
+        name = fm.FontProperties(fname=font_path).get_name()
+        plt.rcParams["font.family"] = name
+        plt.rcParams["font.sans-serif"] = [name]  # generic sans (e.g. logomaker's letters) as well
     else:
         logging.warning(f"Font not found, matplotlib's default used: {font_path}")
 
@@ -88,6 +92,46 @@ def order_columns(binary: pd.DataFrame, n_clusters: int) -> list:
     return column_order
 
 
+def ordered_halves(binary: pd.DataFrame, composite: dict, n_clusters: int) -> list:
+    """[(label, columns)]: the single motifs, then the composite ones, each half ordered by order_columns."""
+    halves = []
+    for label, is_composite in (("Single motifs", False), ("Composite motifs", True)):
+        cols = [c for c in binary.columns if bool(composite.get(c, False)) == is_composite]
+        if len(cols) > 2:
+            cols = order_columns(binary[cols], min(n_clusters, len(cols) - 1))
+        halves.append((label, list(cols)))
+    return halves
+
+
+def mark_halves(ax, halves: list, fontsize: float) -> None:
+    """A line between the halves of a heatmap's columns; each half's name and size above it."""
+    start = 0
+    for i, (label, cols) in enumerate(halves):
+        if i:
+            ax.axvline(start, color="black", linewidth=1.5)
+        if cols:
+            text = f"{label} ({len(cols):,})"
+            if len(cols) / sum(len(c) for _, c in halves) < 0.2:  # a narrow half: its name on two lines
+                text = text.replace(" ", "\n", 1)
+            ax.text(start + len(cols) / 2, 1.005, text, transform=ax.get_xaxis_transform(), ha="center",
+                    va="bottom", fontsize=fontsize)
+        start += len(cols)
+
+
+def fit_ytick_labels(ax, labels: list, max_size: float = 10.0, min_size: float = 6.0) -> float:
+    """One label per k rows of a heatmap, k the smallest at which a label of min_size fits (0.8 x k rows' height,
+    the axes laid out): no two overlap. Returns the font size."""
+    ax.figure.canvas.draw()
+    row_pt = ax.get_window_extent().height / ax.figure.dpi * 72 / len(labels)
+    step = 1
+    while min(max_size, 0.8 * step * row_pt) < min_size:
+        step += 1
+    size = min(max_size, 0.8 * step * row_pt)
+    ax.set_yticks(np.arange(len(labels)) + 0.5)
+    ax.set_yticklabels([label if i % step == 0 else "" for i, label in enumerate(labels)], rotation=0, fontsize=size)
+    return size
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--combined-dir", required=True,
@@ -96,8 +140,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--profile-dir", help="Profile head directory (C1); default: <combined-dir>/../profile")
     parser.add_argument("--output-dir", help="Default: <combined-dir>/eval")
     parser.add_argument("--n-col-clusters", type=int, default=15, help="Column groups (default: 15)")
-    parser.add_argument("--xtick-every", type=int, default=15, help="A motif label every n columns (default: 15)")
-    parser.add_argument("--ytick-every", type=int, default=2, help="A family label every n rows (default: 2)")
+    parser.add_argument("--xtick-every", type=int, default=15,
+                        help="A motif label every n columns of each half (default: 15)")
     parser.add_argument("--font-path", default=DEFAULT_FONT)
     return parser.parse_args()
 
@@ -127,10 +171,12 @@ def main() -> None:
     binary_direct = (pd.crosstab(c1_direct[FAMILY_COL], c1_direct[MODELCLUSTER_NAME_COL]) > 0).astype(int)
     binary_direct = binary_direct.reindex(index=binary.index, columns=binary.columns, fill_value=0)
 
-    # Columns ordered
-    column_order = order_columns(binary, args.n_col_clusters)
+    # Columns: single motifs, then composite ones, each half ordered
+    halves = ordered_halves(binary, dict(zip(c3[NAME_COL], c3[COMPOSITE_COL])), args.n_col_clusters)
+    column_order = [c for _, cols in halves for c in cols]
     binary = binary.loc[:, column_order]
     binary_direct = binary_direct.loc[:, column_order]
+    logging.info(", ".join(f"{label}: {len(cols)}" for label, cols in halves))
 
     # Matrix
     os.makedirs(output_dir, exist_ok=True)
@@ -140,27 +186,32 @@ def main() -> None:
 
     # Motif labels: simple_name without posneg, confidence
     simplest = dict(zip(c3[NAME_COL], c3[SIMPLE_NAME_COL].astype(str).str.split("_").str[0]))
-    xtick_labels = [simplest.get(c, c) if i % args.xtick_every == 0 else "" for i, c in enumerate(binary.columns)]
-    ytick_labels = [r if i % args.ytick_every == 0 else "" for i, r in enumerate(binary.index)]
+    # every xtick_every-th column of each half, none closer than xtick_every to the one before (across halves)
+    xtick_labels, last = [], -args.xtick_every
+    for pos, (i, c) in enumerate((i, c) for _, cols in halves for i, c in enumerate(cols)):
+        keep = i % args.xtick_every == 0 and pos - last >= args.xtick_every
+        xtick_labels.append(simplest.get(c, c) if keep else "")
+        last = pos if keep else last
 
     # Plot: grey layer, red overlay where direct
     set_plot_style(args.font_path)
-    plt.figure(figsize=(15, 15))
-    ax = sns.heatmap(binary, cmap="Greys", cbar=False)
+    fig, ax = plt.subplots(figsize=(15, 15))
+    sns.heatmap(binary, ax=ax, cmap="Greys", cbar=False)
     sns.heatmap(binary_direct, ax=ax, mask=binary_direct == 0, cmap=ListedColormap(["red"]), cbar=False,
                 xticklabels=False, yticklabels=False)
     ax.set_xticks(np.arange(binary.shape[1]) + 0.5)
     ax.set_xticklabels(xtick_labels, rotation=90)
-    ax.set_yticks(np.arange(binary.shape[0]) + 0.5)
-    ax.set_yticklabels(ytick_labels, rotation=0)
     ax.set_xlabel("ENCODE MotifCompendium")
     ax.set_ylabel("Transcription factors (TFs)")
-    plt.tight_layout()
+    fig.tight_layout()
+    fit_ytick_labels(ax, list(binary.index))
+    mark_halves(ax, halves, fontsize=11)
+    fig.tight_layout()
     for fmt in ("svg", "png"):
         path = os.path.join(output_dir, f"motif-tf_matrix.{fmt}")
-        plt.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
+        fig.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
         logging.info(f"Saved {path}")
-    plt.close()
+    plt.close(fig)
 
 
 if __name__ == "__main__":
