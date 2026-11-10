@@ -286,6 +286,21 @@ def collect_previous_args(upstream_dirs):
     return previous
 
 #### FUNCTIONS ---------------------------------------------------------------
+def align_compendiums(mcs: list) -> None:
+    """Give each MotifCompendium the metadata columns and images of all of them, None where missing.
+
+    MotifCompendium.combine() needs the same columns and images in each. Some only exist where a step
+    found something, e.g. the round-1 label columns of a head that has a composite meta-cluster.
+    """
+    all_columns = set().union(*(mc.columns() for mc in mcs))
+    all_images = set().union(*(mc.images() for mc in mcs))
+    for mc in mcs:
+        for col in sorted(all_columns - set(mc.columns())):
+            mc[col] = None
+        for image_name in sorted(all_images - set(mc.images())):
+            mc.set_images(image_name=image_name, images=[None] * len(mc))
+
+
 def assign_direct_composite(
     target_mc: MotifCompendium.MotifCompendium,
     direct_reference_mc: MotifCompendium.MotifCompendium,
@@ -5618,7 +5633,8 @@ def run_tf_combine(args):
     logging.info("Combining counts + profile meta-clusters...")
 
     # #### Pairwise similarity
-    # Combine MotifCompendium
+    # Combine MotifCompendium (all columns and images, None where a head has none)
+    align_compendiums([mc_metacluster_filtered_counts, mc_metacluster_filtered_profile])
     mc_metacluster_combined = MotifCompendium.combine(
         [mc_metacluster_filtered_counts, mc_metacluster_filtered_profile],
         safe=args.safe,
@@ -9430,7 +9446,8 @@ def run_chrom_combine(args):
     logging.info("Combining counts + profile meta-clusters...")
 
     # #### Pairwise similarity
-    # Combine MotifCompendium
+    # Combine MotifCompendium (all columns and images, None where a head has none)
+    align_compendiums([mc_metacluster_filtered_counts, mc_metacluster_filtered_profile])
     mc_metacluster_combined = MotifCompendium.combine(
         [mc_metacluster_filtered_counts, mc_metacluster_filtered_profile],
         safe=args.safe,
