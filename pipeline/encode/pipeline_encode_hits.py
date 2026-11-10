@@ -883,16 +883,15 @@ def run_encode_hits(args):
             factor = 10 ** (-exp)
             return np.ceil(x * factor) / factor
 
+        # (None, no common limit, when no filtered cluster has hits, e.g. only removed ones)
+        disttotss_values_filtered = [
+            np.asarray(values, dtype=float)
+            for values in mc_level_filtered[HitsCols.distToTSS_values_col]
+            if isinstance(values, np.ndarray) and values.size > 0
+        ]
         disttotss_max = round_up_to_1_sigfig(
-            np.nanpercentile(
-                np.concatenate([
-                    np.asarray(values, dtype=float)
-                    for values in mc_level_filtered[HitsCols.distToTSS_values_col]
-                    if isinstance(values, np.ndarray) and values.size > 0
-                ]),
-                90,
-            )
-        )
+            np.nanpercentile(np.concatenate(disttotss_values_filtered), 90)
+        ) if disttotss_values_filtered else None
 
         # Plot per-motif figures
         for mc_level_i in level_mcs:
@@ -915,7 +914,7 @@ def run_encode_hits(args):
                 if values is None or (not hasattr(values, '__len__')) or len(values) == 0:
                     disttotss_images.append(None)
                 else:
-                    fig = plot_disttotss_boxplot(values, xlim=(0, disttotss_max))
+                    fig = plot_disttotss_boxplot(values, xlim=None if disttotss_max is None else (0, disttotss_max))
                     disttotss_images.append(utils_plotting.encode_figure_as_utf8(fig))
 
             mc_level_i.set_images(HitsCols.region_type_barplot_col, region_type_images)
