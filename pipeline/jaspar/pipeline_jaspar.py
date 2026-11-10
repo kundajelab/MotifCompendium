@@ -177,7 +177,7 @@ def export_compendium_meme(
     utils_analysis.export_compendium_meme(
         mc=mc,
         name_col=name_col,
-        save_loc=save_loc,
+        save_loc=save_loc, probabilities=False,
     )
 
 

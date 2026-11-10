@@ -1298,6 +1298,8 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
         if chain_case:
             expected, _ = brute_force_masked(proj, q, starts, ends, penalty, max_count)
             expected = np.where(np.isfinite(expected), np.sqrt(np.maximum(expected, 0.0)), -np.inf)
+            # By N up to max_count, as every collapse: -inf past the most matches the target allows
+            expected = np.pad(expected, (0, max_count + 1 - len(expected)), constant_values=-np.inf)
         else:
             expected = np.full(max_count + 1, -np.inf)
             expected[0] = 0.0
@@ -2238,7 +2240,7 @@ def test_match_pos_penalty(new, n_cases=96, seed=59):
             return core - pen
 
         n_top = min(len(set(starts.tolist())), max_count) if collapse == "none" else max_count
-        expected = np.full(n_top + 1, -np.inf)
+        expected = np.full(max_count + 1, -np.inf)  # By N up to max_count (every collapse): -inf past n_top
         expected[0] = 0.0
         for N in range(1, n_top + 1):
             for chosen in itertools.combinations(range(len(proj)), N):
@@ -2349,6 +2351,47 @@ def test_candidate_cache(new, seed=61):
     return n_bad
 
 
+def test_batched_similarity(new, n_cases=48, seed=67):
+    """s. batched_similarity=True (one product over zero-padded candidates, window energies from cumulative sums):
+    the profile, scores and sim_score as with the per-length computation (the default) up to rounding (1e-12), on
+    every collapse, signed and unsigned, with and without trimming, overlap and position penalties; its candidates
+    on 8 channels for signed motifs and 4 for unsigned ones. (Where two alignments tie exactly, the number of
+    matches chosen may differ: compared here are the profile and the scores.)"""
+    import warnings
+    rng = np.random.default_rng(seed)
+    n_bad = 0
+    for i in range(n_cases):
+        F, M, L = int(rng.integers(1, 5)), int(rng.integers(3, 9)), int(rng.integers(2, 20))
+        signed = i % 3 == 2
+        stack = rng.normal(size=(F, M, 4)) if signed else rng.random((F, M, 4)) ** 3
+        stack[:, :int(rng.integers(0, 2))] = 0
+        target = rng.normal(size=(L, 4)) if signed else rng.random((L, 4)) ** 3
+        collapse = COLLAPSES[i % len(COLLAPSES)]
+        kw = dict(collapse=collapse, match_count_max=3 if collapse in ("sum_norm", "none") else 2,
+                  sim_threshold=(0.0, 0.3)[(i // 4) % 2], overlap_penalty_fraction=(0.0, 1.0)[(i // 8) % 2],
+                  match_pos_penalty=(0.0, 0.3)[(i // 16) % 2], subunit_motif_trim=(True, 0)[(i // 2) % 2],
+                  label_unsigned=not signed, return_match_profile=True)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # sum_norm with 3 subunits is slower: known
+            a = new.run_modified_bellman_ford_composite(target, stack, **kw)
+            b = new.run_modified_bellman_ford_composite(target, stack, batched_similarity=True, **kw)
+        D = new._padded_candidates(new._subunit_candidates(stack, kw["subunit_motif_trim"], False, not signed, True)).shape[1]
+        problems = []
+        if a[7].shape != b[7].shape or not np.allclose(a[7], b[7], rtol=0, atol=1e-12):
+            problems.append(f"profile {np.round(a[7], 4)} vs batched {np.round(b[7], 4)}")
+        same_matches = all(np.array_equal(x, y) for x, y in zip(a[3:6], b[3:6]))  # Else an exact tie, broken otherwise
+        if same_matches and (abs(a[0] - b[0]) > 1e-12 or abs(a[1] - b[1]) > 1e-12):
+            problems.append(f"scores {a[0]!r}, {a[1]!r} vs batched {b[0]!r}, {b[1]!r}")
+        if D % (8 if signed else 4) or D // (8 if signed else 4) != max(len(c) for c in new._trim_subunits(stack, kw["subunit_motif_trim"])):
+            problems.append(f"padded candidates of width {D} (signed={signed})")
+        if problems:
+            n_bad += 1
+            if n_bad <= 5:
+                print(f"  [FAIL] {collapse} signed={signed} F={F} M={M} L={L}: {problems}")
+    print(f"s. batched_similarity: {n_cases - n_bad}/{n_cases} as the per-length similarities (to 1e-12)")
+    return n_bad
+
+
 def pin_ic_scale_off(new):
     '''The tests below check the alignment against composite.py versions without IC-scaling: pin
     the composite wrapper to ic_scale=False (test_ic_scale() checks ic_scale).'''
@@ -2390,6 +2433,7 @@ if __name__ == "__main__":
     failures += test_subunit_groups(new)
     failures += test_match_pos_penalty(new)
     failures += test_candidate_cache(new)
+    failures += test_batched_similarity(new)
     failures += test_storage(new)
     failures += test_l2_norm_removed(new)
     failures += test_padding(new)

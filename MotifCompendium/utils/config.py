@@ -7,6 +7,7 @@ _USE_GPU = False
 _FAST_PLOTTING = False
 _PROGRESS_BAR = False
 _IC_SCALE = True
+_FLOAT32 = False
 
 
 def get_max_cpus() -> int:
@@ -31,6 +32,10 @@ def get_progress_bar() -> bool:
 
 def get_ic_scale() -> bool:
     return _IC_SCALE
+
+
+def get_float32() -> bool:
+    return _FLOAT32
 
 
 def set_max_cpus(max_cpus: int) -> None:
@@ -76,3 +81,10 @@ def set_ic_scale(ic_scale: bool) -> None:
         raise TypeError("IC scale must be a boolean.")
     global _IC_SCALE
     _IC_SCALE = ic_scale
+
+
+def set_float32(float32: bool) -> None:
+    if not isinstance(float32, bool):
+        raise TypeError("Float32 must be a boolean.")
+    global _FLOAT32
+    _FLOAT32 = float32

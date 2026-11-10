@@ -4954,20 +4954,20 @@ def run_tf_sequential(args):
         mc=mc,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_path,
-        trim_importance=(1/(2*mc.motifs.shape[1])),
+        trim_importance=(1/(2*mc.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_filtered_path,
-        trim_importance=(1/(2*mc_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_filtered.motifs.shape[1])), probabilities=False,
     )
     if args.save_all:
         utils_analysis.export_compendium_meme(
             mc=mc_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_motif_removed_path,
-            trim_importance=(1/(2*mc_removed.motifs.shape[1])),
+            trim_importance=(1/(2*mc_removed.motifs.shape[1])), probabilities=False,
         )
 
     # (2) Clusters
@@ -4975,20 +4975,20 @@ def run_tf_sequential(args):
         mc=mc_cluster,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_path,
-        trim_importance=(1/(2*mc_cluster.motifs.shape[1])),
+        trim_importance=(1/(2*mc_cluster.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_cluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_filtered_path,
-        trim_importance=(1/(2*mc_cluster_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_cluster_filtered.motifs.shape[1])), probabilities=False,
     )
     if args.save_all:
         utils_analysis.export_compendium_meme(
             mc=mc_cluster_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_cluster_removed_path,
-            trim_importance=(1/(2*mc_cluster_removed.motifs.shape[1])),
+            trim_importance=(1/(2*mc_cluster_removed.motifs.shape[1])), probabilities=False,
         )
 
     # (3) Contribclusters
@@ -4996,20 +4996,20 @@ def run_tf_sequential(args):
         mc=mc_contribcluster,
         name_col=MetadataCols.name_col,
         save_loc=meme_contribcluster_path,
-        trim_importance=(1/(2*mc_contribcluster.motifs.shape[1])),
+        trim_importance=(1/(2*mc_contribcluster.motifs.shape[1])), probabilities=False,
     )
     utils_analysis.export_compendium_meme(
         mc=mc_contribcluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_contribcluster_filtered_path,
-        trim_importance=(1/(2*mc_contribcluster_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_contribcluster_filtered.motifs.shape[1])), probabilities=False,
     )
     if args.save_all:
         utils_analysis.export_compendium_meme(
             mc=mc_contribcluster_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_contribcluster_removed_path,
-            trim_importance=(1/(2*mc_contribcluster_removed.motifs.shape[1])),
+            trim_importance=(1/(2*mc_contribcluster_removed.motifs.shape[1])), probabilities=False,
         )
 
 
@@ -6640,7 +6640,7 @@ def run_tf_combine(args):
         mc=mc_tfatlas,
         name_col=MetadataCols.name_col,
         save_loc=meme_modelcluster_path,
-        trim_importance=(1/(2*mc_tfatlas.motifs.shape[1])),
+        trim_importance=(1/(2*mc_tfatlas.motifs.shape[1])), probabilities=False,
     )
 
     os.makedirs(os.path.dirname(meme_modelcluster_filtered_path), exist_ok=True)
@@ -6648,7 +6648,7 @@ def run_tf_combine(args):
         mc=mc_tfatlas_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_modelcluster_filtered_path,
-        trim_importance=(1/(2*mc_tfatlas_filtered.motifs.shape[1])),
+        trim_importance=(1/(2*mc_tfatlas_filtered.motifs.shape[1])), probabilities=False,
     )
 
     if args.save_all:
@@ -6657,7 +6657,7 @@ def run_tf_combine(args):
             mc=mc_tfatlas_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_modelcluster_removed_path,
-            trim_importance=(1/(2*mc_tfatlas_removed.motifs.shape[1])),
+            trim_importance=(1/(2*mc_tfatlas_removed.motifs.shape[1])), probabilities=False,
         )
 
     ## EXPORT: MoDISco HDF5
