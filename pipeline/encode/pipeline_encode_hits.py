@@ -672,7 +672,7 @@ def run_encode_hits(args):
     # Annotate hits, per motif -- parallelized across experiments (rows); each row
     # is independent (its own hits/peaks files), so this parallelizes cleanly.
     os.makedirs(paths.hits_annotated_dir, exist_ok=True)
-    n_workers = min(8, len(os.sched_getaffinity(0)))
+    n_workers = max(1, min(8, args.max_cpus, len(os.sched_getaffinity(0))))  # At most --max-cpus, as the indexing
     mp_context = multiprocessing.get_context("fork")
 
     with ProcessPoolExecutor(max_workers=n_workers, initializer=_hits_worker_init, initargs=(args.hg38,), mp_context=mp_context) as executor:
@@ -715,9 +715,8 @@ def run_encode_hits(args):
                 n_hits = future.result()
                 if args.verbose:
                     logging.info(f"[{n_done}/{len(futures)}] {i}: {n_hits} hits")
-            except Exception as e:
-                if args.verbose:
-                    logging.info(f"[{n_done}/{len(futures)}] {i}: FAILED - {e}")
+            except Exception as e:  # Reported whether or not --verbose: the experiment's hits are left out
+                logging.warning(f"[{n_done}/{len(futures)}] {i}: FAILED - {e}")
 
     # Functions: Compile hits summary per motif
     # Compile hits summary per motif -- pool per-hit annotations (peakType,
@@ -736,7 +735,7 @@ def run_encode_hits(args):
     dist_tss_by_cluster = defaultdict(list)
     dist_summit_by_cluster = defaultdict(list)
 
-    n_workers = min(8, len(os.sched_getaffinity(0)))
+    n_workers = max(1, min(8, args.max_cpus, len(os.sched_getaffinity(0))))
     mp_context = multiprocessing.get_context("fork")
 
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=mp_context) as executor:
@@ -745,9 +744,8 @@ def run_encode_hits(args):
             p = futures[future]
             try:
                 peak_type_counts, dist_values = future.result()
-            except Exception as e:
-                if args.verbose:
-                    logging.info(f"[{n_done}/{len(futures)}] {p}: FAILED - {e}")
+            except Exception as e:  # Reported whether or not --verbose: the file's hits are left out of the summary
+                logging.warning(f"[{n_done}/{len(futures)}] {p}: FAILED - {e}")
                 continue
 
             peak_type_counts_total = (
