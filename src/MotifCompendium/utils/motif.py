@@ -172,13 +172,13 @@ def resize_motif(motifs: np.ndarray, resize_to: int, ic: bool = False) -> np.nda
         return pad_motif(motifs, pad_to=resize_to)
     elif L > resize_to:
         # Squash to the desired length
-        num_squashes = L - resize_to + 1
-        motifs_scored = np.abs(ic_scale(motifs) if ic else motifs)
-        squash_sums = np.empty((N, num_squashes))
-        for i in range(num_squashes):
-            squash_sums[:, i] = np.sum(
-                motifs_scored[:, i : i + resize_to, :], axis=(1, 2)
-            )
+        # Window totals as a convolution of each motif's per-position totals (as next_version
+        #   computes them: windows that tie exactly, e.g. of PPMs, are then broken the same way)
+        per_position_totals = np.sum(np.abs(ic_scale(motifs) if ic else motifs), axis=-1)
+        window = np.ones(resize_to)
+        squash_sums = np.stack(
+            [np.convolve(totals, window, mode="valid") for totals in per_position_totals]
+        )
         top_i = np.argmax(squash_sums, axis=1)
         return motifs[
             np.arange(N)[:, np.newaxis], top_i[:, np.newaxis] + np.arange(resize_to)
