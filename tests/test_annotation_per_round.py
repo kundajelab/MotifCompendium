@@ -173,7 +173,8 @@ def test_options_need_their_method():
     for kwargs in (dict(save_all_matches=True), dict(max_composite_size=-1), dict(keep_other_rounds=False),
                    dict(reference_logos={"logo (fwd)": [""] * 4, "logo (rev)": [""] * 4})):
         with pytest.raises(ValueError):
-            analysis_annotation.annotate_from_labeled_motifs(mc, refs, NAMES, save_images=False, **kwargs)
+            analysis_annotation.annotate_from_labeled_motifs(
+                mc, refs, NAMES, save_images=False, method="composite", **kwargs)
     for kwargs in (dict(annotation_type="homocomposite"), dict(multi_match=2), dict(method="rounds")):
         with pytest.raises(ValueError):
             analysis_annotation.annotate_from_labeled_motifs(
@@ -194,7 +195,7 @@ def test_one_round_is_the_single_match():
             warnings.simplefilter("ignore", RuntimeWarning)
             analysis_annotation.annotate_from_labeled_motifs(
                 mc, refs, NAMES, annotation_type="single", min_match_similarity=0.5, label_unsigned=unsigned,
-                save_images=False)
+                save_images=False, method="composite")
         assert mc["match_name0"].tolist() == mc["match_motifs_0"].tolist()
         np.testing.assert_allclose(mc["match_score0"], mc["match_similarity_0"], rtol=0, atol=1e-12)
 
@@ -265,7 +266,7 @@ def test_from_compendium_uses_reference_logos():
     assert mc["match_name0"].tolist() == ["CTCF", "GATA"]
     assert mc.get_images("match_logo0") == ["fwd CTCF", "rev GATA"]
     with pytest.raises(ValueError):
-        analysis_annotation.annotate_from_compendium(mc, reference_mc, use_reference_logos=True)
+        analysis_annotation.annotate_from_compendium(mc, reference_mc, use_reference_logos=True, method="composite")
 
 
 def test_from_pfm_file(tmp_path):

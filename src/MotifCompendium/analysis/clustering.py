@@ -247,7 +247,7 @@ def k_centroids_clustering(
     tol: float = 1e-9,
     reference: str = "medoid",
     seeds: list[int] = [100, 200],
-) -> list[int]:
+) -> np.ndarray:
     """K-means clustering, by taking the mean of the cluster ("centroid") as the cluster representation, 
     and assigning cluster membership to motifs by assigning the cluster with the closest centroid.
     
@@ -292,7 +292,7 @@ def k_centroids_clustering(
           runs of clustering that are performed.
 
     Returns:
-        A list of integers where each element represents the cluster that index
+        An (N, ) int array where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
 
@@ -405,7 +405,7 @@ def k_centroids_clustering(
             f"k_centroids: returning {n_clusters} clusters rather than the requested {k}, "
             "as clusters left empty are dropped."
         )
-    return global_membership.tolist()
+    return np.asarray(global_membership)
 
 
 ## K-MEDOIDS CLUSTERING ##
@@ -437,7 +437,7 @@ def k_medoids_clustering(
     max_iterations: int = 100,
     tol: float = 1e-9,
     seeds: list[int] = [100, 200],
-) -> list[int]:
+) -> np.ndarray:
     """K-medoids clustering, by taking the motif with the closest similarity to all other motifs 
     in the cluster as the cluster representation ("medoid"), and assigning cluster membership 
     to motifs by assigning the cluster with the closest medoid.
@@ -473,7 +473,7 @@ def k_medoids_clustering(
           runs of clustering that are performed.
 
     Returns:
-        A list of integers where each element represents the cluster that index
+        An (N, ) int array where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
     """
@@ -538,7 +538,7 @@ def k_medoids_clustering(
 
     return _remap_membership(
         _require_membership(global_membership, "k_medoids")
-    ).tolist()
+    )
 
 
 ## K-MEAN DISTANCE CLUSTERING ##
@@ -572,7 +572,7 @@ def k_mean_distance_clustering(
     max_iterations: int = 100,
     tol: float = 1e-9,
     seeds: list[int] = [100, 200],
-) -> list[int]:
+) -> np.ndarray:
     """K-means clustering, by taking the mean distance across all motifs in the cluster as the 
     representative distance to each cluster ("mean distance"), and assigning cluster membership
     to motifs by assigning the cluster with the closest mean distance.
@@ -611,7 +611,7 @@ def k_mean_distance_clustering(
           runs of clustering that are performed.
 
     Returns:
-        A list of integers where each element represents the cluster that index
+        An (N, ) int array where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
     """
@@ -681,7 +681,7 @@ def k_mean_distance_clustering(
 
     return _remap_membership(
         _require_membership(global_membership, "k_mean_distance")
-    ).tolist()
+    )
 
 
 ## K-MEDIAN DISTANCE CLUSTERING ##
@@ -712,7 +712,7 @@ def k_median_distance_clustering(
     max_iterations: int = 100,
     tol: float = 1e-9,
     seeds: list[int] = [100, 200],
-) -> list[int]:
+) -> np.ndarray:
     """K-medoid clustering, by taking the median distance across all motifs in the cluster as the 
     representative distance to each cluster ("median distance"), and assigning cluster membership
     to motifs by assigning the cluster with the closest median distance.
@@ -748,7 +748,7 @@ def k_median_distance_clustering(
           runs of clustering that are performed.
 
     Returns:
-        A list of integers where each element represents the cluster that index
+        An (N, ) int array where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
     """
@@ -811,4 +811,4 @@ def k_median_distance_clustering(
 
     return _remap_membership(
         _require_membership(global_membership, "k_median_distance")
-    ).tolist()
+    )

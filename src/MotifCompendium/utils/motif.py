@@ -187,7 +187,7 @@ def resize_motif(motifs: np.ndarray, resize_to: int, ic: bool = False) -> np.nda
         return motifs
 
 
-def trim_motif(motif: np.ndarray, importance: float = 1 / 30):
+def trim_motif(motif: np.ndarray, importance: float | int = 0):
     """Trim a motif by removing flanking low-importance positions.
 
     Find the leftmost and rightmost positions in the motif that have a percentage
@@ -514,17 +514,17 @@ def remove_motif_component(
     remove_motifs: np.ndarray,
     alignment_rc: np.ndarray,
     alignment_h: np.ndarray,
-    *,
-    clip_to_motif_sign: bool = False,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> np.ndarray:
     """Remove the component of one set of motifs from another set of motifs.
 
     Given a set of motifs of interest, main_motifs, and another set of motifs,
     remove_motifs, whose component you want to remove from main_motifs, remove the
     component of remove_motifs from main_motifs. Removal is done by subtracting the
-    projection of main_motifs onto remove_motifs from main_motifs. Alignment
-    information of how to reverse complement and shift the main_motifs to align with
-    remove_motifs is also required.
+    projection of main_motifs onto remove_motifs from main_motifs (see
+    motif_component()). Values of the residual whose sign is opposite to that of the motif
+    (by its sum) are then set to 0: negative values of positive motifs and positive values
+    of negative motifs. Alignment information of how to reverse complement and shift the
+    main_motifs to align with remove_motifs is also required.
 
     Args:
         main_motifs: A (N, L, 4) motif stack representing the motifs from which
@@ -539,42 +539,59 @@ def remove_motif_component(
           remove_motifs align with main_motifs. alignment_h[i] represents how many
           positions to the right remove_motifs[i] must be shifted to align with
           main_motifs[i].
-        clip_to_motif_sign: If True, values of the residual whose sign is opposite to
-          that of the motif (by its sum) are set to 0: negative values of positive motifs
-          and positive values of negative motifs. If False, the residual is not clipped.
 
     Returns:
-        A (N, L, 4) motif stack representing the subtracted motifs after main_motifs has
-          been removed from remove_motifs.
+        A (N, L, 4) motif stack: main_motifs after the components of remove_motifs have
+          been removed from them, clipped to the sign of each motif.
+    """
+    return _clip_to_motif_sign(
+        main_motifs
+        - motif_component(main_motifs, remove_motifs, alignment_rc, alignment_h),
+        main_motifs,
+    )
+
+
+def _clip_to_motif_sign(residuals: np.ndarray, motifs: np.ndarray) -> np.ndarray:
+    """residuals with values of the opposite sign to their motif (by its sum) set to 0."""
+    motif_sign = np.where(np.sum(motifs, axis=(1, 2), keepdims=True) < 0, -1, 1)
+    return np.clip(residuals * motif_sign, a_min=0, a_max=None) * motif_sign
+
+
+def motif_component(
+    main_motifs: np.ndarray,
+    remove_motifs: np.ndarray,
+    alignment_rc: np.ndarray,
+    alignment_h: np.ndarray,
+) -> np.ndarray:
+    """The component of each of main_motifs along its (aligned) motif of remove_motifs.
+
+    The projection of main_motifs[i] onto remove_motifs[i], aligned to main_motifs[i]
+    (alignment_rc and alignment_h as in remove_motif_component()): the aligned motif
+    scaled by the scalar projection of main_motifs[i] onto it. This is what
+    remove_motif_component() subtracts (before clipping).
+
+    Returns:
+        A (N, L, 4) motif stack of the components.
     """
     # Check inputs
     validate_motif_stack(remove_motifs)
     validate_motif_stack(main_motifs)
     if not remove_motifs.shape == main_motifs.shape:
-        raise ValueError("main_motifs and remove_motifs must have the same shape.")
+        raise ValueError(
+            "main_motifs and remove_motifs must have the same shape: "
+            f"{main_motifs.shape} vs {remove_motifs.shape}."
+        )
     # Align remove_motifs to main_motifs
     remove_motifs_aligned = align_motifs(
         remove_motifs, alignment_rc, alignment_h, match_original_range=True
     )
-    # Find the scalar projection of main_motifs onto remove_motifs_aligned
+    # Scale by the scalar projection of main_motifs onto remove_motifs_aligned
     scalar_projection = compute_motif_scalar_projection(
         main_motifs,
         remove_motifs_aligned,
         keepdims=True,
-    )  # Project main_motif onto remove_motifs_aligned
-    scaled_removed_motifs = (
-        scalar_projection * remove_motifs_aligned
-    )  # Component in main_motifs
-    main_motifs_updated = main_motifs - scaled_removed_motifs
-    if clip_to_motif_sign:
-        motif_sign = np.where(
-            np.sum(main_motifs, axis=(1, 2), keepdims=True) < 0, -1, 1
-        )
-        main_motifs_updated = (
-            np.clip(main_motifs_updated * motif_sign, a_min=0, a_max=None) * motif_sign
-        )  # Clip values of the opposite sign to the motif
-    # Return
-    return main_motifs_updated, scaled_removed_motifs
+    )
+    return scalar_projection * remove_motifs_aligned
 
 
 ##############################
@@ -637,6 +654,24 @@ def abs_ic_scale_normalize(x: np.ndarray) -> np.ndarray:
     return l1_norm_motif(x)
 
 
+def l1_norm_position(motifs: np.ndarray) -> np.ndarray:
+    """Normalizes each position of each motif, so that its values sum to 1.
+
+    Each position's values are divided by their sum (for a non-negative motif, its
+    letter probabilities). A position whose values sum to 0 becomes all zero.
+
+    Args:
+        motifs: A (L, 4) motif or (N, L, 4) motif stack.
+
+    Returns:
+        The position-normalized motif or motif stack.
+    """
+    norm = np.sum(motifs, axis=-1, keepdims=True)
+    return np.divide(
+        motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm != 0
+    )
+
+
 @single_or_many_motifs
 def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
     """L1 normalizes each motif, so that the absolute values of each motif sum to 1.
@@ -692,7 +727,7 @@ def motif_to_string(
     *,
     specificity: float = 0.7,
     importance: float = 1 / 30,
-    ic_scale: bool = True,
+    ic_scale: bool = False,
 ) -> str | list[str]:
     """Transforms motifs into ATCG strings.
 
@@ -709,8 +744,8 @@ def motif_to_string(
           included in the string.
         importance: The minimum level of importance a position must have to be included
           in the string.
-        ic_scale: If True (the default), the motifs are made non-negative, IC-scaled and
-          L1-normalized first. If False, next_version's computation: the motifs are only
+        ic_scale: If True, the motifs are made non-negative, IC-scaled and L1-normalized
+          first. If False (the default), next_version's computation: the motifs are only
           made non-negative, a position is included if its importance is at least
           importance times the motif's total (or within floating-point tolerance of it),
           and a motif without any included position gives (None, None).

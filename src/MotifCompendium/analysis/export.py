@@ -60,7 +60,6 @@ def cluster_average_and_export_modisco(
     *,
     export_subpatterns: bool = False,
     weight_col: str | None = None,
-    reference: str = "first",
 ) -> None:
     """Exports cluster average motifs in the Modisco file format.
 
@@ -77,9 +76,6 @@ def cluster_average_and_export_modisco(
           subpatterns under the cluster average patterns.
         weight_col: The name of the metadata column to be used to weight motifs when
           computing motif averages. The data in the weight_col should be numeric.
-        reference: The member of each cluster whose frame the average is built in:
-          "first" (the default) or "medoid" (next_version). See
-          MotifCompendium.cluster_averages().
 
     Note:
         Cluster names cannot have slashes (/) in them! If export_subpatterns is True,
@@ -87,8 +83,8 @@ def cluster_average_and_export_modisco(
         them!
 
         The cluster averages are those of mc.cluster_averages(cluster_name,
-        weight_col=weight_col, reference=reference), computed without building their
-        MotifCompendium.
+        weight_col=weight_col) (each built in its cluster's medoid's frame), computed
+        without building their MotifCompendium.
 
         The resultant h5py file can be fed directly into FiNeMo.
     """
@@ -101,7 +97,7 @@ def cluster_average_and_export_modisco(
     # Cluster averages, as mc.cluster_averages() computes them, without building their
     #   MotifCompendium (which computes all-pairs similarities of the averages)
     clusters, cluster_rows, avg_motifs = _cluster_average_motifs(
-        mc, cluster_name, weight_col, reference
+        mc, cluster_name, weight_col
     )
     # Order clusters as mc_avg.sort("source_cluster") orders the cluster averages
     order = (
@@ -156,7 +152,7 @@ def export_meme(
     save_loc: str,
     *,
     trim_importance: float | int | None = 0,
-    probabilities: bool = False,
+    probabilities: bool = True,
 ) -> None:
     """Exports a MotifCompendium in the MEME file format.
 
@@ -171,12 +167,12 @@ def export_meme(
           with utils_motif.trim_motif(). The default of 0 removes only all-zero flanks.
           If None, motifs are not trimmed. Motifs with nothing left after trimming (e.g.
           all-zero motifs) are skipped with a warning.
-        probabilities: If False (default), write the motif values as they are (signed
+        probabilities: If True (default), write letter probabilities, as MEME-suite
+          tools (Tomtom, FIMO) expect: the absolute motif, normalized at each position
+          (an all-zero position is uniform). This drops the sign and the relative
+          importance of positions. If False, write the motif values as they are (signed
           CWMs, not a valid letter-probability matrix), which load_pfm() reads back
-          unchanged. If True, write letter probabilities, as MEME-suite tools (Tomtom,
-          FIMO) expect: the absolute motif, normalized at each position (an all-zero
-          position is uniform). This drops the sign and the relative importance of
-          positions.
+          unchanged.
 
     Note:
         If there is a "num_seqlets" column in the MotifCompendium, it is written as the
@@ -233,19 +229,13 @@ def _cluster_average_motifs(
     mc: MotifCompendiumClass,
     clustering: str,
     weight_col: str | None,
-    reference: str = "first",
 ) -> tuple[list, list[list[int]], np.ndarray]:
     """The clusters, their rows, and their average motifs, as cluster_averages() has them.
 
     Each cluster average is utils_motif.average_motifs() of the cluster's motifs aligned
-    to the cluster's first motif or medoid (reference, as in
-    MotifCompendium.cluster_averages()), optionally weighted by weight_col. Clusters are in
-    sorted order.
+    to the cluster's medoid (as in MotifCompendium.cluster_averages()), optionally
+    weighted by weight_col. Clusters are in sorted order.
     """
-    if reference not in ("first", "medoid"):
-        raise ValueError(
-            f"{reference} is not a supported reference. Use 'first' or 'medoid'."
-        )
     # Check weights
     if weight_col is not None:
         if weight_col not in mc.metadata.columns:
@@ -260,32 +250,20 @@ def _cluster_average_motifs(
     for i, c in enumerate(mc.metadata[clustering]):
         cluster_idxs[c].append(i)
     clusters = sorted(cluster_idxs.keys())
-    if reference == "medoid":
-        # Each motif's alignment to its cluster's medoid (utils.motif)
-        alignment_rc_ref, alignment_h_ref = utils_motif.select_alignments(
-            mc.alignment_rc,
-            mc.alignment_h,
-            [np.asarray(cluster_idxs[c], dtype=int) for c in clusters],
-            similarity_matrix=mc.similarity,
-            weights=weights,
-            reference="medoid",
-        )
-    # Average each cluster in the frame of its first motif (or medoid)
-    avg_motifs = []
-    for c in clusters:
-        c_idxs = cluster_idxs[c]
-        if reference == "first":
-            alignment_rc_c = mc.alignment_rc[c_idxs[0], c_idxs]
-            alignment_h_c = mc.alignment_h[c_idxs[0], c_idxs]
-        else:
-            alignment_rc_c = alignment_rc_ref[c_idxs]
-            alignment_h_c = alignment_h_ref[c_idxs]
-        avg_motifs.append(
-            utils_motif.average_motifs(
-                mc.motifs[c_idxs, :, :],
-                alignment_rc_c,
-                alignment_h_c,
-                weights=None if weights is None else weights[c_idxs],
-            )
-        )
-    return clusters, [cluster_idxs[c] for c in clusters], np.stack(avg_motifs, axis=0)
+    member_idxs = [np.asarray(cluster_idxs[c], dtype=int) for c in clusters]
+    # Each motif's alignment to its cluster's medoid (utils.motif), then the averages
+    alignment_rc_ref, alignment_h_ref = utils_motif.select_alignments(
+        mc.alignment_rc,
+        mc.alignment_h,
+        member_idxs,
+        similarity_matrix=mc.similarity,
+        weights=weights,
+    )
+    avg_motifs = utils_motif.average_motifs(
+        mc.motifs,
+        alignment_rc_ref,
+        alignment_h_ref,
+        weights=weights,
+        cluster_idxs=member_idxs,
+    )
+    return clusters, [cluster_idxs[c] for c in clusters], avg_motifs

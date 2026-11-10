@@ -47,8 +47,6 @@ def load_modiscos(
     normalize_over_seqlets: bool = False,
     modisco_region_width: int = 400,
     score_type: str = "contrib_scores",
-    summit_distance: str = "mean",
-    match_seqlet_dtype: bool = False,
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Load motifs, names, and other per-motif metadata from multiple Modisco files.
 
@@ -70,19 +68,14 @@ def load_modiscos(
           needs to be specified if using a non-standard region width.
         score_type: The Modisco track to build motifs from: "contrib_scores" (default),
           "hypothetical_contribs", or "sequence".
-        summit_distance: How the distances of a motif's peak from the Modisco region
-          centers are summarized over its seqlets in the avgdist_summit column: "mean"
-          (the default) or "median" (next_version's avg_dist_from_summit).
-        match_seqlet_dtype: If True, each motif (the stored (sub)pattern mean) is cast to
-          the dtype that averaging its seqlets gives (float32 for float32 seqlets), as
-          next_version does. If False (the default), the stored float64 mean is kept.
 
     Returns:
         Motifs and a metadata DataFrame. The motifs are returned as a (N, L, 4) motif
           stack. The metadata columns are: the motif name, the number of seqlets used to
           construct the motif, whether the motif was called positive or negative, the
-          average contribution score of the motif, and the average distance of the motif
-          from the center of Modisco regions.
+          average contribution score of the motif, and (avgdist_summit) the median, over
+          its seqlets, of the distance of the motif's peak from the center of the Modisco
+          region.
 
     Note:
         Assumes that all motifs are stored within "pos_patterns" or "neg_patterns".
@@ -103,8 +96,6 @@ def load_modiscos(
                 normalize_over_seqlets,
                 modisco_region_width,
                 score_type,
-                summit_distance=summit_distance,
-                match_seqlet_dtype=match_seqlet_dtype,
             )
             motifs.append(m_motifs)
             m_metadata["name"] = [f"{m_name}-{x}" for x in m_metadata["name"]]
@@ -126,13 +117,8 @@ def load_modiscos(
             )
             for m_loc in m_locs
         ]
-        load = functools.partial(
-            load_modisco,
-            summit_distance=summit_distance,
-            match_seqlet_dtype=match_seqlet_dtype,
-        )
         with multiprocessing.Pool(processes=num_processes) as p:
-            results = p.starmap(load, payloads)
+            results = p.starmap(load_modisco, payloads)
         for i, r in enumerate(results):
             m_motifs, m_metadata = r
             motifs.append(m_motifs)
@@ -156,9 +142,6 @@ def load_modisco(
     normalize_over_seqlets: bool = False,
     modisco_region_width: int = 400,
     score_type: str = "contrib_scores",
-    *,
-    summit_distance: str = "mean",
-    match_seqlet_dtype: bool = False,
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Load motifs, names, and other per-motif metadata from a single Modisco file.
 
@@ -180,19 +163,14 @@ def load_modisco(
           needs to be specified if using a non-standard region width.
         score_type: The Modisco track to build motifs from: "contrib_scores" (default),
           "hypothetical_contribs", or "sequence".
-        summit_distance: How the distances of a motif's peak from the Modisco region
-          centers are summarized over its seqlets in the avgdist_summit column: "mean"
-          (the default) or "median" (next_version's avg_dist_from_summit).
-        match_seqlet_dtype: If True, each motif (the stored (sub)pattern mean) is cast to
-          the dtype that averaging its seqlets gives (float32 for float32 seqlets), as
-          next_version does. If False (the default), the stored float64 mean is kept.
 
     Returns:
         Motifs and a metadata pd.DataFrame. The motifs are returned as a (N, L, 4) motif
           stack. The metadata columns are: the motif name, the number of seqlets used to
           construct the motif, whether the motif was called positive or negative, the
-          average contribution score of the motif, and the average distance of the motif
-          from the center of Modisco regions.
+          average contribution score of the motif, and (avgdist_summit) the median, over
+          its seqlets, of the distance of the motif's peak from the center of the Modisco
+          region.
 
     Note:
         Assumes that all motifs are stored within "pos_patterns" or "neg_patterns".
@@ -201,8 +179,6 @@ def load_modisco(
         raise ValueError(
             'score_type must be "contrib_scores", "hypothetical_contribs", or "sequence".'
         )
-    if summit_distance not in ["mean", "median"]:
-        raise ValueError('summit_distance must be "mean" or "median".')
     # Set up return lists
     motifs, motif_names, num_seqlets, posnegs, avg_contribs, avgdist_summits = (
         [],
@@ -215,7 +191,7 @@ def load_modisco(
 
     def _add_pattern(group: h5py.Group, name: str, posneg: str) -> None:
         # Motif: the (sub)pattern mean TF-MoDISco stores, or the normalized seqlet average
-        modisco_motif = _pattern_mean(group, score_type, match_seqlet_dtype)
+        modisco_motif = _pattern_mean(group, score_type)
         motif = (
             _normalized_motif_from_seqlets(group["seqlets"][score_type][()])
             if normalize_over_seqlets
@@ -224,7 +200,7 @@ def load_modisco(
         contrib_motif = (
             modisco_motif
             if score_type == "contrib_scores"
-            else _pattern_mean(group, "contrib_scores", match_seqlet_dtype)
+            else _pattern_mean(group, "contrib_scores")
         )
         motifs.append(motif)
         motif_names.append(name)
@@ -232,9 +208,7 @@ def load_modisco(
         posnegs.append(posneg)
         avg_contribs.append(np.sum(contrib_motif))
         avgdist_summits.append(
-            _peak_distance(
-                group["seqlets"], motif, modisco_region_width, summit_distance
-            )
+            _median_peak_distance(group["seqlets"], motif, modisco_region_width)
         )
 
     # Load modisco file
@@ -415,26 +389,19 @@ def _normalized_motif_from_seqlets(seqlets: np.ndarray) -> np.ndarray:
     return motif
 
 
-def _pattern_mean(
-    pattern: h5py.Group, score_type: str, match_seqlet_dtype: bool = False
-) -> np.ndarray:
+def _pattern_mean(pattern: h5py.Group, score_type: str) -> np.ndarray:
     """The mean over seqlets of a Modisco (sub)pattern, for one track.
 
     TF-MoDISco stores each (sub)pattern's mean over its seqlets for every track
-    (contrib_scores, hypothetical_contribs, sequence) as a float64 dataset. Files that
-    do not store it (e.g. other or older TF-MoDISco versions) get the same mean computed
-    from the seqlets. With match_seqlet_dtype, the mean is in the dtype that averaging the
-    seqlets gives (float32 for float32 seqlets), as next_version computes it.
+    (contrib_scores, hypothetical_contribs, sequence) as a float64 dataset; it is cast to
+    the dtype that averaging the seqlets gives (float32 for float32 seqlets). Files that do
+    not store it (e.g. other or older TF-MoDISco versions) get the mean of the seqlets.
     """
-    if match_seqlet_dtype:
-        seqlets = pattern["seqlets"][score_type]
-        mean_dtype = np.mean(np.zeros(1, dtype=seqlets.dtype)).dtype
-        if score_type in pattern:
-            return pattern[score_type][()].astype(mean_dtype)
-        return np.mean(seqlets[()], axis=0)
+    seqlets = pattern["seqlets"][score_type]
+    mean_dtype = np.mean(np.zeros(1, dtype=seqlets.dtype)).dtype
     if score_type in pattern:
-        return pattern[score_type][()]
-    return np.mean(pattern["seqlets"][score_type][()], axis=0, dtype=np.float64)
+        return pattern[score_type][()].astype(mean_dtype)
+    return np.mean(seqlets[()], axis=0)
 
 
 def _num_seqlets(seqlets: h5py.Group, score_type: str) -> int:
@@ -444,13 +411,12 @@ def _num_seqlets(seqlets: h5py.Group, score_type: str) -> int:
     return seqlets[score_type].shape[0]
 
 
-def _peak_distance(
+def _median_peak_distance(
     seqlets: h5py.Group,
     motif: np.ndarray,
     modisco_region_width: int,
-    statistic: str = "mean",
 ) -> float:
-    """Mean (or median) distance of the motif peak from the Modisco region center, over seqlets.
+    """Median distance of the motif peak from the Modisco region center, over seqlets.
 
     Seqlets are stored oriented, so for a reverse complement seqlet the motif peak at
     index p lies at position end - 1 - p of the region, not start + p.
@@ -462,7 +428,7 @@ def _peak_distance(
             seqlets["is_revcomp"][:], seqlets["end"][:] - 1 - peak, peak_pos
         )
     distances = np.abs(peak_pos - (modisco_region_width // 2))  # Region half-width
-    return np.median(distances) if statistic == "median" else np.mean(distances)
+    return np.median(distances)
 
 
 @which_file_load_failed
@@ -607,12 +573,12 @@ def _meme_motif_name(motif_line: str) -> str:
 
     The alternate name if it extends the identifier (e.g. MOTIF JASP.MA0002.1
     JASP.MA0002.1.RUNX1), else identifier.alternate (MOTIF MA0004.1 Arnt ->
-    MA0004.1.Arnt), and the identifier alone when there is no alternate name. Lines
-    with more than two names (names with spaces, outside the MEME format) keep the last
-    token.
+    MA0004.1.Arnt), and the identifier alone when there is no alternate name. On lines
+    with more than two names (names with spaces, outside the MEME format), the last token
+    is the alternate name.
     """
     tokens = motif_line.split()
     name = tokens[-1]
-    if len(tokens) == 3 and not tokens[2].startswith(tokens[1]):
-        name = f"{tokens[1]}.{tokens[2]}"
+    if len(tokens) > 2 and not tokens[-1].startswith(tokens[1]):
+        name = f"{tokens[1]}.{tokens[-1]}"
     return name

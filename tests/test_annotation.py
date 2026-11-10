@@ -36,6 +36,7 @@ def test_basic_annotation():
         mc,
         references,
         reference_labels=["GATA", "FOX"],
+        method="composite",
     )
     # Check correct
     assert(mc["match_motifs_0"].tolist() == ["GATA", "GATA + GATA", "FOX + GATA"])
@@ -75,7 +76,8 @@ def test_annotation_multimatch():
         mc,
         references,
         reference_labels=["GATA", "FOX", "Distorted GATA", "Distorted FOX"],
-        multi_match=2
+        multi_match=2,
+        method="composite",
     )
     # Check correct
     print(mc)

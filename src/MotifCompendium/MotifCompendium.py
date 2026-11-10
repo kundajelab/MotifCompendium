@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 from collections import defaultdict
+import json
 import os
+import re
 import warnings
 
-from bs4 import BeautifulSoup
 import h5py
 import numpy as np
 import pandas as pd
@@ -364,8 +365,6 @@ def build_from_modisco(
     modisco_region_width: int = 400,
     safe: bool = True,
     score_type: str = "contrib_scores",
-    summit_distance: str = "mean",
-    match_seqlet_dtype: bool = False,
 ) -> MotifCompendium:
     """Builds a MotifCompendium object from a set of Modisco outputs.
 
@@ -387,12 +386,6 @@ def build_from_modisco(
           validates object integrity but may take significantly longer for large objects.
         score_type: The Modisco track to build motifs from: "contrib_scores" (default),
           "hypothetical_contribs", or "sequence".
-        summit_distance: "mean" (the default) or "median": how the avgdist_summit column
-          summarizes the distances of a motif's peak from the region centers over its
-          seqlets (next_version: the median, in a column named avg_dist_from_summit).
-        match_seqlet_dtype: If True, motifs are cast to the dtype of their seqlets' mean
-          (float32 for float32 seqlets), as next_version does. See
-          utils.loader.load_modiscos().
 
     Returns:
         A MotifCompendium object containing all motifs in all Modisco objects.
@@ -404,8 +397,6 @@ def build_from_modisco(
         normalize_over_seqlets=normalize_over_seqlets,
         modisco_region_width=modisco_region_width,
         score_type=score_type,
-        summit_distance=summit_distance,
-        match_seqlet_dtype=match_seqlet_dtype,
     )
     # Construct object
     return build(
@@ -420,7 +411,6 @@ def build_from_pfm(
     *,
     safe: bool = True,
     prefix_names: bool = False,
-    add_posneg: bool = False,
     file_col: str = "file",
 ) -> MotifCompendium:
     """Builds a MotifCompendium object from a set of PFM files.
@@ -434,8 +424,6 @@ def build_from_pfm(
           validates object integrity but may take significantly longer for large objects.
         prefix_names: Whether to prefix each motif name with its motif set name, as
           "{set name}-{motif name}" (as next_version names them).
-        add_posneg: Whether to add a "posneg" column ("pos" or "neg", by the sign of the
-          motif's sum), after "name" (as next_version does).
         file_col: The name of the column holding each motif's set name. next_version
           calls it "source".
 
@@ -445,12 +433,12 @@ def build_from_pfm(
     motifs, metadata = utils_loader.load_pfms(pfm_dict)
     if prefix_names:
         metadata["name"] = [f"{f}-{n}" for f, n in zip(metadata["file"], metadata["name"])]
-    if add_posneg:
-        metadata.insert(
-            metadata.columns.get_loc("name") + 1,
-            "posneg",
-            utils_motif.motif_posneg_sum(motifs),
-        )
+    # Whether each motif is positive or negative (by the sign of its sum), after "name"
+    metadata.insert(
+        metadata.columns.get_loc("name") + 1,
+        "posneg",
+        utils_motif.motif_posneg_sum(motifs),
+    )
     if file_col != "file":
         if not isinstance(file_col, str) or file_col in metadata.columns:
             raise ValueError(f"file_col must be a new column name; got {file_col!r}")
@@ -468,7 +456,7 @@ def combine(
     compendium_names: list[str] | None = None,
     *,
     safe: bool = True,
-    source_col: str | None = "source_compendium",
+    source_col: str = "source_compendium",
 ) -> MotifCompendium:
     """Combines multiple MotifCompendium objects into one MotifCompendium.
 
@@ -480,16 +468,14 @@ def combine(
         compendiums: A list of MotifCompendium objects to combine. Each MotifCompendium
           must have the exact same metadata columns (check with mc.columns()) and the
           exact same saved images (check with mc.images()).
-        compendium_names: A list of names for each MotifCompendium. These names will be
-          added as metadata to the combined MotifCompendium object in the
-          'source_compendium' field. If not provided, compendiums will be given generic
-          names.
+        compendium_names: A list of names for each MotifCompendium. If provided, these
+          names are added as metadata to the combined MotifCompendium, in the source_col
+          column ('source_compendium' by default). If not provided, no such column is
+          added.
         safe: Whether or not to construct the MotifCompendium safely. Safe building
           validates object integrity but may take significantly longer for large objects.
         source_col: The name of the metadata column that records which MotifCompendium
-          each motif came from (compendium_names, or generic names). If None, no such
-          column is added (as next_version does when compendium_names is not given),
-          and compendium_names must be None.
+          each motif came from, when compendium_names is given.
 
     Returns:
         A MotifCompendium object containing all motifs from all individual
@@ -507,10 +493,8 @@ def combine(
         raise TypeError("The input must be a list of MotifCompendium objects.")
     if len(compendiums) == 0:
         raise ValueError("The input list must contain at least one MotifCompendium.")
-    if source_col is None and compendium_names is not None:
-        raise ValueError("compendium_names are saved in source_col, which is None.")
-    if not (source_col is None or isinstance(source_col, str)):
-        raise TypeError("source_col must be a string or None.")
+    if not isinstance(source_col, str):
+        raise TypeError("source_col must be a string.")
     if compendium_names is not None:
         if not (
             isinstance(compendium_names, list)
@@ -521,8 +505,6 @@ def combine(
             raise ValueError(
                 "compendium_names must have the same length as compendiums."
             )
-    else:
-        compendium_names = [f"mc_{i}" for i in range(len(compendiums))]
     # Confirm that the metadata and _images of each MotifCompendium has the same columns
     metadata_columns = set(compendiums[0].columns())
     if not all(set(x.columns()) == metadata_columns for x in compendiums):
@@ -537,7 +519,7 @@ def combine(
             + "\n(Check mc.images() for each MotifCompendium.)"
         )
     # MotifCompendium cannot already have the source_col column
-    if source_col is not None and source_col in metadata_columns:
+    if compendium_names is not None and source_col in metadata_columns:
         raise KeyError(
             f"The '{source_col}' column may not already exist in the source MotifCompendium."
         )
@@ -589,7 +571,7 @@ def combine(
     motifs = np.concatenate(motifs_list, axis=0)
     # Metadata
     metadata = pd.concat([mc.metadata for mc in compendiums], ignore_index=True)
-    if source_col is not None:
+    if compendium_names is not None:
         source_compendium = []
         for i, mc in enumerate(compendiums):
             source_compendium.extend([compendium_names[i]] * len(mc))
@@ -910,6 +892,7 @@ class MotifCompendium:
             str
             | list[str]
             | pd.Series
+            | pd.Index
             | list[bool]
             | list[int]
             | np.ndarray
@@ -928,7 +911,8 @@ class MotifCompendium:
               booleans is given, a new MotifCompendium representing just the subset of
               motifs that were True in the key is returned. If an integer, a list or 1D
               np.ndarray of integers, or a slice is given, the motifs with those indices
-              are returned as a new MotifCompendium.
+              are returned as a new MotifCompendium. If a pd.Index is given, the motifs
+              with those metadata index labels are returned as a new MotifCompendium.
         """
         # A 1D np.ndarray key acts like the equivalent list
         if isinstance(key, np.ndarray):
@@ -947,7 +931,14 @@ class MotifCompendium:
         if isinstance(key, list) and key and all(isinstance(k, str) for k in key):
             return self.metadata[key]
         # Get subsets
-        elif isinstance(key, pd.Series) and key.dtype == bool:
+        elif isinstance(key, pd.Index):  # Index labels of the metadata
+            if len(key) == 0:
+                raise ValueError("Indexing pd.Index may not be empty.")
+            keep_idxs = self.metadata.index.get_indexer(key).tolist()
+            if any(i == -1 for i in keep_idxs):
+                missing = [k for k, i in zip(key, keep_idxs) if i == -1]
+                raise KeyError(f"Labels not found in index: {missing}")
+        elif isinstance(key, pd.Series) and pd.api.types.is_bool_dtype(key):
             if not key.index.equals(self.metadata.index):
                 raise KeyError(
                     "When indexing by a pd.Series, the index must match the object."
@@ -1076,7 +1067,7 @@ class MotifCompendium:
         motifs: np.ndarray,
         image_name: str,
         *,
-        logo_plotting_kws: dict = {"ic_scale": True},
+        logo_plotting_kws: dict = {},
     ) -> None:
         """Saves logos of the provided motifs as saved images.
 
@@ -1088,7 +1079,7 @@ class MotifCompendium:
               about the logo plots. The allowed keys are:
 
               - "ic_scale": Whether or not the motifs should be IC scaled when
-                plotting. If not specified, ic_scale is set to True.
+                plotting. If not specified, ic_scale is set to False.
               - "trim": A bool or float/int indicating how the motifs should be
                 trimmed when plotting. If not specified, trim is set to False. If
                 False, the motif will not be trimmed at all. If True, the motif will
@@ -1148,7 +1139,7 @@ class MotifCompendium:
         trim: bool | float | int = False,
         length: int | None = None,
         *,
-        ic_scale: bool = True,
+        ic_scale: bool = False,
     ) -> None:
         """Saves logos of a stack of motifs per motif as saved images.
 
@@ -1383,7 +1374,7 @@ class MotifCompendium:
     ########################
     def cluster(
         self,
-        algorithm: str | list[str] = "cpm_leiden",
+        algorithm: str | list[str] = ["cpm_leiden", "k_centroids"],
         similarity_threshold: float = 0.9,
         save_name: str = "cluster",
         *,
@@ -1395,7 +1386,6 @@ class MotifCompendium:
         weight_col: str | None = None,
         algorithm_kwargs: dict | list[dict] | None = None,
         largest_clusters_first: bool = True,
-        cluster_on_reference: str = "first",
         **kwargs,
     ) -> None:
         """Cluster motifs in the MotifCompendium based on similarity.
@@ -1406,8 +1396,8 @@ class MotifCompendium:
         Args:
             algorithm: The clustering algorithm to cluster with, or a list of algorithms
               to run in turn, each initialized with the membership from the previous
-              one. Please see MotifCompendium.utils.clustering.cluster() for available
-              algorithms.
+              one (by default, CPM Leiden followed by K-centroids refinement). Please see
+              MotifCompendium.utils.clustering.cluster() for available algorithms.
             similarity_threshold: The similarity threshold above which motifs should be
               considered similar. It can be overridden per algorithm step with
               algorithm_kwargs.
@@ -1444,9 +1434,6 @@ class MotifCompendium:
             largest_clusters_first: Whether or not the first clusters (0, 1, 2, ...)
               should be the largest clusters. If True, cluster 0 will be the largest
               cluster. If False, the cluster order will not relate to cluster size.
-            cluster_on_reference: The reference passed to cluster_averages() when
-              averaging the cluster_on (or cluster_within_on) clusters: "first" (the
-              default) or "medoid" (next_version's averages). See cluster_averages().
             algorithm_kwargs: Additional named arguments per clustering algorithm step.
               If a list is provided, each dictionary is used for the corresponding
               algorithm in the algorithm list. If a dictionary is keyed by algorithm
@@ -1479,8 +1466,6 @@ class MotifCompendium:
             raise ValueError(
                 "similarity_threshold must be a float or int between [0, 1]."
             )
-        if cluster_on_reference not in ("first", "medoid"):
-            raise ValueError('cluster_on_reference must be "first" or "medoid".')
         if not isinstance(algorithm, (list, str)):
             raise TypeError("algorithm must be a string or a list of strings.")
         if isinstance(algorithm, str):
@@ -1610,7 +1595,6 @@ class MotifCompendium:
                 clustering=cluster_on,
                 aggregations=weight_col_aggregations,
                 weight_col=weight_col,
-                reference=cluster_on_reference,
             )
             # Cluster
             mc_average.metadata["cluster"] = run_clustering(mc_average, None)
@@ -1657,7 +1641,6 @@ class MotifCompendium:
                     clustering=cluster_on,
                     aggregations=weight_col_aggregations,
                     weight_col=weight_col,
-                    reference=cluster_on_reference,
                 )
                 # Cluster
                 c_mc_average.metadata["cluster"] = run_clustering(c_mc_average, None)
@@ -1694,8 +1677,12 @@ class MotifCompendium:
             self.metadata[save_name] = self.metadata[save_name].map(cluster_map)
 
     def clustering_quality(
-        self, clustering: str, with_stats: bool = False
-    ) -> pd.DataFrame:
+        self,
+        clustering: str,
+        with_stats: bool = False,
+        *,
+        mc_avg: MotifCompendium | None = None,
+    ) -> pd.DataFrame | tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         """Produces a pd.DataFrame that summarizes the quality of particular clustering.
 
         Produces a matrix where diagonal entries represent lowest intra-cluster
@@ -1703,113 +1690,143 @@ class MotifCompendium:
         similarities. This is useful for evaluating the quality of a clustering
         algorithm. Having high diagonal values and low off-diagonal values is better. The
         matrix is returned as a pd.DataFrame(). To access the original matrix, do
-        .clustering_quality().to_numpy(). If with_stats is True, additional columns
-        explicitly identifying the motifs driving low intra-cluster and high
-        inter-cluster similarities will be added.
+        .clustering_quality().to_numpy(). If with_stats is True, per-cluster statistics
+        identifying the motifs (and cluster averages) that drive low intra-cluster and
+        high inter-cluster similarities are returned as well.
 
         Args:
             clustering: The name of the column in metadata containing cluster
               annotations to group motifs by.
-            with_stats: Whether or not to compute and store extra quality statistics
-              columns. If True, it adds the following columns, which have per-cluster
-              information to the returned pd.DataFrame:
+            with_stats: Whether or not to also compute per-cluster quality statistics.
+              If True, two more pd.DataFrames indexed by cluster are returned. The first
+              (metadata) has the columns:
 
-              - "lowest_internal_similarity": The lowest internal similarity.
-              - "lowest_internal_similarity_motif1_name": The name of the first motif
-                contributing to the lowest internal similarity.
-              - "lowest_internal_similarity_motif1_motif": The motif of the first
-                motif contributing to the lowest internal similarity.
-              - "lowest_internal_similarity_motif2_name": The name of the second motif
-                contributing to the lowest internal similarity.
-              - "lowest_internal_similarity_motif2_motif": The motif of the second
-                motif contributing to the lowest internal similarity.
-              - "highest_external_similarity": The highest external similarity.
-              - "highest_external_similarity_cluster": The cluster within which the
-                highest external similarity motif is found in.
-              - "highest_external_similarity_motif_name": The name of the motif in the
-                external cluster that is driving high external similarity.
-              - "highest_external_similarity_motif_motif": The motif of the motif in
-                the external cluster that is driving high external similarity.
+              - "min_internal_motif-motif_similarity_score": The lowest similarity
+                between two motifs within the cluster.
+              - "min_internal_motif-motif_similarity_motif1_name",
+                "min_internal_motif-motif_similarity_motif2_name": The names of those
+                two motifs.
+              - "min_internal_centroid-motif_similarity_score": The lowest similarity
+                between the cluster's average and a motif within the cluster.
+              - "min_internal_centroid-motif_similarity_motif_name": The name of that
+                motif.
+              - "max_external_motif-motif_similarity_score": The highest similarity
+                between a motif in the cluster and a motif outside it.
+              - "max_external_motif-motif_similarity_motif1_cluster",
+                "max_external_motif-motif_similarity_motif1_name": This cluster and its
+                motif driving that similarity.
+              - "max_external_motif-motif_similarity_motif2_cluster",
+                "max_external_motif-motif_similarity_motif2_name": The other cluster and
+                its motif driving that similarity.
+              - "max_external_centroid-motif_similarity_score": The highest similarity
+                between the cluster's average and a motif outside the cluster.
+              - "max_external_centroid-motif_similarity_motif_cluster",
+                "max_external_centroid-motif_similarity_motif_name": That motif's cluster
+                and name.
+              - "max_external_centroid-centroid_similarity_score": The highest similarity
+                between the cluster's average and another cluster's average.
+              - "max_external_centroid-centroid_similarity_cluster": The name of that
+                other cluster's average.
+
+              The second (motifs) has the motifs behind those statistics, each oriented
+              as its cluster's reference motif (or as the cluster's average):
+              "min_internal_motif-motif_similarity_motif1",
+              "min_internal_motif-motif_similarity_motif2",
+              "min_internal_centroid-motif_similarity_motif",
+              "max_external_motif-motif_similarity_motif1",
+              "max_external_motif-motif_similarity_motif2",
+              "max_external_centroid-motif_similarity_motif" and
+              "max_external_centroid-centroid_similarity_motif".
+            mc_avg: The cluster averages (cluster_averages(clustering)) to compute the
+              centroid statistics with. If None, they are computed. Only used if
+              with_stats is True.
 
         Returns:
             A pd.DataFrame containing information about the lowest intra-cluster
               similarities and the highest inter-cluster similarities per cluster. Each
               cluster has a row (index) and column corresponding to it. If with_stats is
-              True, then additional columns summarizing the quality information per
-              cluster are added as extra columns.
+              True, a tuple of that pd.DataFrame and the statistics metadata and motifs
+              pd.DataFrames described above.
 
         Note:
             If with_stats is True, it is assumed that "name" is a column in the
             MotifCompendium.
 
-            With a single cluster, the highest_external_similarity columns are NaN.
+            With a single cluster, the external statistics are NaN.
         """
         # Cache cluster --> idxs dictionary
         ci_idxs = defaultdict(list)
-        for i, c in enumerate(self.metadata[clustering]):
-            ci_idxs[c].append(i)
-        clusters = sorted(ci_idxs.keys())
+        for motif_idx, cluster in enumerate(self.metadata[clustering]):
+            ci_idxs[cluster].append(motif_idx)
+        clusters = sorted(ci_idxs)
+        clusters_arr = np.array(clusters)
         n_clusters = len(clusters)
-        member_idxs = [np.asarray(ci_idxs[c], dtype=np.intp) for c in clusters]
+        source_idx = np.arange(n_clusters)
+        cluster_member_idxs = [
+            np.asarray(ci_idxs[cluster], dtype=np.intp) for cluster in clusters
+        ]
+        cluster_ref_idxs = np.array(
+            [member_idxs[0] for member_idxs in cluster_member_idxs], dtype=np.intp
+        )
+        # Initialize quality, stats (metadata, motifs)
         quality = np.zeros((n_clusters, n_clusters))
         if with_stats:
-            stats = pd.DataFrame(
+            stats_metadata = pd.DataFrame(
                 index=clusters,
                 columns=[
-                    "lowest_internal_similarity",
-                    "lowest_internal_similarity_motif1_name",
-                    "lowest_internal_similarity_motif1_motif",
-                    "lowest_internal_similarity_motif2_name",
-                    "lowest_internal_similarity_motif2_motif",
-                    "highest_external_similarity",
-                    "highest_external_similarity_cluster",
-                    "highest_external_similarity_motif_name",
-                    "highest_external_similarity_motif_motif",
+                    "min_internal_motif-motif_similarity_score",
+                    "min_internal_motif-motif_similarity_motif1_name",
+                    "min_internal_motif-motif_similarity_motif2_name",
+                    "min_internal_centroid-motif_similarity_score",
+                    "min_internal_centroid-motif_similarity_motif_name",
+                    "max_external_motif-motif_similarity_score",
+                    "max_external_motif-motif_similarity_motif1_cluster",
+                    "max_external_motif-motif_similarity_motif1_name",
+                    "max_external_motif-motif_similarity_motif2_cluster",
+                    "max_external_motif-motif_similarity_motif2_name",
+                    "max_external_centroid-motif_similarity_score",
+                    "max_external_centroid-motif_similarity_motif_cluster",
+                    "max_external_centroid-motif_similarity_motif_name",
+                    "max_external_centroid-centroid_similarity_score",
+                    "max_external_centroid-centroid_similarity_cluster",
                 ],
             )
-            motif_names = list(self.metadata["name"])
-            external_similarity_culprit_idxs = np.zeros(
-                (n_clusters, n_clusters), dtype=np.int32
-            )  # [i, j] --> in cluster i, which motif (in j) drove similarity
+            stats_motifs = pd.DataFrame(
+                index=clusters,
+                columns=[
+                    "min_internal_motif-motif_similarity_motif1",
+                    "min_internal_motif-motif_similarity_motif2",
+                    "min_internal_centroid-motif_similarity_motif",
+                    "max_external_motif-motif_similarity_motif1",
+                    "max_external_motif-motif_similarity_motif2",
+                    "max_external_centroid-motif_similarity_motif",
+                    "max_external_centroid-centroid_similarity_motif",
+                ],
+            )
+            # [i, j] is the motif index in cluster j that drove quality[i, j]
+            external_similarity_culprit_idxs = np.empty(
+                (n_clusters, n_clusters), dtype=np.intp
+            )
+            internal_culprit_idxs = np.empty((n_clusters, 2), dtype=np.intp)
+            motif_names_arr = np.array(self.metadata["name"])
+            # Cluster averages
+            if mc_avg is None:
+                mc_avg = self.cluster_averages(clustering=clustering)
         # Main diagonal: lowest internal similarity of each cluster
-        for i, (c1, c1_idxs) in enumerate(zip(clusters, member_idxs)):
-            similarity_slice_ii = self.similarity[np.ix_(c1_idxs, c1_idxs)]
-            min_idxs = np.unravel_index(
-                np.argmin(similarity_slice_ii), similarity_slice_ii.shape
-            )  # culprits of lowest internal similarity
-            quality[i, i] = similarity_slice_ii[min_idxs]
+        for i, member_idxs in enumerate(cluster_member_idxs):
+            similarity_block = self.similarity[np.ix_(member_idxs, member_idxs)]
+            row_idx, col_idx = np.unravel_index(
+                similarity_block.argmin(), similarity_block.shape
+            )
+            quality[i, i] = similarity_block[row_idx, col_idx]
             if with_stats:
-                culprit_1_idx = c1_idxs[min_idxs[0]]
-                culprit_1_rc = self.alignment_rc[
-                    c1_idxs[0], culprit_1_idx
-                ]  # 0 b/c cluster aligned to first motif in cluster
-                culprit_2_idx = c1_idxs[min_idxs[1]]
-                culprit_2_rc = self.alignment_rc[
-                    c1_idxs[0], culprit_2_idx
-                ]  # 0 b/c cluster aligned to first motif in cluster
-                stats.loc[c1, "lowest_internal_similarity"] = quality[i, i]
-                stats.loc[c1, "lowest_internal_similarity_motif1_name"] = motif_names[
-                    culprit_1_idx
-                ]
-                stats.loc[c1, "lowest_internal_similarity_motif1_motif"] = (
-                    self.motifs[culprit_1_idx]
-                    if not culprit_1_rc
-                    else utils_motif.reverse_complement(self.motifs[culprit_1_idx])
-                )
-                stats.loc[c1, "lowest_internal_similarity_motif2_name"] = motif_names[
-                    culprit_2_idx
-                ]
-                stats.loc[c1, "lowest_internal_similarity_motif2_motif"] = (
-                    self.motifs[culprit_2_idx]
-                    if not culprit_2_rc
-                    else utils_motif.reverse_complement(self.motifs[culprit_2_idx])
-                )
+                internal_culprit_idxs[i] = (member_idxs[row_idx], member_idxs[col_idx])
         # Off the diagonal: highest similarity between each pair of clusters. Block
         # maxima: motifs ordered by cluster, reduced over each cluster's rows and then its
         # columns, a few clusters' rows at a time
         if n_clusters > 1:
-            order = np.concatenate(member_idxs)
-            sizes = np.array([len(c_idxs) for c_idxs in member_idxs])
+            order = np.concatenate(cluster_member_idxs)
+            sizes = np.array([len(member_idxs) for member_idxs in cluster_member_idxs])
             ends = np.cumsum(sizes)
             starts = ends - sizes
             block_max = np.empty((n_clusters, n_clusters), dtype=self.similarity.dtype)
@@ -1829,54 +1846,143 @@ class MotifCompendium:
             upper = np.triu_indices(n_clusters, 1)
             quality[upper] = block_max[upper]
             quality[upper[::-1]] = block_max[upper]
+            if with_stats:
+                # The motifs driving each cluster's highest external similarity: argmax
+                # over just that block, oriented as (i < j)
+                external_sim = quality.copy()
+                np.fill_diagonal(external_sim, -np.inf)
+                for j, i in enumerate(external_sim.argmax(axis=0)):
+                    i, j = min(i, j), max(i, j)
+                    member_idxs_i = cluster_member_idxs[i]
+                    member_idxs_j = cluster_member_idxs[j]
+                    similarity_block = self.similarity[
+                        np.ix_(member_idxs_i, member_idxs_j)
+                    ]
+                    row_idx, col_idx = np.unravel_index(
+                        similarity_block.argmax(), similarity_block.shape
+                    )
+                    external_similarity_culprit_idxs[i, j] = member_idxs_j[col_idx]
+                    external_similarity_culprit_idxs[j, i] = member_idxs_i[row_idx]
         quality_df = pd.DataFrame(quality, index=clusters, columns=clusters)
-        # Add stats if needed (with a single cluster, there is no external similarity)
-        if with_stats and n_clusters > 1:
-            # Look at highest external similarities
-            external_sim = quality * (1 - np.eye(quality.shape[0]))
-            highest_external_sim_idx = external_sim.argmax(axis=0)
-            # The motifs driving them: argmax over just that pair's block, oriented as
-            # (lower cluster index, higher cluster index)
-            for i, x in enumerate(highest_external_sim_idx):
-                if x == i:
-                    continue
-                a, b = min(i, x), max(i, x)
-                similarity_slice_ab = self.similarity[
-                    np.ix_(member_idxs[a], member_idxs[b])
-                ]
-                max_idxs = np.unravel_index(
-                    np.argmax(similarity_slice_ab), similarity_slice_ab.shape
-                )
-                external_similarity_culprit_idxs[b, a] = member_idxs[a][max_idxs[0]]
-                external_similarity_culprit_idxs[a, b] = member_idxs[b][max_idxs[1]]
-            stats["highest_external_similarity"] = [
-                quality[i, highest_external_sim_idx[i]] for i in range(n_clusters)
+        if not with_stats:
+            return quality_df
+
+        def aligned_motifs(
+            alignment_rc: np.ndarray,
+            ref_idxs: np.ndarray,
+            motif_idxs: np.ndarray,
+            motifs: np.ndarray | None = None,
+        ) -> list[np.ndarray]:
+            """motifs[motif_idxs] (default: this MotifCompendium's), oriented as ref_idxs."""
+            motifs = self.motifs if motifs is None else motifs
+            is_rc = alignment_rc[ref_idxs, motif_idxs]
+            return [
+                utils_motif.reverse_complement(motifs[motif_idx]) if rc else motifs[motif_idx]
+                for motif_idx, rc in zip(motif_idxs, is_rc)
             ]
-            stats["highest_external_similarity_cluster"] = [
-                clusters[x] for x in highest_external_sim_idx
-            ]
-            highest_external_similarity_motif_idxs = [
-                external_similarity_culprit_idxs[i, highest_external_sim_idx[i]]
-                for i in range(n_clusters)
-            ]
-            stats["highest_external_similarity_motif_name"] = [
-                motif_names[x] for x in highest_external_similarity_motif_idxs
-            ]
-            stats["highest_external_similarity_motif_motif"] = [
-                (
-                    self.motifs[y]
-                    if not self.alignment_rc[member_idxs[x][0], y]
-                    else utils_motif.reverse_complement(self.motifs[y])
-                )
-                for x, y in zip(
-                    highest_external_sim_idx, highest_external_similarity_motif_idxs
-                )
-            ]  # aligned to the first motif of the cluster the motif is in
-        if with_stats:
-            # Concatenate columns
-            quality_df = pd.concat([quality_df, stats], axis=1)
-        # Return
-        return quality_df
+
+        # Lowest internal motif-motif similarity
+        internal_motif1_idxs = internal_culprit_idxs[:, 0]
+        internal_motif2_idxs = internal_culprit_idxs[:, 1]
+        stats_metadata["min_internal_motif-motif_similarity_score"] = quality.diagonal()
+        stats_metadata["min_internal_motif-motif_similarity_motif1_name"] = motif_names_arr[
+            internal_motif1_idxs
+        ]
+        stats_metadata["min_internal_motif-motif_similarity_motif2_name"] = motif_names_arr[
+            internal_motif2_idxs
+        ]
+        stats_motifs["min_internal_motif-motif_similarity_motif1"] = aligned_motifs(
+            self.alignment_rc, cluster_ref_idxs, internal_motif1_idxs
+        )
+        stats_motifs["min_internal_motif-motif_similarity_motif2"] = aligned_motifs(
+            self.alignment_rc, cluster_ref_idxs, internal_motif2_idxs
+        )
+        # Cluster averages, in the order of clusters
+        mc_avg_idx = pd.Index(mc_avg.metadata["source_cluster"]).get_indexer(clusters)
+        if np.any(mc_avg_idx < 0):
+            raise ValueError("mc_avg does not contain an average motif for every cluster.")
+        mc_avg_motifs = mc_avg.motifs[mc_avg_idx]
+        mc_avg_names = mc_avg.metadata["name"].to_numpy()[mc_avg_idx]
+        cluster_labels = self.metadata[clustering].to_numpy()
+        membership = cluster_labels[None, :] == clusters_arr[:, None]  # (C, N)
+        cluster_motif_similarity, cluster_motif_rc, _ = (
+            utils_similarity.compute_similarities([mc_avg_motifs, self.motifs], [(0, 1)])[0]
+        )
+        # Lowest internal centroid-motif similarity
+        internal_average_similarity = np.where(membership, cluster_motif_similarity, np.inf)
+        min_centroid_motif_idxs = internal_average_similarity.argmin(axis=1)
+        stats_metadata["min_internal_centroid-motif_similarity_score"] = (
+            internal_average_similarity.min(axis=1)
+        )
+        stats_metadata["min_internal_centroid-motif_similarity_motif_name"] = (
+            motif_names_arr[min_centroid_motif_idxs]
+        )
+        stats_motifs["min_internal_centroid-motif_similarity_motif"] = aligned_motifs(
+            cluster_motif_rc, source_idx, min_centroid_motif_idxs
+        )
+        # With a single cluster, there is nothing external to compare with
+        if n_clusters < 2:
+            return quality_df, stats_metadata, stats_motifs
+        # Highest external motif-motif similarity
+        external_sim = quality.copy()
+        np.fill_diagonal(external_sim, -np.inf)
+        max_external_idx = external_sim.argmax(axis=0)
+        motif1_idx = external_similarity_culprit_idxs[max_external_idx, source_idx]
+        motif2_idx = external_similarity_culprit_idxs[source_idx, max_external_idx]
+        stats_metadata["max_external_motif-motif_similarity_score"] = quality[
+            max_external_idx, source_idx
+        ]
+        stats_metadata["max_external_motif-motif_similarity_motif1_cluster"] = clusters_arr
+        stats_metadata["max_external_motif-motif_similarity_motif2_cluster"] = clusters_arr[
+            max_external_idx
+        ]
+        stats_metadata["max_external_motif-motif_similarity_motif1_name"] = motif_names_arr[
+            motif1_idx
+        ]
+        stats_metadata["max_external_motif-motif_similarity_motif2_name"] = motif_names_arr[
+            motif2_idx
+        ]
+        stats_motifs["max_external_motif-motif_similarity_motif1"] = aligned_motifs(
+            self.alignment_rc, cluster_ref_idxs, motif1_idx
+        )
+        stats_motifs["max_external_motif-motif_similarity_motif2"] = aligned_motifs(
+            self.alignment_rc, cluster_ref_idxs[max_external_idx], motif2_idx
+        )
+        # Highest external centroid-motif similarity
+        external_average_similarity = np.where(
+            membership, -np.inf, cluster_motif_similarity
+        )
+        max_external_centroid_motif_idxs = external_average_similarity.argmax(axis=1)
+        stats_metadata["max_external_centroid-motif_similarity_score"] = (
+            external_average_similarity.max(axis=1)
+        )
+        stats_metadata["max_external_centroid-motif_similarity_motif_cluster"] = (
+            cluster_labels[max_external_centroid_motif_idxs]
+        )
+        stats_metadata["max_external_centroid-motif_similarity_motif_name"] = (
+            motif_names_arr[max_external_centroid_motif_idxs]
+        )
+        stats_motifs["max_external_centroid-motif_similarity_motif"] = aligned_motifs(
+            cluster_motif_rc, source_idx, max_external_centroid_motif_idxs
+        )
+        # Highest external centroid-centroid similarity
+        cluster_cluster_similarity = mc_avg.similarity[np.ix_(mc_avg_idx, mc_avg_idx)]
+        cluster_cluster_rc = mc_avg.alignment_rc[np.ix_(mc_avg_idx, mc_avg_idx)]
+        np.fill_diagonal(cluster_cluster_similarity, -np.inf)
+        max_external_centroid_cluster_idxs = cluster_cluster_similarity.argmax(axis=1)
+        stats_metadata["max_external_centroid-centroid_similarity_score"] = (
+            cluster_cluster_similarity.max(axis=1)
+        )
+        stats_metadata["max_external_centroid-centroid_similarity_cluster"] = mc_avg_names[
+            max_external_centroid_cluster_idxs
+        ]
+        stats_motifs["max_external_centroid-centroid_similarity_motif"] = aligned_motifs(
+            cluster_cluster_rc,
+            source_idx,
+            max_external_centroid_cluster_idxs,
+            mc_avg_motifs,
+        )
+        return quality_df, stats_metadata, stats_motifs
 
     def cluster_averages(
         self,
@@ -1885,9 +1991,8 @@ class MotifCompendium:
         compute_quality_stats: bool = False,
         *,
         weight_col: str | None = None,
-        logo_plotting_kws: dict = {"ic_scale": True, "trim": 0},
-        reference: str = "first",
-        concat_split: bool = False,
+        logo_plotting_kws: dict = {},
+        reference: str = "medoid",
     ) -> MotifCompendium:
         """Creates a MotifCompendium where each motif represents a cluster of motifs.
 
@@ -1901,9 +2006,7 @@ class MotifCompendium:
               annotations to group motifs by. Each row in the new MotifCompendium will
               correspond to a value in this column.
             aggregations: A list of tuples of strings: (source, method, save).
-
               source: The name of the column in the metadata to aggregate.
-
               method: The aggregation method to use. The possible choices are:
 
               - "count": This option counts the number of values in the source
@@ -1916,7 +2019,9 @@ class MotifCompendium:
                 the source column for each cluster. NaN if a cluster has no
                 values (or only zero weights).
               - "concatenate" or "concat": This option lists all the unique values
-                in the source column for each cluster.
+                in the source column for each cluster. Each value is read as a
+                comma-separated list: its items are stripped, empty ones dropped, and
+                the sorted unique items joined with commas.
               - "concat_counted": This option lists all the unique values and
                 their number of occurrences in the source column for each
                 cluster.
@@ -1924,8 +2029,9 @@ class MotifCompendium:
               save: The name of the column in the new metadata to save the aggregated
               data to.
             compute_quality_stats: Whether or not to compute quality statistics for the
-              clustering. If True, the quality statistics will be saved in the metadata
-              of the returned MotifCompendium.
+              clustering. If True, the statistics of clustering_quality(with_stats=True)
+              are saved in the metadata of the returned MotifCompendium, and the motifs
+              behind them as its images.
             weight_col: The name of the metadata column to be used to weight motifs when
               computing motif averages. The data in the weight_col should be numeric.
             logo_plotting_kws: A dictionary of keyword arguments to pass to the
@@ -1933,13 +2039,10 @@ class MotifCompendium:
               only be used if compute_quality_stats is True. Please refer to the
               .add_logos() method for more details.
             reference: Which member of each cluster provides the alignment frame that the
-              cluster average is built in. "first" uses the lowest-indexed member.
-              "medoid" uses the member with the highest (weighted) similarity to the
-              rest of its cluster, and so depends only on cluster membership, not on
-              motif order.
-            concat_split: For "concat" aggregations, treat each value as a comma-separated
-              list: its items are stripped, empty ones dropped, and the sorted unique items
-              joined (as next_version did). If False (default), whole values are joined.
+              cluster average is built in. "medoid" (the default) uses the member with
+              the highest (weighted) similarity to the rest of its cluster, and so
+              depends only on cluster membership, not on motif order. "first" uses the
+              lowest-indexed member.
 
         Returns:
             A MotifCompendium where each entry represents a motif cluster in the current
@@ -1953,13 +2056,11 @@ class MotifCompendium:
             it generates are useful to have.
 
             With a single cluster, there is no other cluster to compare with: the
-            best-match and highest-external-similarity statistics are None and their
-            logos are not added.
+            external statistics are NaN and their logos are not added.
 
             Aggregations cannot save to column names "name", "source_cluster",
-            "best_match_similarity", "min_internal_similarity",
-            "max_external_similarity" as these column names have reserved usage in this
-            function.
+            "min_internal_similarity", "max_external_similarity" as these column names
+            have reserved usage in this function.
         """
         # Set up aggregations
         aggregations_dicts = []
@@ -1967,7 +2068,6 @@ class MotifCompendium:
             if x[2] in [
                 "name",
                 "source_cluster",
-                "best_match_similarity",
                 "min_internal_similarity",
                 "max_external_similarity",
             ]:
@@ -1984,46 +2084,30 @@ class MotifCompendium:
             weights = self.metadata[weight_col].to_numpy()
         else:
             weights = None
-        if reference not in ("first", "medoid"):
-            raise ValueError(
-                f"{reference} is not a supported reference. Use 'first' or 'medoid'."
-            )
         # Cache cluster --> idxs dictionary
         cluster_idxs = defaultdict(list)
         for i, c in enumerate(self.metadata[clustering]):
             cluster_idxs[c].append(i)
-        # Perform averaging per cluster
         clusters = sorted(cluster_idxs.keys())
         cluster_names = [f"{clustering}#{c}" for c in clusters]
         member_idxs = [np.asarray(cluster_idxs[c], dtype=int) for c in clusters]
-        if reference == "medoid":
-            # Each motif's alignment to its cluster's medoid (utils.motif)
-            alignment_rc_ref, alignment_h_ref = utils_motif.select_alignments(
-                self.alignment_rc,
-                self.alignment_h,
-                member_idxs,
-                similarity_matrix=self.similarity,
-                weights=weights,
-                reference="medoid",
-            )
-        cluster_motif_avgs = []
-        for c_idxs in member_idxs:
-            # Cluster average motif, aligned to the cluster's reference member
-            weights_c = (
-                None if weights is None else weights[c_idxs]
-            )  # vector of weights (if using weights)
-            motifs_c = self.motifs[c_idxs, :, :]
-            if reference == "first":
-                alignment_rc_c = self.alignment_rc[c_idxs[0], c_idxs]  # vector of alignment
-                alignment_h_c = self.alignment_h[c_idxs[0], c_idxs]  # vector of alignment
-            else:
-                alignment_rc_c = alignment_rc_ref[c_idxs]
-                alignment_h_c = alignment_h_ref[c_idxs]
-            # Average motifs
-            motif_avg_c = utils_motif.average_motifs(
-                motifs_c, alignment_rc_c, alignment_h_c, weights=weights_c
-            )
-            cluster_motif_avgs.append(motif_avg_c)
+        # Each motif's alignment to its cluster's reference member (utils.motif), then the
+        # cluster averages in those frames
+        alignment_rc_ref, alignment_h_ref = utils_motif.select_alignments(
+            self.alignment_rc,
+            self.alignment_h,
+            member_idxs,
+            similarity_matrix=self.similarity,
+            weights=weights,
+            reference=reference,
+        )
+        cluster_motif_avgs = utils_motif.average_motifs(
+            self.motifs,
+            alignment_rc_ref,
+            alignment_h_ref,
+            weights=weights,
+            cluster_idxs=member_idxs,
+        )
         # Aggregations: each source column is ordered by cluster once, NaNs removed, so
         # that each cluster's values are a contiguous slice
         sizes = np.array([len(c_idxs) for c_idxs in member_idxs], dtype=int)
@@ -2062,17 +2146,13 @@ class MotifCompendium:
                                 np.average(agg_c_data, weights=weights_c)
                             )
                     case "concatenate" | "concat":
-                        if concat_split:  # Values are comma-separated lists: their items
-                            agg_dict["values"].append(
-                                ",".join(sorted(set(
-                                    x.strip() for val in agg_c_data
-                                    for x in str(val).split(",") if x.strip()
-                                )))
-                            )
-                        else:
-                            agg_dict["values"].append(
-                                ",".join(sorted(set(map(str, agg_c_data))))
-                            )
+                        # Values are comma-separated lists: their items
+                        agg_dict["values"].append(
+                            ",".join(sorted(set(
+                                x.strip() for val in agg_c_data
+                                for x in str(val).split(",") if x.strip()
+                            )))
+                        )
                     case "concat_counted":
                         val_counts = defaultdict(int)
                         for x in agg_c_data:
@@ -2086,7 +2166,6 @@ class MotifCompendium:
                             f"{agg_dict['method']} is not a supported aggregation method."
                         )
         # Construct cluster average MotifCompendium
-        cluster_motif_avgs = np.stack(cluster_motif_avgs, axis=0)
         metadata = pd.DataFrame()
         metadata["name"] = cluster_names
         metadata["source_cluster"] = clusters
@@ -2095,100 +2174,21 @@ class MotifCompendium:
         mc_avg = build(cluster_motif_avgs, metadata, safe=False)
         # Compute quality statistics
         if compute_quality_stats:
-            multiple_clusters = len(clusters) > 1  # Otherwise, nothing to compare with
-            # Most similar cluster
-            if multiple_clusters:
-                best_match_idx = np.argmax(
-                    mc_avg.similarity - np.diag(np.diag(mc_avg.similarity)), axis=1
-                )
-                mc_avg["best_match_similarity"] = [
-                    f"{mc_avg.similarity[i, idx]:.3} ({mc_avg.metadata['name'][idx]})"
-                    for i, idx in enumerate(best_match_idx)
-                ]
+            _, stats_metadata, stats_motifs = self.clustering_quality(
+                clustering, with_stats=True, mc_avg=mc_avg
+            )
+            # Statistics are indexed by cluster, in the same sorted order as mc_avg
+            assert list(stats_metadata.index) == list(mc_avg.metadata["source_cluster"])
+            for col in stats_metadata.columns:
+                mc_avg[col] = stats_metadata[col].to_numpy()
+            # Their motifs as images (with a single cluster, the external ones are empty)
+            for col in stats_motifs.columns:
+                logos = stats_motifs[col].to_list()
+                if not all(isinstance(logo, np.ndarray) for logo in logos):
+                    continue
                 mc_avg.add_logos(
-                    np.stack(
-                        [
-                            (
-                                mc_avg.motifs[x]
-                                if not mc_avg.alignment_rc[i, x]
-                                else utils_motif.reverse_complement(mc_avg.motifs[x])
-                            )
-                            for i, x in enumerate(best_match_idx)
-                        ]
-                    ),
-                    "best_match_cluster",
-                    logo_plotting_kws=logo_plotting_kws,
+                    np.stack(logos, axis=0), col, logo_plotting_kws=logo_plotting_kws
                 )
-            else:
-                mc_avg["best_match_similarity"] = [None] * len(mc_avg)
-            # Actual quality
-            quality_df = self.clustering_quality(clustering, with_stats=True)
-            mc_avg["lowest_internal_similarity"] = [
-                f"{x:.3} ({y} vs {z})"
-                for x, y, z in zip(
-                    quality_df["lowest_internal_similarity"],
-                    quality_df["lowest_internal_similarity_motif1_name"],
-                    quality_df["lowest_internal_similarity_motif2_name"],
-                )
-            ]
-            mc_avg.add_logos(
-                np.stack(quality_df["lowest_internal_similarity_motif1_motif"]),
-                "lowest_internal_similarity_motif1",
-                logo_plotting_kws=logo_plotting_kws,
-            )
-            mc_avg.add_logos(
-                np.stack(quality_df["lowest_internal_similarity_motif2_motif"]),
-                "lowest_internal_similarity_motif2",
-                logo_plotting_kws=logo_plotting_kws,
-            )
-            if not multiple_clusters:
-                mc_avg["highest_external_similarity"] = [None] * len(mc_avg)
-                return mc_avg
-            mc_avg["highest_external_similarity"] = [
-                f"{x:.3} ({y}: {z})"
-                for x, y, z in zip(
-                    quality_df["highest_external_similarity"],
-                    quality_df["highest_external_similarity_cluster"],
-                    quality_df["highest_external_similarity_motif_name"],
-                )
-            ]
-            cluster_revcomp = {c: i for i, c in enumerate(clusters)}
-            external_cluster_rc = [
-                mc_avg.alignment_rc[i, cluster_revcomp[c]]
-                for i, c in enumerate(quality_df["highest_external_similarity_cluster"])
-            ]
-            mc_avg.add_logos(
-                np.stack(
-                    [
-                        (
-                            mc_avg.motifs[cluster_revcomp[x]]
-                            if not y
-                            else utils_motif.reverse_complement(
-                                mc_avg.motifs[cluster_revcomp[x]]
-                            )
-                        )
-                        for x, y in zip(
-                            quality_df["highest_external_similarity_cluster"],
-                            external_cluster_rc,
-                        )
-                    ]
-                ),
-                "highest_external_similarity_cluster",
-                logo_plotting_kws=logo_plotting_kws,
-            )
-            mc_avg.add_logos(
-                np.stack(
-                    [
-                        x if not y else utils_motif.reverse_complement(x)
-                        for x, y in zip(
-                            quality_df["highest_external_similarity_motif_motif"],
-                            external_cluster_rc,
-                        )
-                    ]
-                ),
-                "highest_external_similarity_motif",
-                logo_plotting_kws=logo_plotting_kws,
-            )
         return mc_avg
 
     ###########################
@@ -2200,7 +2200,7 @@ class MotifCompendium:
         group_by: str | list,
         *,
         average_motif: bool = True,
-        ic_scale: bool = True,
+        ic_scale: bool = False,
     ) -> None:
         """Creates an HTML file displaying all motifs in the current MotifCompendium.
 
@@ -2300,7 +2300,7 @@ class MotifCompendium:
         columns: None | list[str] = None,
         editable=False,
         *,
-        logo_plotting_kws: dict = {"ic_scale": True, "trim": False},
+        logo_plotting_kws: dict = {"trim": True},
         column_desc_dict: dict[str, str] | None = None,
     ) -> None:
         """Creates an HTML file summarizing all motifs and metadata about them.
@@ -2383,127 +2383,118 @@ class MotifCompendium:
         """Updates object based on edited HTML summary table.
 
         Takes an HTML summary table as input. This summary table should have been
-        generated by the .summary_table_html() method with the editable=True parameter.
-        The edited values in the HTML table will be read and used to update the metadata
-        of the calling MotifCompendium.
+        generated by the .summary_table_html() method with the editable=True parameter,
+        and its edits saved into a new HTML file with the table's "Save Edits" button.
+        The edited values in that HTML file are read and used to update the metadata of
+        the calling MotifCompendium.
 
         Args:
             html_loc: The location of the edited HTML summary table.
 
+        Raises:
+            FileNotFoundError: If html_loc does not exist.
+            ValueError: If the file has no embedded table data (e.g. it was made by an
+              older version; regenerate it with summary_table_html()), or its rows do not
+              match the metadata.
+
         Note:
-            Only cells whose text differs from what summary_table_html() writes for the
+            Only cells whose value differs from what summary_table_html() writes for the
               current metadata are updated, so untouched cells keep their values and
-              types. A cleared cell becomes NaN.
+              types. A cleared cell becomes NaN, and a number typed into a numeric column
+              is read as a number.
         """
-        # Read the summary table HTML
+
         if not os.path.exists(html_loc):
             raise FileNotFoundError(f"{html_loc} does not exist.")
-        with open(html_loc, "r") as f:
+        with open(html_loc, "r", encoding="utf-8") as f:
             html_content = f.read()
-        # Get DataTable
-        soup = BeautifulSoup(html_content, "html.parser")
-        table = soup.find("table", {"id": "DataTable"})
-        # Get headers (first row)
-        headers = []
-        image_columns = []
-        for i, th in enumerate(table.find_all("th")):
-            # If index column, skip
-            if i == 0:
-                headers.append("index")
-                image_columns.append(True)  # Index acts as an image column
+
+        chunks = re.findall(
+            r'<script[^>]*class="rc"[^>]*>\s*(\[[\s\S]*?\])\s*<\/script>',
+            html_content
+        )
+        if not chunks:
+            raise ValueError("No rc chunks found in HTML file.")
+
+        meta_match = re.search(r'const _META\s*=\s*(\{[\s\S]*?\});', html_content)
+        if not meta_match:
+            raise ValueError("Could not find _META in HTML file.")
+        meta = json.loads(meta_match.group(1))
+
+        columns = meta['columns']
+        image_column = meta['image_column']
+
+        rows_data = []
+        for chunk in chunks:
+            chunk = chunk.strip()
+            if not chunk:
                 continue
-            # Check if column has sort buttons (non-image column)
-            if th.find("button"):
-                # Non-image columns have buttons that need to be removed
-                header_name = th.text.strip().split("\n")[0]
-                headers.append(header_name)
-                image_columns.append(False)
-            else:
-                headers.append(th.text.strip())
-                image_columns.append(True)
-        # Cell text --> value
-        def parse(val: str) -> int | float | str:
-            try:
-                return int(val)
-            except:
-                try:
-                    return float(val)
-                except:
-                    return val
-
-        # Get data rows (ignore first and second row)
-        rows = []
-        index = []
-        for tr in table.find_all("tr")[2:]:  # Skip header and filter rows
-            row_data = []
-            for i, td in enumerate(tr.find_all("td")):
-                if i == 0:
-                    # First column is index
-                    index.append(td.text.strip())
-                elif not image_columns[i]:
-                    # Skip image columns
-                    row_data.append(parse(td.text.strip()))
-            rows.append(row_data)
-        # Create DataFrame
-        non_image_headers = [
-            h for h, is_img in zip(headers, image_columns) if not is_img
-        ]
-        index = pd.Index(index, dtype=int)
-        df = pd.DataFrame(rows, index=index, columns=non_image_headers)
-        df.sort_index(inplace=True)
-
-        # A metadata value as its cell in summary_table_html() reads back: its text
-        # (HTML-escaped tables), or, for tables written without escaping, the text left
-        # once any markup in the value is parsed
-        def exported(value) -> list[int | float | str]:
-            if isinstance(value, np.generic):
-                value = value.item()  # The table is rendered from native values
-            text = str(value)
-            readbacks = [parse(text.strip())]
-            if "<" in text or "&" in text:
-                unescaped = BeautifulSoup(
-                    f"<table><tr><td>{text}</td></tr></table>", "html.parser"
-                ).td.text
-                readbacks.append(parse(unescaped.strip()))
-            return readbacks
-
-        def same(a, b) -> bool:
-            return a == b or (
-                isinstance(a, float) and isinstance(b, float) and np.isnan(a) and np.isnan(b)
+            rows_data.extend(json.loads(chunk))
+        
+        if len(rows_data) != len(self.metadata):
+            raise ValueError(
+                f"Row count mismatch: HTML file has {len(rows_data)} rows, "
+                f"but metadata has {len(self.metadata)} rows. "
+                "Ensure the HTML was generated from the current metadata."
             )
 
-        # Update metadata: write only the cells the HTML changed (untouched cells keep
-        # their values and dtypes); a cleared cell becomes NaN
-        positions = self.metadata.index.get_indexer(df.index)
-        in_metadata = positions >= 0  # Rows not in the metadata are ignored
-        for col in df.columns:
-            values = [np.nan if (isinstance(x, str) and x == "") else x for x in df[col]]
-            if col not in self.metadata.columns:
-                self.metadata[col] = pd.Series(values, index=df.index)
-                continue
+        index_col = columns[0]
+        text_cols = [
+            c for c, is_img in zip(columns[1:], image_column[1:])
+            if not is_img and c in self.metadata.columns
+        ]
+
+        index_values = [int(row[index_col]) for row in rows_data]
+        positions = self.metadata.index.get_indexer(index_values)
+        if (positions < 0).any():
+            raise ValueError("HTML file has rows whose index is not in the metadata.")
+
+        def exported(value):
+            """A metadata value as summary_table_html() writes it into the HTML (as JSON)."""
+            if isinstance(value, np.ndarray):
+                value = value.tolist()
+            if isinstance(value, (list, tuple)):
+                return [exported(v) for v in value]
+            if isinstance(value, dict):
+                return {k: exported(v) for k, v in value.items()}
+            if isinstance(value, np.generic):
+                value = value.item()
+            if isinstance(value, float) and not np.isfinite(value):
+                return None
+            if not isinstance(value, str) and pd.api.types.is_scalar(value) and pd.isna(value):
+                return None
+            return value
+
+        # Write back only the cells the HTML changed: compare each cell with what the current
+        # metadata exports (JSON values compare numerically, as the browser re-serializes
+        # them), so untouched cells keep their values and dtypes (arrays stay arrays)
+        for col in text_cols:
             current = self.metadata[col]
-            changes = [
-                (pos, value)
-                for pos, value, html_value in zip(
-                    positions[in_metadata],
-                    np.array(values, dtype=object)[in_metadata],
-                    df[col].to_numpy(dtype=object)[in_metadata],
-                )
-                if not any(same(html_value, x) for x in exported(current.iat[pos]))
-            ]
+            numeric = pd.api.types.is_numeric_dtype(current) and not pd.api.types.is_bool_dtype(current)
+            changes = []
+            for pos, row in zip(positions, rows_data):
+                value = row.get(col)
+                if value == exported(current.iat[pos]):
+                    continue
+                if value is None or (isinstance(value, str) and value.strip() == ""):
+                    value = np.nan  # Cleared in the browser
+                elif isinstance(value, str) and numeric:
+                    try:  # A number typed into a numeric column
+                        value = pd.to_numeric(value)
+                    except (ValueError, TypeError):
+                        pass
+                changes.append((pos, value))
             if changes:
                 column = current.astype(object)
                 for pos, value in changes:
                     column.iat[pos] = value
-                self.metadata[col] = (
-                    column if current.dtype == object else column.infer_objects()
-                )
+                self.metadata[col] = column if current.dtype == object else column.infer_objects()
 
     def summary_table_excel(
         self,
         xlsx_out: str,
         columns: None | list[str] = None,
-        logo_plotting_kws: dict = {"ic_scale": True, "trim": False},
+        logo_plotting_kws: dict = {"trim": True},
     ) -> None:
         """Creates an Excel (.xlsx) file summarizing all motifs and metadata about them.
 
@@ -2634,8 +2625,8 @@ class MotifCompendium:
         name: str = "motif_string",
         *,
         specificity: float = 0.7,
-        importance: float | bool = 1 / 30,
-        ic_scale: bool = True,
+        importance: float | bool = True,
+        ic_scale: bool = False,
     ) -> None:
         """Adds a column to the metadata that is a string representation of each motif.
 
@@ -2648,8 +2639,8 @@ class MotifCompendium:
               be included in the string.
             importance: The minimum level of importance a position must have to be
               included in the string. If True, 1 / L for motifs of length L.
-            ic_scale: Whether the motifs are IC-scaled first. If False, next_version's
-              motif strings (see utils.motif.motif_to_string()).
+            ic_scale: Whether the motifs are IC-scaled first. If False (the default),
+              next_version's motif strings (see utils.motif.motif_to_string()).
         """
         unsigned_motifs = np.abs(self.motifs)
         if importance is True:

@@ -30,11 +30,11 @@ def annotate_from_compendium(
     sufficient_match_similarity: float = 0.95,
     min_monomeric_match_score: float = 0.6,
     multi_match: int = 1,
-    max_composite_size: int = 2,
-    label_unsigned: bool = False,
+    max_composite_size: int | None = None,
+    label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"ic_scale": True, "trim": 0},
-    method: AnnotationMethod = "composite",
+    logo_plotting_kws: dict = {"trim": True},
+    method: AnnotationMethod = "per_round",
     save_all_matches: bool = False,
     use_reference_logos: bool | None = None,
     keep_other_rounds: bool = True,
@@ -85,7 +85,10 @@ def annotate_from_compendium(
           have a different seed motif. If annotation_type is "all", multi_match will be
           applied at each stage and the highest similarity matches across all stages will
           be saved.
-        max_composite_size: The maximum number of motifs to include in a composite motif.
+        max_composite_size: The maximum number of motifs to include in a composite motif
+          (method="composite"), or the number of rounds (method="per_round"). If None
+          (the default), 2 with method="composite" and 1 with method="per_round" (as
+          next_version's max_submotifs=1).
         label_unsigned: Whether to label motifs in an unsigned way. If True, the absolute
           value of the motifs and reference motifs are used for annotation. This means
           that a negative motif can be annotated by a positive reference motif.
@@ -96,11 +99,11 @@ def annotate_from_compendium(
           method that specify how motifs should be plotted. This will only be used if
           save_images is True. Please refer to the MotifCompendium.add_logos() method for
           more details.
-        method: "composite" (the default, as described above) or "per_round"
-          (next_version's per-round labeling; columns "{save_col_prefix}_name{i}",
+        method: "per_round" (the default; next_version's per-round labeling; columns "{save_col_prefix}_name{i}",
           "{save_col_prefix}_score{i}", "{save_col_prefix}_alignment_h{i}",
           "{save_col_prefix}_alignment_rc{i}" and the image "{save_col_prefix}_logo{i}"
-          per round i). See annotate_from_labeled_motifs().
+          per round i) or "composite" (as described above). See
+          annotate_from_labeled_motifs().
         save_all_matches: Only with method="per_round". See annotate_from_labeled_motifs().
         keep_other_rounds: Only with method="per_round". See annotate_from_labeled_motifs().
         use_reference_logos: Only with method="per_round". Whether to copy the logos of
@@ -164,11 +167,11 @@ def annotate_from_pfm_file(
     sufficient_match_similarity: float = 0.95,
     min_monomeric_match_score: float = 0.6,
     multi_match: int = 1,
-    max_composite_size: int = 2,
-    label_unsigned: bool = False,
+    max_composite_size: int | None = None,
+    label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"ic_scale": True, "trim": 0},
-    method: AnnotationMethod = "composite",
+    logo_plotting_kws: dict = {"trim": 0},
+    method: AnnotationMethod = "per_round",
     save_all_matches: bool = False,
     keep_other_rounds: bool = True,
 ) -> None:
@@ -216,7 +219,10 @@ def annotate_from_pfm_file(
           have a different seed motif. If annotation_type is "all", multi_match will be
           applied at each stage and the highest similarity matches across all stages will
           be saved.
-        max_composite_size: The maximum number of motifs to include in a composite motif.
+        max_composite_size: The maximum number of motifs to include in a composite motif
+          (method="composite"), or the number of rounds (method="per_round"). If None
+          (the default), 2 with method="composite" and 1 with method="per_round" (as
+          next_version's max_submotifs=1).
         label_unsigned: Whether to label motifs in an unsigned way. If True, the absolute
           value of the motifs and reference motifs are used for annotation. This means
           that a negative motif can be annotated by a positive reference motif.
@@ -227,11 +233,11 @@ def annotate_from_pfm_file(
           method that specify how motifs should be plotted. This will only be used if
           save_images is True. Please refer to the MotifCompendium.add_logos() method for
           more details.
-        method: "composite" (the default, as described above) or "per_round"
-          (next_version's per-round labeling; columns "{save_col_prefix}_name{i}",
+        method: "per_round" (the default; next_version's per-round labeling; columns "{save_col_prefix}_name{i}",
           "{save_col_prefix}_score{i}", "{save_col_prefix}_alignment_h{i}",
           "{save_col_prefix}_alignment_rc{i}" and the image "{save_col_prefix}_logo{i}"
-          per round i). See annotate_from_labeled_motifs().
+          per round i) or "composite" (as described above). See
+          annotate_from_labeled_motifs().
         save_all_matches: Only with method="per_round". See annotate_from_labeled_motifs().
         keep_other_rounds: Only with method="per_round". See annotate_from_labeled_motifs().
     """
@@ -278,11 +284,11 @@ def annotate_from_labeled_motifs(
     sufficient_match_similarity: float = 0.95,
     min_monomeric_match_score: float = 0.6,
     multi_match: int = 1,
-    max_composite_size: int = 2,
-    label_unsigned: bool = False,
+    max_composite_size: int | None = None,
+    label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"ic_scale": True, "trim": 0},
-    method: AnnotationMethod = "composite",
+    logo_plotting_kws: dict = {"trim": 0},
+    method: AnnotationMethod = "per_round",
     save_all_matches: bool = False,
     reference_logos: dict[str, list[str | None]] | None = None,
     keep_other_rounds: bool = True,
@@ -334,7 +340,10 @@ def annotate_from_labeled_motifs(
           have a different seed motif. If annotation_type is "all", multi_match will be
           applied at each stage and the highest similarity matches across all stages will
           be saved.
-        max_composite_size: The maximum number of motifs to include in a composite motif.
+        max_composite_size: The maximum number of motifs to include in a composite motif
+          (method="composite"), or the number of rounds (method="per_round"). If None
+          (the default), 2 with method="composite" and 1 with method="per_round" (as
+          next_version's max_submotifs=1).
         label_unsigned: Whether to label motifs in an unsigned way. If True, the absolute
           value of the motifs and reference motifs are used for annotation. This means
           that a negative motif can be annotated by a positive reference motif.
@@ -345,8 +354,8 @@ def annotate_from_labeled_motifs(
           method that specify how motifs should be plotted. This will only be used if
           save_images is True. Please refer to the MotifCompendium.add_logos() method for
           more details.
-        method: How to annotate. "composite" (the default) is the annotation described
-          above. "per_round" is next_version's per-round labeling (its
+        method: How to annotate. "per_round" (the default) is next_version's per-round
+          labeling (its
           MotifCompendium.assign_label_from_motifs()): each round matches every motif to
           its best reference motif, saves that match and removes its component from the
           motif (clipping values of the opposite sign to the motif), for up to
@@ -384,6 +393,8 @@ def annotate_from_labeled_motifs(
     if not isinstance(mc, MotifCompendiumClass):
         raise ValueError("mc must be a MotifCompendium object")
     utils_motif.validate_motif_stack(reference_motifs)
+    if max_composite_size is None:
+        max_composite_size = 1 if method == "per_round" else 2
     if method == "per_round":
         if annotation_type not in ("single", "heterocomposite", "all"):
             raise ValueError(
@@ -478,9 +489,9 @@ def annotate_with_direct_motifs(
     min_monomeric_match_score: float = 0.6,
     multi_match: int = 1,
     max_composite_size: int = 2,
-    label_unsigned: bool = False,
+    label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"ic_scale": True, "trim": 0},
+    logo_plotting_kws: dict = {"trim": 0},
 ):
     """Annotate motifs using a labeled set of direct motifs in addition to other motifs.
 
@@ -1591,12 +1602,11 @@ def _annotate_per_round(
                     match_alignment_rc = top_alignment_rc  # (N,)
 
                 # Subtract best match component (always using single best match)
-                my_motifs, _ = utils_motif.remove_motif_component(
+                my_motifs = utils_motif.remove_motif_component(
                     my_motifs,
                     top_match_motif,
                     top_alignment_rc,
                     top_alignment_h,
-                    clip_to_motif_sign=True,
                 )
 
             # Save match information
@@ -1658,7 +1668,7 @@ def _annotate_per_round(
                     alignment_h_list=match_alignment_hs[i],
                     trim=logo_plotting_kws.get("trim", False),
                     length=logo_plotting_kws.get("length", None),
-                    ic_scale=logo_plotting_kws.get("ic_scale", True),
+                    ic_scale=logo_plotting_kws.get("ic_scale", False),
                 )
             else:
                 mc.add_logos(
@@ -1802,11 +1812,12 @@ def _remove_monomer(
         The (N, L, 4) residuals after the removal, the (N, L, 4) removed components (0
           where the monomer is not a good match) and the (N,) bool mask of good matches.
     """
-    potential_residual, potential_reconstruction = utils_motif.remove_motif_component(
-        previous_residual,
-        monomers,
-        alignment_rc,
-        alignment_h,
+    # As utils_motif.remove_motif_component(), keeping the removed component
+    potential_reconstruction = utils_motif.motif_component(
+        previous_residual, monomers, alignment_rc, alignment_h
+    )
+    potential_residual = utils_motif._clip_to_motif_sign(
+        previous_residual - potential_reconstruction, previous_residual
     )
     monomeric_match_score = _monomer_match_goodness(
         previous_residual, potential_residual, potential_reconstruction

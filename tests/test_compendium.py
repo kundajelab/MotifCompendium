@@ -8,7 +8,7 @@ def test_combine():
     mc = dummy_random_compendium()
     mc_0 = mc[:5]
     mc_1 = mc[5:]
-    combined = MotifCompendium.combine([mc_0, mc_1])
+    combined = MotifCompendium.combine([mc_0, mc_1], ["mc_0", "mc_1"])
     mc["source_compendium"] = ["mc_0"] * 5 + ["mc_1"] * 5
     assert(combined == mc)
 

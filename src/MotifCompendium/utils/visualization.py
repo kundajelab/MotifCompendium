@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import os
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -66,12 +67,16 @@ def table_html(
     editable: bool,
     *,
     column_desc_dict: dict[str, str] | None = None,
+    chunk_size: int = 1000,
 ) -> None:
     """Creates an HTML file displaying the values in a pd.DataFrame.
 
     Creates a table HTML file of the values in a pd.DataFrame. Some of the columns can
     be UTF-8 encoded images but must be specified as such with the image_column variable.
-    The HTML file is produced using jinja2 and table_template.html.
+    The HTML file is produced using jinja2 and table_template.html: the rows are embedded
+    as JSON and rendered by the page (paginated, with per-column filters, sorting, column
+    reordering and hiding, and, if editable, in-browser edits that "Save Edits" writes into
+    a new HTML file for MotifCompendium.update_from_summary_table()).
 
     Args:
         table: A table to display table.
@@ -82,6 +87,7 @@ def table_html(
         editable: A boolean of whether or not the text values in the table can be edited.
         column_desc_dict: A dictionary from column name to a description, shown as the
           tooltip of that column's header.
+        chunk_size: The number of rows per embedded JSON chunk.
     """
     # Check inputs
     if not isinstance(table, pd.DataFrame):
@@ -97,89 +103,55 @@ def table_html(
     while index_col in table.columns:  # Don't collide with an existing "index" column
         index_col = "_" + index_col
     table.insert(0, index_col, table.index)
-    # Prepare data for rendering
+    # Rows as JSON (NaN/Inf as null, numpy values as Python values)
+    table = table.apply(
+        lambda col: col.map(lambda x: x.tolist() if isinstance(x, np.ndarray) else x)
+    )
+    table = table.astype(object).where(pd.notna(table), None)
     columns = table.columns.tolist()
     rows = [
-        {
-            col: _image_value(row[col]) if image_column[c_idx] else row[col]
-            for c_idx, col in enumerate(columns)
-        }
+        {k: _json_value(v) for k, v in row.items()}
         for row in table.to_dict(orient="records")
     ]
-    # Create Jinja2 environment (text is HTML-escaped, so values with <, > or & show)
+    meta_payload = _json(
+        {
+            "columns": columns,
+            "image_column": image_column,
+            "editable": editable,
+            "col_desc": column_desc_dict or {},
+        }
+    )
+    row_chunks = [
+        _json(rows[i : i + chunk_size]) for i in range(0, len(rows), chunk_size)
+    ]
+    # Render the template (the JSON is written as is: it escapes "</" itself)
     current_dir = os.path.dirname(os.path.abspath(__file__))
-    env = Environment(
-        loader=FileSystemLoader(current_dir), autoescape=select_autoescape(["html"])
-    )
-    # Load HTML template
+    env = Environment(loader=FileSystemLoader(current_dir))
     template = env.get_template("table_template.html")
-    # Render HTML with data
-    rendered_html = template.render(
-        columns=columns,
-        rows=rows,
-        image_column=image_column,
-        editable=editable,
-        col_desc=column_desc_dict or {},
-    )
+    rendered_html = template.render(meta_payload=meta_payload, row_chunks=row_chunks)
     # Write HTML to file
-    with open(html_out, "w") as f:
+    with open(html_out, "w", encoding="utf-8") as f:
         f.write(rendered_html)
 
 
-def df_to_xlsx(table: pd.DataFrame, image_column: list[bool], xlsx_out: str) -> None:
-    """Creates an Excel (.xlsx) file displaying the values in a pd.DataFrame.
-
-    Creates a .xlsx file of the values in a pd.DataFrame. Some of the columns can be
-    UTF-8 encoded images but must be specified as such with the image_column variable.
-
-    Args:
-        table: A pd.DataFrame to export to .xlsx format.
-        image_column: A list of booleans corresponding to each column in the table. True
-          indicates that the corresponding column contains images and False indicates
-          that the corresponding column contain values that will be displayed as text.
-        xlsx_out: The path to save the xlsx file.
-    """
-    # Check inputs
-    if not isinstance(table, pd.DataFrame):
-        raise TypeError("table must be a pd.DataFrame")
-    if not xlsx_out.endswith(".xlsx"):
-        xlsx_out += ".xlsx"
-    columns = table.columns.tolist()
-    if len(image_column) != len(columns):
-        raise ValueError("image_column length must match number of DataFrame columns")
-    # Create file
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "motif summary"
-    # Set width for image columns to 64.07 (≈970 pixels)
-    for c_idx, is_img in enumerate(image_column, start=1):
-        if is_img:
-            ws.column_dimensions[get_column_letter(c_idx)].width = 64.07
-    # Write header row
-    for c_idx, col_name in enumerate(columns, start=1):
-        ws.cell(row=1, column=c_idx, value=str(col_name))
-    # Write data rows
-    for r_idx, row in enumerate(table.itertuples(index=False), start=2):
-        for c_idx, val in enumerate(row, start=1):
-            if image_column[c_idx - 1]:
-                val = _image_value(val)
-                if val:  # No image (e.g. None) leaves the cell empty
-                    ws.add_image(
-                        XLImage(io.BytesIO(base64.b64decode(val))),
-                        anchor=ws.cell(row=r_idx, column=c_idx).coordinate,
-                    )
-            else:
-                ws.cell(row=r_idx, column=c_idx, value=_excel_value(val))
-    # Set height for all non-header rows to 127.50 (≈340 pixels)
-    for r in range(2, ws.max_row + 1):
-        ws.row_dimensions[r].height = 127.50
-    # Save workbook
-    wb.save(xlsx_out)
+def _json_value(val):
+    """val with NaN/Inf as None and numpy values as Python values, for json.dumps()."""
+    if isinstance(val, float) and (np.isnan(val) or np.isinf(val)):
+        return None
+    if isinstance(val, dict):
+        return {k: _json_value(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_json_value(v) for v in val]
+    if isinstance(val, np.generic):
+        return _json_value(val.item())
+    return val
 
 
-#####################
-# PRIVATE FUNCTIONS #
-#####################
+def _json(obj) -> str:
+    """obj as JSON that can be embedded in a <script> element."""
+    return json.dumps(obj, allow_nan=False, ensure_ascii=True).replace("</", "<\\/")
+
+
 def _sorted(keys) -> list:
     """sorted(), with keys of mixed types (e.g. NaN and str) sorted as strings."""
     try:
@@ -195,11 +167,6 @@ def _plain_value(val):
     if isinstance(val, np.generic):
         return val.item()
     return val
-
-
-def _image_value(val) -> str:
-    """A UTF-8 encoded image, or "" when there is no image (None, NaN, "")."""
-    return val if isinstance(val, str) else ""
 
 
 def _excel_value(val):

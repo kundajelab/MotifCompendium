@@ -17,7 +17,6 @@ dependencies:
 - tqdm
 - pip
 - pip:
-    - beautifulsoup4
     - gdown
     - igraph
     - Jinja2

@@ -61,7 +61,7 @@ class LogoPlottingInput:
     def __init__(
         self,
         motif: np.ndarray,
-        ic_scale: bool = True,
+        ic_scale: bool = False,
         revcomp: bool = False,
         pos: int = 0,
         trim: bool | float | int = False,
@@ -145,9 +145,8 @@ class LogoPlottingInput:
         # Transform motif representation
         if self.ic_scale:
             motif_to_plot = utils_motif.ic_scale(motif_to_plot)
-        if self.revcomp:
-            motif_to_plot = utils_motif.reverse_complement(motif_to_plot)
-        # Trim motif if needed
+        # Trim motif if needed (in the forward orientation, so that the reverse
+        # complement shows the same positions)
         if isinstance(self.trim, bool):
             if self.trim:
                 motif_to_plot = utils_motif.trim_motif(
@@ -162,6 +161,9 @@ class LogoPlottingInput:
         # If trimming deletes motif, return None
         if motif_to_plot is None:
             return None
+        # Reverse complement
+        if self.revcomp:
+            motif_to_plot = utils_motif.reverse_complement(motif_to_plot)
         # Create df
         motif_df = utils_motif.motif_to_df(motif_to_plot)
         # If any trimming or resizing happened, don't reposition or index
@@ -179,8 +181,8 @@ class LogoPlottingInput:
 ###########################
 def plot_motif(
     motif: np.ndarray,
-    ic_scale: bool = True,
-    show: bool = True,
+    ic_scale: bool = False,
+    show: bool = False,
     save_loc: str | None = None,
     *,
     trim: bool | float | int = False,
@@ -221,7 +223,7 @@ def plot_motifs(
     encode: bool = False,
     save_locs: list[str] | None = None,
     *,
-    ic_scale: bool = True,
+    ic_scale: bool = False,
 ) -> list[str] | None:
     """Plots the logos of multiple motifs, one figure per motif.
 
@@ -274,7 +276,7 @@ def plot_motif_stack(
     motif_stack: np.ndarray,
     alignment_rc: np.ndarray | None = None,
     alignment_h: np.ndarray | None = None,
-    ic_scale: bool = True,
+    ic_scale: bool = False,
     show: bool = False,
     save_loc: str | None = None,
     *,
@@ -311,10 +313,10 @@ def plot_motif_stack(
 
     Returns:
         The UTF-8 encoded figure if encode is True, else None. None (and nothing saved)
-          for an empty stack.
+          for an empty or all-zero stack.
     """
     # Check inputs
-    if motif_stack is None or len(motif_stack) == 0:
+    if motif_stack is None or len(motif_stack) == 0 or np.all(motif_stack == 0):
         return None
     if isinstance(motif_stack, np.ndarray) and motif_stack.ndim == 2:
         motif_stack = motif_stack[np.newaxis, :, :]
@@ -438,7 +440,7 @@ def plot_motif_stacks(
     encode: bool = False,
     save_locs: list[str] | None = None,
     *,
-    ic_scale: bool = True,
+    ic_scale: bool = False,
 ) -> list[str | None] | None:
     """Plots multiple stacks of motifs, one figure per stack.
 

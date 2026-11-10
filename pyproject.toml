@@ -14,7 +14,6 @@ authors = [
     { name = "Salil Deshpande", email = "salil512@stanford.edu" }
 ]
 dependencies = [
-    "beautifulsoup4",
     "h5py",
     "igraph",
     "jinja2",

@@ -273,7 +273,12 @@ def cluster(
                         " clustering: Ignoring init_membership.",
                         UserWarning,
                     )
-                membership = spectral_clustering_k(similarity_matrix, **step_kwargs)
+                thresholded_similarity_matrix = np.where(  # NaN falls below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
+                )
+                membership = spectral_clustering_k(
+                    thresholded_similarity_matrix, **step_kwargs
+                )
             # K-means-style (MotifCompendium.analysis.clustering)
             case "k_centroids":
                 if motifs is None or alignment_rc_matrix is None or alignment_h_matrix is None:
@@ -332,7 +337,7 @@ def rb_leiden_clustering_cpu(
     n_iterations: int = -1,
     seeds: list[int] = [100, 200],
     init_membership: np.ndarray | None = None,
-) -> list[int]:
+) -> np.ndarray:
     """Perform Leiden clustering with R&B quality and a configuration null.
 
     Args:
@@ -351,7 +356,7 @@ def rb_leiden_clustering_cpu(
           Leiden runs once, from it, with the first seed.
 
     Returns:
-        A list of integers where each element represents the cluster that index
+        An (N, ) int array where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
 
@@ -382,7 +387,7 @@ def rb_leiden_clustering_cpu(
         if best_quality is None or partition.quality() > best_quality:
             best_quality = partition.quality()
             best_membership = partition.membership
-    return best_membership
+    return np.asarray(best_membership)
 
 
 def _leiden_init_membership(
@@ -430,7 +435,7 @@ def cpm_leiden_clustering(
     n_iterations: int = -1,
     seeds: list[int] = [100, 200],
     init_membership: np.ndarray | None = None,
-) -> list[int]:
+) -> np.ndarray:
     """Perform Leiden clustering with the constant Potts model.
 
     Args:
@@ -447,7 +452,7 @@ def cpm_leiden_clustering(
           Leiden runs once, from it, with the first seed.
 
     Returns:
-        A list of integers where each element represents the cluster that index
+        An (N, ) int array where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
 
@@ -477,86 +482,13 @@ def cpm_leiden_clustering(
         if best_quality is None or partition.quality() > best_quality:
             best_quality = partition.quality()
             best_membership = partition.membership
-    return best_membership
-
-
-def modularity_leiden_clustering_gpu(
-    weighted_adjacency_matrix: np.ndarray,
-    resolution_parameter: float = 1.0,
-    n_iterations: int = 100,
-    seeds: list[int] = [100, 200],
-) -> list[int]:
-    """
-    Perform Leiden clustering with R&B quality and a configuration null, on GPU.
-
-    Args:
-        weighted_adjacency_matrix : A square weighted adjacency matrix.
-        resolution_parameter: The resolution parameter for the Leiden algorithm. A
-          resolution_parameter of 1 is equivalent to using modularity as the quality
-          function.
-        n_iterations: The number of iterations that Leiden is allowed to run. If
-          n_iterations is -1, then Leiden will run until there is no longer any
-          improvement in quality.
-        seeds: Seeds with which to run Leiden. Each seed will corresponding to an
-          independent run of Leiden. The clustering from the run with the highest
-          quailty will be returned. The length of seeds is equal to the number of
-          runs of Leiden that are performed.
-
-    Returns:
-        A list of integers where each element represents the cluster that index
-          corresponds to. All elements with the same value have been assigned to the
-          same cluster.
-
-    Note:
-        Uses Leiden method described in: Traag, V. A., Waltman, L., & van Eck, N. J.
-          (2019). From Louvain to Leiden: guaranteeing well-connected communities.
-          Scientific reports, 9(1), 5233. doi: 10.1038/s41598-019-41695-z. See
-          cugraph.leiden for more details.
-    """
-    raise NotImplementedError("GPU version not yet implemented.")
-    """
-    import cugraph
-    import cudf
-    
-    # Convert adjacency matrix to sparse format
-    sparse_matrix = scipy.sparse.coo_matrix(adjacency_matrix)
-    
-    # Create a cuGraph graph from edge list
-    for int_prec, flt_prec in [(np.int64, np.float64), (np.int64, np.float32), (np.int32, np.float32)]:
-        try:
-            G = cugraph.Graph()
-            G.from_cudf_edgelist(cudf.DataFrame({
-                        'src': sparse_matrix.row.astype(int_prec),
-                        'dst': sparse_matrix.col.astype(int_prec),
-                        'weight': sparse_matrix.data.astype(flt_prec),
-                    }), source='src', destination='dst', edge_attr='weight', renumber=False)
-            break
-        except Exception as e:
-            print(f"Failed to convert adjacency matrix with {int_prec} and {flt_prec}: {e}")
-            continue
-    else:
-        raise ValueError("Failed to convert adjacency matrix to cuDF.")
-    
-    # Run Leiden clustering
-    best_quality = None
-    best_membership = None
-    for seed in seeds:
-        partition, quality = cugraph.leiden(G, 
-            resolution=resolution_parameter, 
-            max_iter=n_iterations, 
-            random_state=seed
-        )
-        if best_quality is None or quality > best_quality:
-            best_quality = quality
-            best_membership = partition['partition'].to_numpy().tolist()
-    return best_membership
-    """
+    return np.asarray(best_membership)
 
 
 #################
 # CC CLUSTERING #
 #################
-def cc_clustering(adjacency_matrix: np.ndarray) -> list[int]:
+def cc_clustering(adjacency_matrix: np.ndarray) -> np.ndarray:
     """Find connected components in an adjacency matrix.
 
     Components are numbered in order of their lowest-indexed node.
@@ -567,15 +499,15 @@ def cc_clustering(adjacency_matrix: np.ndarray) -> list[int]:
     _, first_idx, inverse = np.unique(
         components, return_index=True, return_inverse=True
     )
-    return np.argsort(np.argsort(first_idx))[inverse].astype(int).tolist()
+    return np.argsort(np.argsort(first_idx))[inverse].astype(int)
 
 
 def densely_cc_clustering(
     adjacency_matrix: np.ndarray,
     density: float = 1.0,
-    seed: int = 1,
+    seed: int = 100,
     init_membership: np.ndarray | None = None,
-) -> list[int]:
+) -> np.ndarray:
     """Find densely connected components in a greedy fashion in an adjacency matrix.
 
     Nodes are visited in a random order (seed; 0 keeps the existing order), or, if
@@ -639,7 +571,7 @@ def densely_cc_clustering(
         current_cluster += 1
     # Return
     assert (clustering > 0).all()
-    return (clustering - 1).tolist()
+    return clustering - 1
 
 
 #######################
@@ -650,7 +582,7 @@ def spectral_clustering_k(
     k: int = 40,
     cluster_qr: bool = False,
     seed: int | None = 100,
-) -> list[int]:
+) -> np.ndarray:
     """Spectral clustering on a similarity matrix for a fixed number of clusters.
 
     seed: The random seed for the eigensolver and label assignment. None is unseeded.
@@ -671,4 +603,4 @@ def spectral_clustering_k(
             .fit(similarity_matrix)
             .labels_
         )
-    return clustering.tolist()
+    return clustering

@@ -17,7 +17,6 @@ dependencies:
 - tqdm
 - pip
 - pip:
-    - beautifulsoup4
     - cupy-cuda11x
     - gdown
     - igraph
