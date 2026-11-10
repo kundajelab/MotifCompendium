@@ -1,8 +1,20 @@
+import glob
 import os
+import shutil
 import sys
 
 conf_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(conf_dir, "..", "..", "src")))
+
+# The tutorial notebooks in tutorials/ are the source of the Tutorials section: copy them
+# (with their saved outputs) into source/tutorials/ for each build.
+tutorials_dir = os.path.join(conf_dir, "..", "..", "tutorials")
+for notebook in sorted(glob.glob(os.path.join(tutorials_dir, "*.ipynb"))):
+    shutil.copy2(notebook, os.path.join(conf_dir, "tutorials"))
+# ... and the HTML outputs they link to
+os.makedirs(os.path.join(conf_dir, "tutorials", "tutorial_outputs"), exist_ok=True)
+for html in sorted(glob.glob(os.path.join(tutorials_dir, "tutorial_outputs", "*.html"))):
+    shutil.copy2(html, os.path.join(conf_dir, "tutorials", "tutorial_outputs"))
 
 
 # Configuration file for the Sphinx documentation builder.
@@ -33,7 +45,8 @@ myst_enable_extensions = [
     "amsmath",
     "colon_fence"
 ]
-nb_execution_mode = "auto"
+myst_heading_anchors = 2  # Anchors for links to headings, such as [Part 3](#part-3---...)
+nb_execution_mode = "off"  # The notebooks are shown with their saved outputs
 
 exclude_patterns = [
     "_build",                    # ignore build folder
@@ -42,7 +55,7 @@ exclude_patterns = [
 ]
 
 templates_path = ['_templates']
-html_static_path = ['_static']
+html_static_path = []
 
 autodoc_default_options = {
     "members": True,

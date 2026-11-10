@@ -1,7 +1,7 @@
-motifcompendium.utils.analysis
+motifcompendium.analysis.export
 ===============================
 
-.. automodule:: MotifCompendium.utils.analysis
+.. automodule:: MotifCompendium.analysis.export
    :members:
    :undoc-members:
    :show-inheritance:

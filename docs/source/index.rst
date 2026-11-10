@@ -6,9 +6,9 @@
 MotifCompendium documentation
 =============================
 
-Add your content using ``reStructuredText`` syntax. See the
-`reStructuredText <https://www.sphinx-doc.org/en/master/usage/restructuredtext/index.html>`_
-documentation for details.
+The MotifCompendium package provides a framework for clustering, annotating, and
+analyzing motifs efficiently at large scales. Start with the tutorials, then refer to
+the API reference.
 
 
 .. toctree::
@@ -16,4 +16,5 @@ documentation for details.
    :caption: Contents:
 
    tutorials/index
+   porting_from_next_version
    api/index

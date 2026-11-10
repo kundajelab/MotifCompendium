@@ -6,8 +6,14 @@ API Reference
    :caption: API
 
    MotifCompendium
-   utils.analysis
+   data
+   analysis.annotation
+   analysis.clustering
+   analysis.evaluation
+   analysis.export
+   analysis.filtering
    utils.clustering
+   utils.composite
    utils.config
    utils.loader
    utils.motif
