@@ -378,7 +378,7 @@ if __name__ == "__main__":
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 

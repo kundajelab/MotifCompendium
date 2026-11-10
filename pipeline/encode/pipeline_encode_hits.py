@@ -945,8 +945,8 @@ def run_encode_hits(args):
     mc_level_filtered.summary_table_html(
         html_out=paths.html_level_filtered_path,
         columns=html_columns_level,
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict_level,
     )
 
@@ -955,8 +955,8 @@ def run_encode_hits(args):
         mc_level_removed.summary_table_html(
             html_out=paths.html_level_removed_path,
             columns=html_columns_level,
-            logo_trimming=VisualizeArgs.html_logo_trim,
             editable=True,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             column_desc_dict=html_column_desc_dict_level,
         )
 

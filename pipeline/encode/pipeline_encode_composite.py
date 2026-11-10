@@ -46,7 +46,7 @@ import pandas as pd
 from scipy.stats import false_discovery_control
 
 import MotifCompendium
-import MotifCompendium.utils.analysis as utils_analysis
+import MotifCompendium.analysis.annotation as annotation
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
@@ -142,7 +142,8 @@ def load_reference(path, safe):
     """A reference MotifCompendium: .mc, else a PFM file."""
     if path.endswith(".mc"):
         return MotifCompendium.load(path, safe=safe)
-    return MotifCompendium.build_from_pfm(pfm_dict={os.path.splitext(os.path.basename(path))[0]: path}, safe=safe)
+    return MotifCompendium.build_from_pfm(pfm_dict={os.path.splitext(os.path.basename(path))[0]: path}, safe=safe,
+                                          prefix_names=True, add_posneg=True, file_col="source")
 
 
 def align_columns(mcs):
@@ -362,7 +363,8 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
             if image_col not in mc_i.images():
                 mc_i.set_images(image_name=image_col, images=[None] * len(mc_i))
     flag_types = [flag_type for flag_type, mc_i in parts for _ in range(len(mc_i))]
-    mc_removed = MotifCompendium.combine([mc_i for _, mc_i in parts], safe=safe) if len(parts) > 1 else parts[0][1]
+    mc_removed = (MotifCompendium.combine([mc_i for _, mc_i in parts], safe=safe, source_col=None)
+                  if len(parts) > 1 else parts[0][1])
     mc_removed.metadata.drop(columns=[VisualizeArgs.encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
                                       VisualizeArgs.encodecluster_flag_col], errors="ignore", inplace=True)
     # Order: by flag type (as parts), then posneg, then num_seqlets
@@ -413,7 +415,7 @@ def run_encode_composite(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 
@@ -792,12 +794,12 @@ def run_encode_composite(args):
     mc_encode_composite_ism_motifs_best.add_logos(
         motifs=mc_encode_composite_ism_motifs_best.motifs,
         image_name="logo (fwd)",
-        trim=VisualizeArgs.html_logo_trim
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
     )
     mc_encode_composite_ism_motifs_best.add_logos(
         motifs=utils_motif.reverse_complement(mc_encode_composite_ism_motifs_best.motifs),
         image_name="logo (rev)",
-        trim=VisualizeArgs.html_logo_trim
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
     )
     mc_encode_composite_ism_motifs_class_logos = pd.DataFrame({
         CompositeArgs.name_id_col: mc_encode_composite_ism_motifs_class_best[CompositeArgs.name_id_col],
@@ -888,8 +890,8 @@ def run_encode_composite(args):
         columns=[
             html_col for html_col in CompositeArgs.html_columns_composite if html_col in (mc_encode_composite.columns() + mc_encode_composite.images())
         ],
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict,
     )
 
@@ -958,7 +960,7 @@ def run_encode_composite(args):
                     weight_col = None
             merged = working.cluster_averages(
                 clustering=cluster_col, aggregations=[], weight_col=weight_col,
-                compute_quality_stats=False,
+                compute_quality_stats=False, reference="medoid",
             )
             best = best.loc[merged.metadata["source_cluster"].to_numpy()]
         positions = best["_representative_position"].to_numpy(dtype=int).tolist()
@@ -1058,16 +1060,18 @@ def run_encode_composite(args):
     # Preserve the inherited flank for direct-label rules; indirect labels are reassigned below.
 
     ## [General] Label contribclusters
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_encode_composite,
-        assign_from_mc=mc_ref_qc,
-        from_label_col=MetadataCols.name_col,
+    annotation.annotate_from_compendium(
+        mc=mc_encode_composite,
+        reference_mc=mc_ref_qc,
+        reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        keep_other_rounds=True,
     )
 
     ## Annotate: Centroids (Indirect)
@@ -1502,14 +1506,14 @@ def run_encode_composite(args):
         if label_unsigned:
             target, direct, indirect = np.abs(target), np.abs(direct), np.abs(indirect)
 
-        ic_scale = utils_config.get_ic_scale()
+        ic_scale = utils_config.get_ic_scaled_similarity()
         if ic_scale:
             target, direct, indirect = (
                 utils_motif.ic_scale(target),
                 utils_motif.ic_scale(direct),
                 utils_motif.ic_scale(indirect),
             )
-            utils_config.set_ic_scale(False)
+            utils_config.set_ic_scaled_similarity(False)
 
         def normalize(motifs):
             norms = np.linalg.norm(motifs, axis=(1, 2), keepdims=True)
@@ -1546,7 +1550,8 @@ def run_encode_composite(args):
                 target_mc[f"{save_col_prefix}_score{submotif_i}"] = match_score
                 target_mc[f"{save_col_prefix}_name{submotif_i}"] = match_labels
                 if save_images:
-                    target_mc.add_logos(match_motifs, f"{save_col_prefix}_logo{submotif_i}", logo_trimming)
+                    target_mc.add_logos(match_motifs, f"{save_col_prefix}_logo{submotif_i}",
+                                        logo_plotting_kws={"ic_scale": False, "trim": logo_trimming})
                 if not active.any():
                     break
                 working = utils_motif.remove_motif_component(
@@ -1554,11 +1559,12 @@ def run_encode_composite(args):
                     match_motifs,
                     alignment_rc[np.arange(len(working)), match_idx],
                     alignment_h[np.arange(len(working)), match_idx],
-                )
+                    clip_to_motif_sign=True,
+                )[0]
                 working[~active] = 0
         finally:
             if ic_scale:
-                utils_config.set_ic_scale(True)
+                utils_config.set_ic_scaled_similarity(True)
 
 
     ### Annotate: Best label
@@ -1723,7 +1729,7 @@ def run_encode_composite(args):
     mc_encode_composite.add_logos(
         motifs=duplicate_logo_motifs,
         image_name=CompositeArgs.duplicate_logo_col,
-        trim=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
     )
 
     # #### Remove: No synergy
@@ -1739,8 +1745,8 @@ def run_encode_composite(args):
     mc_encode_composite.summary_table_html(
         html_out=cpaths.html_composite_ism_dedup_path,
         columns=CompositeArgs.html_columns_composite,
-        logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         column_desc_dict=html_column_desc_dict,
     )
 
@@ -1781,6 +1787,7 @@ def run_encode_composite(args):
     mc_encode = MotifCompendium.combine(
         [mc_crosscluster_single, mc_encode_composite],
         safe=args.safe,
+        source_col=None,
     )
 
     ## Name: MCID
