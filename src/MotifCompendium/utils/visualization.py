@@ -2,10 +2,11 @@ import base64
 import io
 import os
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.utils import get_column_letter
+import numpy as np
 import pandas as pd
 
 import MotifCompendium.utils.plotting as utils_plotting
@@ -44,13 +45,15 @@ def motif_collection_html(
     # Redefine motif_groups using updated LogoPlottingInput objects
     for group_name, (start, end) in group_to_motif_idx.items():
         motif_groups[group_name] = all_motifs[start:end]
-    # Create Jinja2 environment
+    # Create Jinja2 environment (text is HTML-escaped, so names with <, > or & show)
     current_dir = os.path.dirname(os.path.abspath(__file__))
-    env = Environment(loader=FileSystemLoader(current_dir))
+    env = Environment(
+        loader=FileSystemLoader(current_dir), autoescape=select_autoescape(["html"])
+    )
     # Load HTML template
     template = env.get_template("motif_collection_template.html")
-    # Render HTML with data
-    rendered_html = template.render(data=motif_groups, sorted=sorted)
+    # Render HTML with data (group names of mixed types, e.g. NaN and str, sort as str)
+    rendered_html = template.render(data=motif_groups, sorted=_sorted)
     # Write HTML to file
     with open(html_out, "w") as f:
         f.write(rendered_html)
@@ -78,15 +81,29 @@ def table_html(
         raise TypeError("table must be a pd.DataFrame")
     if not html_out.endswith(".html"):
         html_out += ".html"
-    # Add index column
-    table.insert(0, "index", table.index)
-    image_column.insert(0, False)
+    if len(image_column) != len(table.columns):
+        raise ValueError("image_column length must match number of DataFrame columns")
+    # Add index column (on copies: the caller's table and image_column are unchanged)
+    table = table.copy()
+    image_column = [False] + list(image_column)
+    index_col = "index"
+    while index_col in table.columns:  # Don't collide with an existing "index" column
+        index_col = "_" + index_col
+    table.insert(0, index_col, table.index)
     # Prepare data for rendering
     columns = table.columns.tolist()
-    rows = table.to_dict(orient="records")
-    # Create Jinja2 environment
+    rows = [
+        {
+            col: _image_value(row[col]) if image_column[c_idx] else row[col]
+            for c_idx, col in enumerate(columns)
+        }
+        for row in table.to_dict(orient="records")
+    ]
+    # Create Jinja2 environment (text is HTML-escaped, so values with <, > or & show)
     current_dir = os.path.dirname(os.path.abspath(__file__))
-    env = Environment(loader=FileSystemLoader(current_dir))
+    env = Environment(
+        loader=FileSystemLoader(current_dir), autoescape=select_autoescape(["html"])
+    )
     # Load HTML template
     template = env.get_template("table_template.html")
     # Render HTML with data
@@ -131,18 +148,54 @@ def df_to_xlsx(table: pd.DataFrame, image_column: list[bool], xlsx_out: str) -> 
     for c_idx, col_name in enumerate(columns, start=1):
         ws.cell(row=1, column=c_idx, value=str(col_name))
     # Write data rows
-    for r_idx, (_, row) in enumerate(table.iterrows(), start=2):
-        for c_idx, col_name in enumerate(columns, start=1):
-            val = row[col_name]
+    for r_idx, row in enumerate(table.itertuples(index=False), start=2):
+        for c_idx, val in enumerate(row, start=1):
             if image_column[c_idx - 1]:
-                ws.add_image(
-                    XLImage(io.BytesIO(base64.b64decode(val))),
-                    anchor=ws.cell(row=r_idx, column=c_idx).coordinate,
-                )
+                val = _image_value(val)
+                if val:  # No image (e.g. None) leaves the cell empty
+                    ws.add_image(
+                        XLImage(io.BytesIO(base64.b64decode(val))),
+                        anchor=ws.cell(row=r_idx, column=c_idx).coordinate,
+                    )
             else:
-                ws.cell(row=r_idx, column=c_idx, value=val)
+                ws.cell(row=r_idx, column=c_idx, value=_excel_value(val))
     # Set height for all non-header rows to 127.50 (≈340 pixels)
     for r in range(2, ws.max_row + 1):
         ws.row_dimensions[r].height = 127.50
     # Save workbook
     wb.save(xlsx_out)
+
+
+#####################
+# PRIVATE FUNCTIONS #
+#####################
+def _sorted(keys) -> list:
+    """sorted(), with keys of mixed types (e.g. NaN and str) sorted as strings."""
+    try:
+        return sorted(keys)
+    except TypeError:
+        return sorted(keys, key=str)
+
+
+def _plain_value(val):
+    """A table value as a plain Python object (numpy scalars and arrays converted)."""
+    if isinstance(val, np.ndarray):
+        return val.tolist()
+    if isinstance(val, np.generic):
+        return val.item()
+    return val
+
+
+def _image_value(val) -> str:
+    """A UTF-8 encoded image, or "" when there is no image (None, NaN, "")."""
+    return val if isinstance(val, str) else ""
+
+
+def _excel_value(val):
+    """A cell value that openpyxl can write: NaN as an empty cell, containers as text."""
+    val = _plain_value(val)
+    if isinstance(val, float) and np.isnan(val):
+        return None
+    if isinstance(val, (list, tuple, dict, set)):
+        return str(val)
+    return val

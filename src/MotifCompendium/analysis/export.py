@@ -1,4 +1,8 @@
+from collections import defaultdict
+import warnings
+
 import h5py
+import numpy as np
 import pandas as pd
 
 from MotifCompendium import MotifCompendium as MotifCompendiumClass
@@ -27,18 +31,20 @@ def export_modisco(
     # Check name cols are unique
     if len(mc) != len(mc[name_col].unique()):
         raise ValueError("Motif names must be unique!")
-    pos_neg_series = pd.Series(utils_motif.motif_posneg_sum(mc.motifs))
+    motifs = mc.motifs
+    pos_neg_series = pd.Series(utils_motif.motif_posneg_sum(motifs))
     with h5py.File(save_loc, "w") as f:
-        f.attrs["window_size"] = mc.motifs.shape[1]
+        f.attrs["window_size"] = motifs.shape[1]
         for pos_neg in ["pos", "neg"]:
             if pos_neg in pos_neg_series.values:
                 # Metapattern: Pos, Neg
                 metapattern_group = f.create_group(f"{pos_neg}_patterns")
-                mc_posneg = mc[pos_neg_series == pos_neg]
-                motifs_posneg = mc_posneg.motifs
-                pattern_names = mc_posneg[name_col].tolist()
+                # Rows selected with a mask, not by slicing the MotifCompendium
+                posneg_mask = (pos_neg_series == pos_neg).to_numpy()
+                motifs_posneg = motifs[posneg_mask]
+                pattern_names = mc[name_col][posneg_mask].tolist()
                 # Pattern
-                for i in range(len(mc_posneg)):
+                for i in range(len(pattern_names)):
                     name = f"{pattern_names[i]}"
                     if "/" in name:
                         raise ValueError("Motif names cannot have slashes (/) in them!")
@@ -75,47 +81,56 @@ def cluster_average_and_export_modisco(
         Cluster names cannot have slashes (/) in them! If export_subpatterns is True,
           then motif names (taken from the "name" column) cannot have slashes (/) in
           them!
+        The cluster averages are those of mc.cluster_averages(cluster_name,
+          weight_col=weight_col), computed without building their MotifCompendium.
         The resultant h5py file can be fed directly into FiNeMo.
     """
+    if cluster_name not in mc.columns():
+        raise KeyError(f"{cluster_name} not in metadata.")
     if export_subpatterns and "name" not in mc.columns():
         raise KeyError(
             "If export_subpatterns is True, then the MotifCompendium must have a 'name' column."
         )
-    mc_avg = mc.cluster_averages(
-        clustering=cluster_name,
-        aggregations=[],
-        weight_col=weight_col,
+    # Cluster averages, as mc.cluster_averages() computes them, without building their
+    #   MotifCompendium (which computes all-pairs similarities of the averages)
+    clusters, cluster_rows, avg_motifs = _cluster_average_motifs(
+        mc, cluster_name, weight_col
     )
-    mc_avg.sort("source_cluster", inplace=True)
-    pos_neg_series = pd.Series(utils_motif.motif_posneg_sum(mc_avg.motifs))
+    # Order clusters as mc_avg.sort("source_cluster") orders the cluster averages
+    order = (
+        pd.DataFrame({"source_cluster": clusters}).sort_values(by="source_cluster").index
+    )
+    clusters = [clusters[k] for k in order]
+    cluster_rows = [cluster_rows[k] for k in order]
+    avg_motifs = avg_motifs[order]
+    pos_neg_series = pd.Series(utils_motif.motif_posneg_sum(avg_motifs))
+    motifs = mc.motifs
     with h5py.File(save_loc, "w") as f:
-        f.attrs["window_size"] = mc_avg.motifs.shape[1]
+        f.attrs["window_size"] = avg_motifs.shape[1]
         for pos_neg in ["pos", "neg"]:
             if pos_neg in pos_neg_series.values:
                 # Metapattern: Pos, Neg
                 metapattern_group = f.create_group(f"{pos_neg}_patterns")
-                mc_avg_posneg = mc_avg[pos_neg_series == pos_neg]
-                pattern_names = mc_avg_posneg["source_cluster"].tolist()
+                posneg_idxs = np.flatnonzero((pos_neg_series == pos_neg).to_numpy())
+                pattern_names = [f"{clusters[k]}" for k in posneg_idxs]
                 if len(pattern_names) != len(set(pattern_names)):
                     raise ValueError("Cluster names must be unique!")
                 # Pattern
-                for i in range(len(mc_avg_posneg)):
-                    pattern_name = f"{pattern_names[i]}"
+                for pattern_name, k in zip(pattern_names, posneg_idxs):
                     if "/" in pattern_name:
                         raise ValueError(
                             "Cluster names cannot have slashes (/) in them!"
                         )
-                    avg_motif = mc_avg_posneg.motifs[i]
                     pattern_group = metapattern_group.create_group(pattern_name)
-                    pattern_group.create_dataset("contrib_scores", data=avg_motif)
-                    # Subpatterns
+                    pattern_group.create_dataset("contrib_scores", data=avg_motifs[k])
+                    # Subpatterns: the motifs of this cluster (by its value, not its name)
                     if export_subpatterns:
-                        mc_i = mc[mc[cluster_name] == pattern_name]
-                        subpattern_names_i = mc_i["name"].tolist()
-                        if len(subpattern_names_i) != len(set(subpattern_names_i)):
+                        rows_k = cluster_rows[k]
+                        subpattern_names_k = mc["name"].iloc[rows_k].tolist()
+                        if len(subpattern_names_k) != len(set(subpattern_names_k)):
                             raise ValueError("Motif names must be unique!")
-                        for j in range(len(mc_i)):
-                            subpattern_name = f"{subpattern_names_i[j]}"
+                        for row, subpattern_name in zip(rows_k, subpattern_names_k):
+                            subpattern_name = f"{subpattern_name}"
                             if "/" in subpattern_name:
                                 raise ValueError(
                                     "Motif names cannot have slashes (/) in them!"
@@ -123,14 +138,18 @@ def cluster_average_and_export_modisco(
                             subpattern_group = pattern_group.create_group(
                                 subpattern_name
                             )
-                            motif = mc_i.motifs[j]
                             subpattern_group.create_dataset(
-                                "contrib_scores", data=motif
+                                "contrib_scores", data=motifs[row]
                             )
 
 
 def export_meme(
-    mc: MotifCompendiumClass, name_col: str, save_loc: str
+    mc: MotifCompendiumClass,
+    name_col: str,
+    save_loc: str,
+    *,
+    trim_importance: float | int | None = 0,
+    probabilities: bool = False,
 ) -> None:
     """Exports a MotifCompendium in the MEME file format.
 
@@ -141,30 +160,101 @@ def export_meme(
         mc: The MotifCompendium to export.
         name_col: The column in the MotifCompendium to name the motifs by.
         save_loc: The location to save the MEME file to.
+        trim_importance: The importance threshold for trimming the flanks of each motif
+          with utils_motif.trim_motif(). The default of 0 removes only all-zero flanks.
+          If None, motifs are not trimmed. Motifs with nothing left after trimming (e.g.
+          all-zero motifs) are skipped with a warning.
+        probabilities: If False (default), write the motif values as they are (signed
+          CWMs, not a valid letter-probability matrix), which load_pfm() reads back
+          unchanged. If True, write letter probabilities, as MEME-suite tools (Tomtom,
+          FIMO) expect: the absolute motif, normalized at each position (an all-zero
+          position is uniform). This drops the sign and the relative importance of
+          positions.
+
+    Note:
+        If there is a "num_seqlets" column in the MotifCompendium, it is written as the
+          number of sites (nsites).
     """
     motif_names = mc[name_col].tolist()
     num_seqlets = None
     if "num_seqlets" in mc.columns():
         num_seqlets = mc["num_seqlets"].tolist()
+    motifs = mc.motifs
     # Write MEME file
     with open(save_loc, "w") as f:
         f.write("MEME version 4\n")
         f.write(f"ALPHABET= ACGT\n")
-        f.write(f"strands: +\n")
+        f.write(f"strands: + -\n")
         f.write(f"Background letter frequencies:\n")
         f.write("A 0.25 C 0.25 G 0.25 T 0.25\n")
         for i in range(len(mc)):
             name = motif_names[i]
-            motif = mc.motifs[i]
-            # Remove empty flanks
-            motif = utils_motif.trim_motif(motif, 0)  # Remove zero flanks
+            motif = motifs[i]
+            # Trim motif
+            if trim_importance is not None:
+                motif = utils_motif.trim_motif(motif, trim_importance)
+            if motif is None or not np.any(motif):  # Nothing left (e.g. all-zero motif)
+                warnings.warn(
+                    f"Skipping motif {name} in MEME export: nothing left after trimming."
+                )
+                continue
+            if probabilities:  # |motif| normalized at each position; all-zero positions uniform
+                motif = np.abs(motif)
+                position_totals = np.sum(motif, axis=1, keepdims=True)
+                motif = np.divide(
+                    motif,
+                    position_totals,
+                    out=np.full_like(motif, 0.25),
+                    where=position_totals > 0,
+                )
             # Write motif
             f.write(f"\nMOTIF {name}\n")
             motif_size_line = f"letter-probability matrix: alength= {motif.shape[1]} w= {motif.shape[0]}"
-            if num_seqlets is not None:
+            if num_seqlets is not None and pd.notna(num_seqlets[i]):
                 motif_size_line += f" nsites= {num_seqlets[i]}\n"
             else:
                 motif_size_line += "\n"
             f.write(motif_size_line)
             for j in range(motif.shape[0]):
                 f.write(" ".join([f"{x:.6f}" for x in motif[j, :]]) + "\n")
+
+
+#####################
+# PRIVATE FUNCTIONS #
+#####################
+def _cluster_average_motifs(
+    mc: MotifCompendiumClass, clustering: str, weight_col: str | None
+) -> tuple[list, list[list[int]], np.ndarray]:
+    """The clusters, their rows, and their average motifs, as cluster_averages() has them.
+
+    Each cluster average is utils_motif.average_motifs() of the cluster's motifs aligned
+    to the cluster's first motif (the frame MotifCompendium.cluster_averages() uses),
+    optionally weighted by weight_col. Clusters are in sorted order.
+    """
+    # Check weights
+    if weight_col is not None:
+        if weight_col not in mc.metadata.columns:
+            raise KeyError(f"{weight_col} not in metadata.")
+        if not pd.api.types.is_numeric_dtype(mc.metadata[weight_col]):
+            raise TypeError(f"{weight_col} must be numeric.")
+        weights = mc.metadata[weight_col].to_numpy()
+    else:
+        weights = None
+    # Cluster --> row positions
+    cluster_idxs = defaultdict(list)
+    for i, c in enumerate(mc.metadata[clustering]):
+        cluster_idxs[c].append(i)
+    clusters = sorted(cluster_idxs.keys())
+    # Average each cluster in the frame of its first motif
+    avg_motifs = []
+    for c in clusters:
+        c_idxs = cluster_idxs[c]
+        avg_motifs.append(
+            utils_motif.average_motifs(
+                mc.motifs[c_idxs, :, :],
+                mc.alignment_rc[c_idxs[0], c_idxs],
+                mc.alignment_h[c_idxs[0], c_idxs],
+                weights=None if weights is None else weights[c_idxs],
+            )
+        )
+    return clusters, [cluster_idxs[c] for c in clusters], np.stack(avg_motifs, axis=0)

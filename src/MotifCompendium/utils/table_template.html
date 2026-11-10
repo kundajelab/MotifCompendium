@@ -260,7 +260,7 @@
                 <tr>
                     {% for col in columns %}
                         {% if image_column[loop.index0] %}
-                            <td><img src="data:image/png;base64,{{ row[col] }}" class="plot-image"></td>
+                            <td>{% if row[col] %}<img src="data:image/png;base64,{{ row[col] }}" class="plot-image">{% endif %}</td>
                         {% else %}
                             {% if not editable or loop.index0 == 0 %}
                                 <td>{{ row[col] }}</td>

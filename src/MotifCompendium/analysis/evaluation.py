@@ -33,17 +33,24 @@ def plot_similarity_distribution(
         n_per: The number of examples of each similarity score to display.
     """
     label = [False for _ in range(len(mc))]
+    rows_per_block = max(1, 2**18 // max(len(mc), 1))  # Scan ~262k similarities at a time
     for val in vals:
-        # Find all locations where similarity is val <= similarity < val+tolerance
-        indices = np.where((mc.similarity >= val) & (mc.similarity < val + tolerance))
-        indices = list(zip(indices[0], indices[1]))
+        # Visit pairs with val <= similarity < val+tolerance in row-major order, block by
+        #   block, until n_per examples are found
         p = 1
-        for i, j in indices:
-            if not (label[i] or label[j]):
-                label[i] = f"Similarity {val} example {p}"
-                label[j] = f"Similarity {val} example {p}"
-                p += 1
-            if p > n_per:
+        done = False
+        for start in range(0, len(mc), rows_per_block):
+            block = mc.similarity[start : start + rows_per_block]
+            rows, cols = np.nonzero((block >= val) & (block < val + tolerance))
+            for i, j in zip((rows + start).tolist(), cols.tolist()):
+                if not (label[i] or label[j]):
+                    label[i] = f"Similarity {val} example {p}"
+                    label[j] = f"Similarity {val} example {p}"
+                    p += 1
+                if p > n_per:
+                    done = True
+                    break
+            if done:
                 break
     # Create MotifCompendium of only displayed motifs
     label_series = pd.Series(label)
@@ -199,6 +206,8 @@ def plot_unique_per_cluster(
         similarity_contrast_c_df = mc.get_similarity_slice(
             mc[group_by] == c, mc[group_by] != c
         )
+        if 0 in similarity_contrast_c_df.shape:
+            continue  # No motifs in c (e.g. NaN) or no motifs outside c (one cluster)
         c_best_similarities = similarity_contrast_c_df.max(axis=1)
         most_unique = c_best_similarities.idxmin()
         most_unique_similarity = c_best_similarities.min()
@@ -236,8 +245,12 @@ def cluster_grouping_upset_plot(
         Requires package upsetplot to run.
         Consider running with argument min_subset_size.
     """
+    # Row positions per cluster (NaN dropped, as mc[clustering] == NaN selects nothing)
+    cluster_rows = mc.metadata.groupby(clustering, sort=False, observed=True).indices
+    grouping_series = mc[grouping]
     membership_lists = [
-        list(set(mc[mc[clustering] == c][grouping])) for c in set(mc[clustering])
+        list(set(grouping_series.iloc[cluster_rows.get(c, [])]))
+        for c in set(mc[clustering])
     ]
     clusters_by_grouping = upsetplot.from_memberships(membership_lists)
     fig = plt.figure()

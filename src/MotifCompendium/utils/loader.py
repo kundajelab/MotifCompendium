@@ -1,6 +1,7 @@
 import functools
 import multiprocessing
 import os
+import re
 
 import h5py
 import numpy as np
@@ -45,6 +46,7 @@ def load_modiscos(
     load_subpatterns: bool = False,
     normalize_over_seqlets: bool = False,
     modisco_region_width: int = 400,
+    score_type: str = "contrib_scores",
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Load motifs, names, and other per-motif metadata from multiple Modisco files.
 
@@ -64,6 +66,8 @@ def load_modiscos(
           regardless of their contribution magnitude.
         modisco_region_width: The region width used during Modisco. This argument only
           needs to be specified if using a non-standard region width.
+        score_type: The Modisco track to build motifs from: "contrib_scores" (default),
+          "hypothetical_contribs", or "sequence".
 
     Returns:
         Motifs and a metadata DataFrame. The motifs are returned as a (N, L, 4) motif
@@ -86,7 +90,11 @@ def load_modiscos(
         # Load serially
         for m_name, m_loc in modisco_dict.items():
             m_motifs, m_metadata = load_modisco(
-                m_loc, load_subpatterns, normalize_over_seqlets, modisco_region_width
+                m_loc,
+                load_subpatterns,
+                normalize_over_seqlets,
+                modisco_region_width,
+                score_type,
             )
             motifs.append(m_motifs)
             m_metadata["name"] = [f"{m_name}-{x}" for x in m_metadata["name"]]
@@ -99,7 +107,13 @@ def load_modiscos(
             m_names.append(m_name)
             m_locs.append(m_loc)
         payloads = [
-            (m_loc, load_subpatterns, normalize_over_seqlets, modisco_region_width)
+            (
+                m_loc,
+                load_subpatterns,
+                normalize_over_seqlets,
+                modisco_region_width,
+                score_type,
+            )
             for m_loc in m_locs
         ]
         with multiprocessing.Pool(processes=num_processes) as p:
@@ -126,6 +140,7 @@ def load_modisco(
     load_subpatterns: bool = False,
     normalize_over_seqlets: bool = False,
     modisco_region_width: int = 400,
+    score_type: str = "contrib_scores",
 ) -> tuple[np.ndarray, pd.DataFrame]:
     """Load motifs, names, and other per-motif metadata from a single Modisco file.
 
@@ -145,6 +160,8 @@ def load_modisco(
           regardless of their contribution magnitude.
         modisco_region_width: The region width used during Modisco. This argument only
           needs to be specified if using a non-standard region width.
+        score_type: The Modisco track to build motifs from: "contrib_scores" (default),
+          "hypothetical_contribs", or "sequence".
 
     Returns:
         Motifs and a metadata pd.DataFrame. The motifs are returned as a (N, L, 4) motif
@@ -156,6 +173,10 @@ def load_modisco(
     Note:
         Assumes that all motifs are stored within "pos_patterns" or "neg_patterns".
     """
+    if score_type not in ["contrib_scores", "hypothetical_contribs", "sequence"]:
+        raise ValueError(
+            'score_type must be "contrib_scores", "hypothetical_contribs", or "sequence".'
+        )
     # Set up return lists
     motifs, motif_names, num_seqlets, posnegs, avg_contribs, avgdist_summits = (
         [],
@@ -165,6 +186,29 @@ def load_modisco(
         [],
         [],
     )
+
+    def _add_pattern(group: h5py.Group, name: str, posneg: str) -> None:
+        # Motif: the (sub)pattern mean TF-MoDISco stores, or the normalized seqlet average
+        modisco_motif = _pattern_mean(group, score_type)
+        motif = (
+            _normalized_motif_from_seqlets(group["seqlets"][score_type][()])
+            if normalize_over_seqlets
+            else modisco_motif
+        )
+        contrib_motif = (
+            modisco_motif
+            if score_type == "contrib_scores"
+            else _pattern_mean(group, "contrib_scores")
+        )
+        motifs.append(motif)
+        motif_names.append(name)
+        num_seqlets.append(_num_seqlets(group["seqlets"], score_type))
+        posnegs.append(posneg)
+        avg_contribs.append(np.sum(contrib_motif))
+        avgdist_summits.append(
+            _mean_peak_distance(group["seqlets"], motif, modisco_region_width)
+        )
+
     # Load modisco file
     with h5py.File(modisco_file, "r") as f:
         for pattern_type in ["pos_patterns", "neg_patterns"]:
@@ -179,63 +223,17 @@ def load_modisco(
                         for key in list(f[pattern_type][pattern])
                         if "subpattern" in key
                     ]:
-                        subpattern_group = f[pattern_type][pattern][subpattern]
-                        modisco_motif = subpattern_group["contrib_scores"][()]
-                        seqlets = subpattern_group["seqlets"]["contrib_scores"][()]
-                        motif = (
-                            _normalized_motif_from_seqlets(seqlets)
-                            if normalize_over_seqlets
-                            else modisco_motif
-                        )
-                        motifs.append(motif)
-                        motif_names.append(f"{pattern_posneg}.{pattern}-{subpattern}")
-                        num_seqlets.append(seqlets.shape[0])
-                        posnegs.append(pattern_posneg)
-                        avg_contribs.append(np.sum(modisco_motif))
-                        avgdist_summits.append(
-                            np.mean(
-                                np.abs(
-                                    subpattern_group["seqlets"]["start"][
-                                        :
-                                    ]  # Start position
-                                    - (
-                                        modisco_region_width // 2
-                                    )  # Modisco region half-width
-                                    + np.unravel_index(
-                                        np.abs(motif).argmax(), motif.shape
-                                    )[
-                                        0
-                                    ]  # Motif peak
-                                )
-                            )
+                        _add_pattern(
+                            f[pattern_type][pattern][subpattern],
+                            f"{pattern_posneg}.{pattern}-{subpattern}",
+                            pattern_posneg,
                         )
                 # Main patterns
                 else:
-                    pattern_group = f[pattern_type][pattern]
-                    modisco_motif = pattern_group["contrib_scores"][()]
-                    seqlets = pattern_group["seqlets"]["contrib_scores"][()]
-                    motif = (
-                        _normalized_motif_from_seqlets(seqlets)
-                        if normalize_over_seqlets
-                        else modisco_motif
-                    )
-                    motifs.append(motif)
-                    motif_names.append(f"{pattern_posneg}.{pattern}")
-                    num_seqlets.append(seqlets.shape[0])
-                    posnegs.append(pattern_posneg)
-                    avg_contribs.append(np.sum(modisco_motif))
-                    avgdist_summits.append(
-                        np.mean(
-                            np.abs(
-                                pattern_group["seqlets"]["start"][:]  # Start position
-                                - (
-                                    modisco_region_width // 2
-                                )  # Modisco region half-width
-                                + np.unravel_index(np.abs(motif).argmax(), motif.shape)[
-                                    0
-                                ]  # Motif peak
-                            )
-                        )
+                    _add_pattern(
+                        f[pattern_type][pattern],
+                        f"{pattern_posneg}.{pattern}",
+                        pattern_posneg,
                     )
     # Concatenate motifs and create metadata
     motifs = (
@@ -299,9 +297,11 @@ def load_pfms(
         for p_name, p_loc in pfm_dict.items():
             p_names.append(p_name)
             p_locs.append(p_loc)
-        payloads = [(p_loc, motif_length) for p_loc in p_locs]
         with multiprocessing.Pool(processes=num_processes) as p:
-            results = p.starmap(load_pfm, payloads)
+            # motif_length is keyword-only in load_pfm()
+            results = p.map(
+                functools.partial(load_pfm, motif_length=motif_length), p_locs
+            )
         for i, r in enumerate(results):
             p_motifs, p_metadata = r
             motifs.append(p_motifs)
@@ -343,16 +343,27 @@ def load_pfm(
     """
     if not os.path.exists(pfm_file):
         raise FileNotFoundError(f"{pfm_file} not found.")
+    # Determine the format from the first non-blank line, else from the file name
+    first_line = ""
     with open(pfm_file, "r") as f:
-        first_line = f.readline().strip()
-        if first_line.startswith(">"):
-            return _load_pfm_file_pfm_format(pfm_file, motif_length=motif_length)
-        elif first_line.startswith("MEME"):
-            return _load_meme_file_meme_format(pfm_file, motif_length=motif_length)
-        else:
-            raise ValueError(
-                f"Could not determine file format for {pfm_file} based on first line."
-            )
+        for line in f:
+            if line.strip():
+                first_line = line.strip()
+                break
+    file_basename = os.path.basename(pfm_file).lower()
+    if first_line.startswith(">"):
+        return _load_pfm_file_pfm_format(pfm_file, motif_length=motif_length)
+    elif first_line.startswith("MEME"):
+        return _load_meme_file_meme_format(pfm_file, motif_length=motif_length)
+    elif "meme" in file_basename:
+        return _load_meme_file_meme_format(pfm_file, motif_length=motif_length)
+    elif "pfm" in file_basename:
+        return _load_pfm_file_pfm_format(pfm_file, motif_length=motif_length)
+    else:
+        raise ValueError(
+            f"Could not determine file format for {pfm_file} from its first line or its"
+            " name (PFM files start with '>', MEME files with 'MEME')."
+        )
 
 
 #####################
@@ -375,6 +386,43 @@ def _normalized_motif_from_seqlets(seqlets: np.ndarray) -> np.ndarray:
     return motif
 
 
+def _pattern_mean(pattern: h5py.Group, score_type: str) -> np.ndarray:
+    """The mean over seqlets of a Modisco (sub)pattern, for one track.
+
+    TF-MoDISco stores each (sub)pattern's mean over its seqlets for every track
+    (contrib_scores, hypothetical_contribs, sequence) as a float64 dataset. Files that
+    do not store it (e.g. other or older TF-MoDISco versions) get the same mean computed
+    from the seqlets.
+    """
+    if score_type in pattern:
+        return pattern[score_type][()]
+    return np.mean(pattern["seqlets"][score_type][()], axis=0, dtype=np.float64)
+
+
+def _num_seqlets(seqlets: h5py.Group, score_type: str) -> int:
+    """The number of seqlets of a Modisco (sub)pattern, without reading the seqlets."""
+    if "n_seqlets" in seqlets:
+        return int(seqlets["n_seqlets"][0])
+    return seqlets[score_type].shape[0]
+
+
+def _mean_peak_distance(
+    seqlets: h5py.Group, motif: np.ndarray, modisco_region_width: int
+) -> float:
+    """Mean distance of the motif peak from the Modisco region center, over seqlets.
+
+    Seqlets are stored oriented, so for a reverse complement seqlet the motif peak at
+    index p lies at position end - 1 - p of the region, not start + p.
+    """
+    peak = np.unravel_index(np.abs(motif).argmax(), motif.shape)[0]  # Motif peak
+    peak_pos = seqlets["start"][:] + peak  # Start position + motif peak
+    if "is_revcomp" in seqlets:
+        peak_pos = np.where(
+            seqlets["is_revcomp"][:], seqlets["end"][:] - 1 - peak, peak_pos
+        )
+    return np.mean(np.abs(peak_pos - (modisco_region_width // 2)))  # Region half-width
+
+
 @which_file_load_failed
 def _load_pfm_file_pfm_format(
     pfm_file: str, motif_length: int | None
@@ -386,39 +434,48 @@ def _load_pfm_file_pfm_format(
     # Prepare file parsing
     active_motif = False
     longest_motif_length = -1
+
+    def _submit(current_motif: dict, current_motif_name: str) -> None:
+        nonlocal longest_motif_length
+        current_motif_np = pd.DataFrame(current_motif).to_numpy()
+        if motif_length is not None:
+            current_motif_np = utils_motif.resize_motif(
+                current_motif_np, motif_length, ic=True
+            )
+        longest_motif_length = max(longest_motif_length, current_motif_np.shape[0])
+        motifs.append(current_motif_np)
+        names.append(current_motif_name)
+
     # Parse file
     with open(pfm_file, "r") as f:
         for line in f:
             x = line.strip()
+            if not x:  # Skip blank lines
+                continue
             if active_motif:
                 if x.startswith(">"):
                     # Submit
-                    current_motif_np = pd.DataFrame(current_motif).to_numpy()
-                    if motif_length is not None:
-                        current_motif_np = utils_motif.resize_motif(
-                            current_motif_np, motif_length
-                        )
-                    longest_motif_length = max(
-                        longest_motif_length, current_motif_np.shape[0]
-                    )
-                    motifs.append(current_motif_np)
-                    names.append(current_motif_name)
+                    if len(current_motif["A"]) > 0:
+                        _submit(current_motif, current_motif_name)
                     # Restart
                     current_motif_name = x[1:]
                     current_motif = {"A": [], "C": [], "G": [], "T": []}
                 else:
                     a, c, g, t = x.split()
                     a, c, g, t = float(a), float(c), float(g), float(t)
-                    acgt = np.asarray([[a, c, g, t]])  # (1, 4)
-                    current_motif["A"].append(acgt[0, 0])
-                    current_motif["C"].append(acgt[0, 1])
-                    current_motif["G"].append(acgt[0, 2])
-                    current_motif["T"].append(acgt[0, 3])
+                    current_motif["A"].append(a)
+                    current_motif["C"].append(c)
+                    current_motif["G"].append(g)
+                    current_motif["T"].append(t)
             else:
-                assert x.startswith(">")
+                if not x.startswith(">"):
+                    raise ValueError(f"Expected a '>' header line, found: {x}")
                 active_motif = True
                 current_motif_name = x[1:]
                 current_motif = {"A": [], "C": [], "G": [], "T": []}
+    # Submit the last motif
+    if active_motif and len(current_motif["A"]) > 0:
+        _submit(current_motif, current_motif_name)
     # Concatenate motifs and create metadata
     motifs = [utils_motif.pad_motif(x, longest_motif_length) for x in motifs]
     motifs = (
@@ -432,38 +489,38 @@ def _load_pfm_file_pfm_format(
 @which_file_load_failed
 def _load_meme_file_meme_format(
     meme_file: str, motif_length: int | None
-) -> tuple[np.ndarray, list[str]]:
+) -> tuple[np.ndarray, pd.DataFrame]:
     """Load motifs and names from a file in MEME format."""
     # Set up return lists
     motifs = []
     names = []
     # Prepare file parsing
     active_motif = False
+    looking_for_motif_info = False
     longest_motif_length = -1
     # Parse file
     with open(meme_file, "r") as f:
         for line in f:
             x = line.strip()
-            if not active_motif:
+            if not x:  # Skip blank lines
+                continue
+            # A MOTIF line starts a motif (a previous MOTIF without a matrix is dropped)
+            if (not active_motif) or (looking_for_motif_info and x.startswith("MOTIF")):
                 if x.startswith("MOTIF"):
                     active_motif = True
-                    current_motif_name = x.split(" ")[
-                        -1
-                    ]  # MEME ALLOWS FOR ALTERNATE NAMES IN [2]
+                    current_motif_name = _meme_motif_name(x)
                     looking_for_motif_info = True
             else:
                 if looking_for_motif_info:
                     if not x.startswith("letter-probability matrix"):
                         continue
-                    motif_info = x.split(": ")[1]
-                    motif_info_list = motif_info.split(" ")
-                    assert len(motif_info_list) % 2 == 0
+                    motif_info = x.split(":", 1)[1]
                     motif_info_dict = dict()
-                    for i in range(int(len(motif_info_list) / 2)):
-                        motif_info_dict[motif_info_list[2 * i]] = (
-                            int(float(motif_info_list[2 * i + 1]))
-                            if float.is_integer(float(motif_info_list[2 * i + 1]))
-                            else float(motif_info_list[2 * i + 1])
+                    for key, value in re.findall(r"(\S+?)=\s*(\S+)", motif_info):
+                        motif_info_dict[key + "="] = (
+                            int(float(value))
+                            if float.is_integer(float(value))
+                            else float(value)
                         )
                     assert motif_info_dict["alength="] == 4
                     num_bases_remaining = motif_info_dict["w="]
@@ -473,11 +530,10 @@ def _load_meme_file_meme_format(
                     # read line
                     a, c, g, t = x.split()
                     a, c, g, t = float(a), float(c), float(g), float(t)
-                    acgt = np.asarray([[a, c, g, t]])  # (1, 4)
-                    current_motif["A"].append(acgt[0, 0])
-                    current_motif["C"].append(acgt[0, 1])
-                    current_motif["G"].append(acgt[0, 2])
-                    current_motif["T"].append(acgt[0, 3])
+                    current_motif["A"].append(a)
+                    current_motif["C"].append(c)
+                    current_motif["G"].append(g)
+                    current_motif["T"].append(t)
                     num_bases_remaining -= 1
                     # if motif over --> submit and restart
                     if num_bases_remaining == 0:
@@ -485,7 +541,7 @@ def _load_meme_file_meme_format(
                         current_motif_np = pd.DataFrame(current_motif).to_numpy()
                         if motif_length is not None:
                             current_motif_np = utils_motif.resize_motif(
-                                current_motif_np, motif_length
+                                current_motif_np, motif_length, ic=True
                             )
                         longest_motif_length = max(
                             longest_motif_length, current_motif_np.shape[0]
@@ -502,3 +558,19 @@ def _load_meme_file_meme_format(
     metadata = pd.DataFrame({"name": names})
     # Return
     return motifs, metadata
+
+
+def _meme_motif_name(motif_line: str) -> str:
+    """The name of a motif from its MEME "MOTIF identifier [alternate name]" line.
+
+    The alternate name if it extends the identifier (e.g. MOTIF JASP.MA0002.1
+    JASP.MA0002.1.RUNX1), else identifier.alternate (MOTIF MA0004.1 Arnt ->
+    MA0004.1.Arnt), and the identifier alone when there is no alternate name. Lines
+    with more than two names (names with spaces, outside the MEME format) keep the last
+    token.
+    """
+    tokens = motif_line.split()
+    name = tokens[-1]
+    if len(tokens) == 3 and not tokens[2].startswith(tokens[1]):
+        name = f"{tokens[1]}.{tokens[2]}"
+    return name
