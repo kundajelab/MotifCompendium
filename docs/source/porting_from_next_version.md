@@ -40,7 +40,7 @@ Pass them by name.
 | next_version | v1 | notes |
 |---|---|---|
 | `set_compute_options(max_cpus=, use_gpu=, max_chunk=, ic_scale=, fast_plotting=, progress_bar=, float32=)` | `set_compute_options(max_cpus=, use_gpu=, max_chunk=, ic_scaled_similarity=, fast_plotting=, progress_bar=, float32=)` | `ic_scale` is renamed `ic_scaled_similarity`. All arguments are keyword-only. Same meaning: IC-scale motifs before similarity and per-round labeling (default True in both) |
-| `load(path, safe=)` | `load(path, safe=)` | `safe` is keyword-only. v1 reads next_version files: a `FutureWarning` is raised and the "backup load" is used, which honours `safe`. **Files saved by v1 cannot be read by next_version's `load()`**: v1 writes an `objectspec` attribute and the image table under the key `_images`, where next_version expects `__images` (section 10) |
+| `load(path, safe=)` | `load(path, safe=)` | `safe` is keyword-only. v1 reads next_version files: a `FutureWarning` is raised and they are loaded with `load_old()`, which honours `safe`. **Files saved by v1 cannot be read by next_version's `load()`**: v1 writes an `objectspec` attribute and the image table under the key `_images`, where next_version expects `__images` (section 10) |
 | `inspect(path)` | `inspect(path)` | Reads both formats |
 | `load_old_compendium(path)` | `load_old_compendium(path)`, or `load_old(path)` | Same. `load_old(path, safe=, recompute_similarity=None)` reads every earlier layout (before V1.0, V1.0.0-V1.0.8 8-channel, and next_version files); `load(path)` hands them to it with a FutureWarning. Re-save a file to update it. next_version cannot read v1 files |
 | `build(motifs, metadata, safe)` | `build(motifs, metadata, safe=)` | `safe` keyword-only |
