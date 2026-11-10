@@ -2332,7 +2332,9 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
                     continue  # the removed ones: --save-all
                 export_level_flag(
                     args,
-                    mc_level_flag=mc_level if flag_bool is None else mc_level[np.flatnonzero(flags == flag_bool).tolist()],
+                    # By mask: a level with no row of this flag gives an empty compendium (v1's MotifCompendium
+                    # refuses an empty list of positions)
+                    mc_level_flag=mc_level if flag_bool is None else mc_level[(flags == flag_bool).tolist()],
                     mc_level_dir=level_dir,
                     mc_level_suffix=level_suffix,
                     suffix_flag=suffix_flag,
