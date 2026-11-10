@@ -72,7 +72,7 @@ memory pressure, but it does not repair malformed inputs.
 The basic pipeline is the recommended entry point for a new motif collection.
 It builds or loads a MotifCompendium, optionally merges metadata and reference
 labels, filters motifs, clusters them, computes cluster averages, optionally
-creates contribclusters and sub-clusters, and exports metadata.
+creates meta-clusters and sub-clusters, and exports metadata.
 
 ### Minimal examples
 
@@ -142,7 +142,7 @@ their filename stems become output-column prefixes.
 ```bash
 python pipeline/basic/pipeline.py \
   --input-pfms /path/to/query.meme.txt \
-  --reference pipeline/data/MotifCompendium-Database-Human.meme.txt \
+  --reference data/MotifCompendium-Database-Human.meme.txt \
   --add-reference /path/to/another_reference.mc \
   --output-dir /path/to/output/basic \
   --html-motif-table --html-cluster-table
@@ -171,7 +171,7 @@ python pipeline/basic/pipeline.py \
   --quality
 ```
 
-- `--sim-threshold-meta` groups primary clusters into broader contribclusters.
+- `--sim-threshold-meta` groups primary clusters into broader meta-clusters.
 - `--sim-threshold-sub` subdivides motifs within each primary cluster.
 - `--sim-threshold-force` repeatedly applies dense connected-components
   clustering to enforce the requested separation.
@@ -211,12 +211,12 @@ The `.mc` objects are saved in `mc/`, for example:
 - `mc/motifcompendium_filtered.mc` and `mc/motifcompendium_removed.mc`: retained
   and rejected motifs, when filtering is enabled.
 - `mc/motifcompendium_cluster_filtered.mc`: retained cluster averages.
-- `mc/motifcompendium_contribcluster_filtered.mc` and
+- `mc/motifcompendium_metacluster_filtered.mc` and
   `mc/motifcompendium_subcluster_filtered.mc`: optional hierarchy levels.
 - `mc/motifcompendium_clustered.mc` (`--save-clustered`): motifs with final
   cluster assignments. Not saved by default; the assignments are also in
   `export/motifcompendium_metadata.tsv`.
-- `mc/motifcompendium_labeled.mc`, `mc/motifcompendium_{cluster,contribcluster,subcluster}_labeled.mc`
+- `mc/motifcompendium_labeled.mc`, `mc/motifcompendium_{cluster,metacluster,subcluster}_labeled.mc`
   (`--save-labeled`): reference matches before filtering, when a reference is
   given. Not saved by default.
 - `html/`: requested interactive tables and motif collections.
@@ -293,7 +293,7 @@ The main products are
 `mc/motifcompendium_motif_invitro.mc`, and
 `mc/motifcompendium_cluster_invitro.mc`, with matching HDF5, MEME, and metadata
 exports. Pass `--save-all` to retain additional non-in-vitro, removed,
-all-cluster, and contribcluster intermediate objects and exports.
+all-cluster, and metacluster intermediate objects and exports.
 
 ## 3. ENCODE pipeline
 
