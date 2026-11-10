@@ -384,14 +384,19 @@ def plot_motif_stack(
                 x_max = nonzero_idx.max()
         # Length:
         elif length_stack is not None:
-            if length_stack > L:
-                x_min -= round((length_stack - L) / 2)
-                x_max += (length_stack - L) // 2
-            elif length_stack < L:
-                per_position_sums = motif_sum_abs_df.sum(axis=1).to_numpy()
-                window_totals = np.convolve(per_position_sums, np.ones(length_stack, dtype=int), 'valid')
-                top_i = int(np.argmax(window_totals))
-                x_min = int(motif_sum_abs_df.index[top_i])  # Position -> x-axis label
+            # Exactly length_stack positions of the aligned stack (x_min..x_max), not of one motif
+            width = x_max - x_min + 1
+            if length_stack > width:  # Pad both flanks (the extra one on the left)
+                x_min -= (length_stack - width + 1) // 2
+                x_max = x_min + length_stack - 1
+            elif length_stack < width:  # The window with the most importance
+                per_position_sums = (
+                    motif_sum_abs_df.sum(axis=1)
+                    .reindex(range(x_min, x_max + 1), fill_value=0)
+                    .to_numpy()
+                )
+                window_totals = np.convolve(per_position_sums, np.ones(length_stack), 'valid')
+                x_min += int(np.argmax(window_totals))  # Position -> x-axis label
                 x_max = x_min + length_stack - 1
         for motif_info in motif_info_list:
             motif_info.set_bounds(x_min, x_max)
