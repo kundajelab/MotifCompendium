@@ -389,6 +389,95 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     return mc_removed
 
 
+def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite,
+                        mc_encode_composite_nosynergy, unique_id_initial, html_column_desc_dict, log_path):
+    """
+    The encodecluster level (C5): the merged composites (mc_encode_composite; the no-synergy ones,
+    mc_encode_composite_nosynergy, left out) and the combine's other filtered crossclusters (the singles), numbered,
+    named and exported (final_encode_compendium(), removed_encode_compendium(), export_encodecluster_level()), added to
+    the levels below (--update-constituents now), then the args JSON. The end of run_encode_composite(); without
+    composites (empty compendia), C5 is the singles.
+    """
+    # mc_crosscluster must be the ENCODE combine's filtered compendium (C4): once the final export has run, mc_crosscluster_filtered_path
+    # holds the final one, which a new kernel loads as mc_crosscluster (and C5 would be built from C5)
+    if CompositeArgs.ism_class_col in mc_crosscluster.columns():
+        raise ValueError(f"mc_crosscluster is already a final compendium (it has {CompositeArgs.ism_class_col}): rerun the ENCODE combine first.")
+
+    # ENCODE: Single: the filtered crossclusters outside the composites of the ISM analysis (cpaths.mc_composite_path, as
+    # loaded under "ISM Cooperativity"), whatever mc_crosscluster's composite flags say: resumed after the ISM runs, mc_crosscluster may
+    # hold other flags than the MBF that selected the composites (e.g. an earlier ENCODE combine's, without the MBF). The
+    # composites dropped as errors ("Drop: Errors": core or flank label "_...") stay out of C5.
+    mc_encode_composite_ids = set(MotifCompendium.load(cpaths.mc_composite_path, safe=args.safe)[MetadataCols.unique_id_col].astype(str))
+    mc_crosscluster_error = (mc_crosscluster[MetadataCols.composite_col] == True) & (
+        mc_crosscluster[LabelCols.label_core_col].astype(str).str.startswith("_") | mc_crosscluster[LabelCols.label_flank_col].astype(str).str.startswith("_")
+    )
+    mc_crosscluster_single = mc_crosscluster[~mc_crosscluster[MetadataCols.unique_id_col].astype(str).isin(mc_encode_composite_ids) & ~mc_crosscluster_error]
+    logging.info(f"C5 singles: {len(mc_crosscluster_single)} of {len(mc_crosscluster)} filtered crossclusters "
+                 f"({len(mc_encode_composite_ids)} composites, {int(mc_crosscluster_error.sum())} dropped as errors)")
+
+    # Re-Combine: Full ENCODE MotifCompendium
+    mc_encode_columns = list(dict.fromkeys(mc_crosscluster_single.columns() + mc_encode_composite.columns()))  # in order: reproducible
+    mc_encode_images = list(dict.fromkeys(mc_crosscluster_single.images() + mc_encode_composite.images()))
+
+    for mc_encode_i in [mc_crosscluster_single, mc_encode_composite]:
+        for col in mc_encode_columns:
+            if col not in mc_encode_i.columns():
+                mc_encode_i.metadata[col] = [None] * len(mc_encode_i)
+        for image_col in mc_encode_images:
+            if image_col not in mc_encode_i.images():
+                mc_encode_i.set_images(image_name=image_col, images=[None] * len(mc_encode_i))
+
+    mc_encode = MotifCompendium.combine(
+        [mc_crosscluster_single, mc_encode_composite],
+        safe=args.safe,
+        source_col=None,
+    ) if len(mc_encode_composite) else mc_crosscluster_single  # No composites: the singles
+
+    ## Name: MCID
+    # MCID
+    mc_encode[MetadataCols.unique_id_col] = unique_id_initial + f".{CompositeArgs.mcid_level}." + mc_encode.metadata.index.map('{:08d}'.format)
+
+    ### ENCODECLUSTER LEVEL (C5) ------------------------------------------------------------------------------
+    # Numbered (as a clustering), with C5 MCIDs, named, with each crosscluster of the combine (C4) mapped to its
+    # encodecluster (or why it has none)
+    logging.info("Encodecluster level (C5)...")
+    mc_encodecluster, encodecluster_membership_df, num_left_out = final_encode_compendium(
+        mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_nosynergy,
+        f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
+    )
+    # Its removed compendium (--save-all): the crossclusters left out
+    mc_encodecluster_removed = removed_encode_compendium(
+        mc_encodecluster, encodecluster_membership_df, mc_crosscluster_filtered, mc_encode_composite_nosynergy,
+        f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
+    ) if args.save_all else None
+
+    # #### Export: the encodecluster level (<composite-dir>); added to the crossclusters and every level below
+    # (--update-constituents now)
+    pipeline_encode.export_encodecluster_level(args, cpaths, mc_encodecluster, encodecluster_membership_df, html_column_desc_dict,
+                                               mc_encodecluster_removed=mc_encodecluster_removed)
+    if args.update_constituents == "now":
+        pipeline_encode.export_encodecluster_constituents(args, cpaths, mc_encodecluster, encodecluster_membership_df)
+    else:
+        logging.info("The levels below the encodeclusters: not updated (--update-constituents defer; later: --update-constituents only)")
+
+    # Args JSON
+    args_record = {
+        "parser_args": vars(args),
+        "configs": pipeline_encode.collect_configs_snapshot(),
+        "composite_dir": cpaths.composite_dir,
+        "num_encodecluster": len(mc_encodecluster),
+        "num_left_out_of_encodecluster": num_left_out,
+        "num_encodecluster_removed": None if mc_encodecluster_removed is None else len(mc_encodecluster_removed),
+        "log_path": log_path,
+    }
+    args_json_path = os.path.join(cpaths.metadata_dir, "args_encodecluster.json")
+    os.makedirs(os.path.dirname(args_json_path), exist_ok=True)
+    with open(args_json_path, "w") as f:
+        json.dump(args_record, f, indent=2, default=str)
+
+    logging.info(f"Completed run: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+
+
 def run_encode_composite(args):
     """ENCODE: merge the composites by their ISM cooperativity, into the final ENCODE MotifCompendium"""
 
@@ -491,6 +580,19 @@ def run_encode_composite(args):
     ### COMPOSITES (composite/validate_composite_motifs.ipynb, after the ISM runs) -----------------------------
     # Load MotifCompendium: ENCODE composite
     mc_encode_composite = MotifCompendium.load(cpaths.mc_composite_path, safe=args.safe)
+    if len(mc_encode_composite) == 0:
+        # The combine found no composites (so the ISM stage ran none): no ISM evidence to read, nothing to classify or
+        # merge; C5 is the singles. The ISM outputs of an earlier run (other composites) are deleted.
+        logging.info("No composites: the ISM cooperativity and the merge are skipped; the encodecluster level (C5) is "
+                     "the filtered crossclusters")
+        for path in (cpaths.mc_composite_ism_motifs_init_path, cpaths.mc_composite_ism_motifs_path, cpaths.mc_composite_ism_path,
+                     cpaths.mc_composite_ism_dedup_path, cpaths.metadata_composite_ism_motifs_path,
+                     cpaths.metadata_composite_ism_motifs_agg_path, cpaths.html_composite_ism_path, cpaths.html_composite_ism_dedup_path):
+            if os.path.exists(path):
+                os.remove(path)
+        encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite,
+                            mc_encode_composite, unique_id_initial, html_column_desc_dict, log_path)
+        return
 
     # Metadata
     mc_encode_composite[CompositeArgs.num_ids_col] = mc_encode_composite[MetadataCols.id_col].str.split(",").str.len()
@@ -1756,84 +1858,8 @@ def run_encode_composite(args):
 
     # ### Re-combine all: ENCODE MotifCompendium (C5)
 
-    # mc_crosscluster must be the ENCODE combine's filtered compendium (C4): once the final export has run, mc_crosscluster_filtered_path
-    # holds the final one, which a new kernel loads as mc_crosscluster (and C5 would be built from C5)
-    if CompositeArgs.ism_class_col in mc_crosscluster.columns():
-        raise ValueError(f"mc_crosscluster is already a final compendium (it has {CompositeArgs.ism_class_col}): rerun the ENCODE combine first.")
-
-    # ENCODE: Single: the filtered crossclusters outside the composites of the ISM analysis (cpaths.mc_composite_path, as
-    # loaded under "ISM Cooperativity"), whatever mc_crosscluster's composite flags say: resumed after the ISM runs, mc_crosscluster may
-    # hold other flags than the MBF that selected the composites (e.g. an earlier ENCODE combine's, without the MBF). The
-    # composites dropped as errors ("Drop: Errors": core or flank label "_...") stay out of C5.
-    mc_encode_composite_ids = set(MotifCompendium.load(cpaths.mc_composite_path, safe=args.safe)[MetadataCols.unique_id_col].astype(str))
-    mc_crosscluster_error = (mc_crosscluster[MetadataCols.composite_col] == True) & (
-        mc_crosscluster[LabelCols.label_core_col].astype(str).str.startswith("_") | mc_crosscluster[LabelCols.label_flank_col].astype(str).str.startswith("_")
-    )
-    mc_crosscluster_single = mc_crosscluster[~mc_crosscluster[MetadataCols.unique_id_col].astype(str).isin(mc_encode_composite_ids) & ~mc_crosscluster_error]
-    logging.info(f"C5 singles: {len(mc_crosscluster_single)} of {len(mc_crosscluster)} filtered crossclusters "
-                 f"({len(mc_encode_composite_ids)} composites, {int(mc_crosscluster_error.sum())} dropped as errors)")
-
-    # Re-Combine: Full ENCODE MotifCompendium
-    mc_encode_columns = list(dict.fromkeys(mc_crosscluster_single.columns() + mc_encode_composite.columns()))  # in order: reproducible
-    mc_encode_images = list(dict.fromkeys(mc_crosscluster_single.images() + mc_encode_composite.images()))
-
-    for mc_encode_i in [mc_crosscluster_single, mc_encode_composite]:
-        for col in mc_encode_columns:
-            if col not in mc_encode_i.columns():
-                mc_encode_i.metadata[col] = [None] * len(mc_encode_i)
-        for image_col in mc_encode_images:
-            if image_col not in mc_encode_i.images():
-                mc_encode_i.set_images(image_name=image_col, images=[None] * len(mc_encode_i))
-
-    mc_encode = MotifCompendium.combine(
-        [mc_crosscluster_single, mc_encode_composite],
-        safe=args.safe,
-        source_col=None,
-    )
-
-    ## Name: MCID
-    # MCID
-    mc_encode[MetadataCols.unique_id_col] = unique_id_initial + f".{CompositeArgs.mcid_level}." + mc_encode.metadata.index.map('{:08d}'.format)
-
-    ### ENCODECLUSTER LEVEL (C5) ------------------------------------------------------------------------------
-    # Numbered (as a clustering), with C5 MCIDs, named, with each crosscluster of the combine (C4) mapped to its
-    # encodecluster (or why it has none)
-    logging.info("Encodecluster level (C5)...")
-    mc_encodecluster, encodecluster_membership_df, num_left_out = final_encode_compendium(
-        mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_nosynergy,
-        f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
-    )
-    # Its removed compendium (--save-all): the crossclusters left out
-    mc_encodecluster_removed = removed_encode_compendium(
-        mc_encodecluster, encodecluster_membership_df, mc_crosscluster_filtered, mc_encode_composite_nosynergy,
-        f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
-    ) if args.save_all else None
-
-    # #### Export: the encodecluster level (<composite-dir>); added to the crossclusters and every level below
-    # (--update-constituents now)
-    pipeline_encode.export_encodecluster_level(args, cpaths, mc_encodecluster, encodecluster_membership_df, html_column_desc_dict,
-                                               mc_encodecluster_removed=mc_encodecluster_removed)
-    if args.update_constituents == "now":
-        pipeline_encode.export_encodecluster_constituents(args, cpaths, mc_encodecluster, encodecluster_membership_df)
-    else:
-        logging.info("The levels below the encodeclusters: not updated (--update-constituents defer; later: --update-constituents only)")
-
-    # Args JSON
-    args_record = {
-        "parser_args": vars(args),
-        "configs": pipeline_encode.collect_configs_snapshot(),
-        "composite_dir": cpaths.composite_dir,
-        "num_encodecluster": len(mc_encodecluster),
-        "num_left_out_of_encodecluster": num_left_out,
-        "num_encodecluster_removed": None if mc_encodecluster_removed is None else len(mc_encodecluster_removed),
-        "log_path": log_path,
-    }
-    args_json_path = os.path.join(cpaths.metadata_dir, "args_encodecluster.json")
-    os.makedirs(os.path.dirname(args_json_path), exist_ok=True)
-    with open(args_json_path, "w") as f:
-        json.dump(args_record, f, indent=2, default=str)
-
-    logging.info(f"Completed run: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+    encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite,
+                        mc_encode_composite_nosynergy, unique_id_initial, html_column_desc_dict, log_path)
 
 
 #### MAIN ----------------------------------------------------------------------
