@@ -1194,7 +1194,15 @@ def identify_composites(mc_crosscluster, mc_ref_direct_monomer, mc_ref_qc_cluste
         rows.append(out)
 
     # Apply: Metadata (by position), logos
-    if len(rows) == 0:
+    if len(rows) == 0:  # No composites: their subunit columns and logos, without rows (the outputs' columns)
+        for col in ([f"{composite_ref_col}_similarity"] + [f"{composite_ref_col}_{field}{j}" for j in range(n_sub) for field in fields]
+                    + [f"{composite_ref_col}_spacing"]):
+            mc_encode_composite.metadata[col] = pd.Series(dtype=object)
+        for j in range(n_sub):
+            image_name = f"{composite_ref_col}_logo{j}"
+            if image_name in mc_encode_composite.images():
+                mc_encode_composite.delete_images(image_name)
+            mc_encode_composite.set_images(image_name=image_name, images=[])
         return mc_encode_composite
     subunit_df = pd.DataFrame(rows)
     if not (subunit_df[MetadataCols.unique_id_col].to_numpy() == mc_encode_composite[MetadataCols.unique_id_col].to_numpy()).all():
@@ -1288,7 +1296,7 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
 
     mc_encode_composite_metadata_model = mc_encode_composite_metadata_explode.groupby(MetadataCols.id_col, as_index=False)[MetadataCols.name_col].agg(
         lambda x: ",".join(pd.unique(x.dropna().astype(str)))
-    )
+    ) if len(mc_encode_composite_metadata_explode) else pd.DataFrame(columns=[MetadataCols.id_col, MetadataCols.name_col])  # No composites: no models (the ISM stage runs none)
     mc_encode_composite_metadata_model[MetadataCols.num_constituents_col] = mc_encode_composite_metadata_model[MetadataCols.name_col].str.split(",").str.len()
     if all_paths_tsv:
         # Model metadata: one row per (model, head); the model-level columns are the same for both heads
