@@ -69,7 +69,7 @@ Pass them by name.
 | `mc.add_motif_strings(name=, specificity=, importance=)` | `mc.add_motif_strings(name, specificity=, importance=, ic_scale=False)` | v1 IC-scales and normalizes first by default. `ic_scale=False` is next_version's computation, where a motif with no included position gives `"None<br/>None"`. next_version's default importance is `True` (1/L); v1's is 1/30 |
 | `mc.get_similarity_slice(s1, s2, with_names=True)` | `mc.get_similarity_slice(s1, s2, motif_names="name")` | |
 | `mc.assign_label_from_motifs(...)` | `annotation.annotate_from_labeled_motifs(mc, ...)` | See section 5 |
-| `mc.get_standard_motif_stack()`, `mc.set_images()`, `mc.get_images()`, `mc.images()`, `mc.columns()`, `mc.sort()`, `mc.copy()`, `mc.save()`, `mc.delete_images()`, `mc.delete_columns()`, `mc.rename_*()`, `mc.heatmap()`, `mc.motif_collection_html()`, `mc.symmetricness()`, `mc[...]` | Same | `heatmap`'s options and `motif_collection_html`'s `average_motif` are keyword-only. `get_standard_motif_stack()` returns `mc.motifs` (always (N, L, 4)) |
+| `mc.get_standard_motif_stack()`, `mc.set_images()`, `mc.get_images()`, `mc.images()`, `mc.columns()`, `mc.sort()`, `mc.copy()`, `mc.save()`, `mc.delete_images()`, `mc.delete_columns()`, `mc.rename_*()`, `mc.heatmap()`, `mc.motif_collection_html()`, `mc.symmetricness()`, `mc[...]` | Same | `heatmap`'s options and `motif_collection_html`'s `average_motif` are keyword-only. **`motif_collection_html(..., ic_scale=False)`** for next_version's logos (v1 IC-scales them by default). `get_standard_motif_stack()` returns `mc.motifs` (always (N, L, 4)) |
 
 ## 4. Former `utils.analysis` functions
 

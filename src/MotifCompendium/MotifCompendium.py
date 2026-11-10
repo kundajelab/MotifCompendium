@@ -2161,7 +2161,12 @@ class MotifCompendium:
     # VIZUALIZATION FUNCTIONS #
     ###########################
     def motif_collection_html(
-        self, html_out: str, group_by: str | list, *, average_motif: bool = True
+        self,
+        html_out: str,
+        group_by: str | list,
+        *,
+        average_motif: bool = True,
+        ic_scale: bool = True,
     ) -> None:
         """Creates an HTML file displaying all motifs in the current MotifCompendium.
 
@@ -2174,6 +2179,8 @@ class MotifCompendium:
             group_by: The column in the metadata to group motifs by for visualization.
               Alternatively, an externally provided list can fulfill the same role.
             average_motif: Whether or not to show the average motif per cluster.
+            ic_scale: Whether to IC scale the motif logos (the group average is averaged
+              from the logos as drawn, so it is not scaled again).
 
         Note:
             Assumes self.metadata has a "name" column.
@@ -2212,6 +2219,7 @@ class MotifCompendium:
                     revcomp=x_rc,
                     pos=x_h,
                     name=names[i],
+                    ic_scale=ic_scale,
                 )
                 group_xmin_xmax[x] = (
                     min(group_xmin_xmax[x][0], x_h),
@@ -2223,7 +2231,7 @@ class MotifCompendium:
                 motif_groups[x].append(motif_info_i)
             else:
                 motif_info_i = utils_plotting.LogoPlottingInput(
-                    self.motifs[i], name=names[i]
+                    self.motifs[i], name=names[i], ic_scale=ic_scale
                 )
                 motif_groups[x] = [motif_info_i]
                 group_seeds[x] = i
@@ -2245,6 +2253,7 @@ class MotifCompendium:
                     pos=min_index_val,
                     name="AVERAGE",
                     bgcolor="palegreen",
+                    ic_scale=False,  # Averaged from the logos as drawn (already scaled)
                 )
                 average_motif_info.set_bounds(min_index_val, max_index_val)
                 group.insert(0, average_motif_info)
