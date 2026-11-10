@@ -2,8 +2,8 @@
 """The final ENCODE MotifCompendium against its atlases and the motif databases: how many motifs each has a match for.
 
 From encode/src/analysis/all_eval_comparison_encode.ipynb, with the ProCap atlas added. For two motif sets A and B,
-each motif of A is labeled by its best match in B (MotifCompendium.utils.analysis.assign_label_from_other_compendium,
-one submotif, unsigned), and A's motifs are counted by that similarity: > 0.95, 0.9 - 0.95, 0.85 - 0.9, 0.8 - 0.85,
+each motif of A is labeled by its best match in B (MotifCompendium.analysis.annotation.annotate_from_compendium,
+per round, one submotif, unsigned), and A's motifs are counted by that similarity: > 0.95, 0.9 - 0.95, 0.85 - 0.9, 0.8 - 0.85,
 0.75 - 0.8, < 0.75. Sets: the final ENCODE compendium (--encode-mc), the TF (BPNet), chromatin (ChromBPNet) and
 ProCap (ProCapNet) atlases (their modelclusters, C3), JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20,
 CAP-SELEX (Taipale 2025), and JASPAR + HOCOMOCO + CIS-BP in one (--ref-encode). Motifs flagged in --filter-flag-col
@@ -40,7 +40,7 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 
 import MotifCompendium  # noqa: E402
-import MotifCompendium.utils.analysis as utils_analysis  # noqa: E402
+import MotifCompendium.analysis.annotation as annotation  # noqa: E402
 import MotifCompendium.utils.motif as utils_motif  # noqa: E402
 
 DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf"
@@ -106,14 +106,16 @@ class Annotator:
         if (id(to_mc), from_name) in self.done:
             return
         logging.info(f"Annotating {flat(to_name)} using {flat(from_name)}")
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=to_mc,
-            assign_from_mc=from_mc,
+        annotation.annotate_from_compendium(
+            to_mc,
+            from_mc,
             save_col_prefix=from_name,
-            max_submotifs=self.max_submotifs,
-            min_score=self.min_score,
+            method="per_round",
+            max_composite_size=self.max_submotifs,
+            min_match_similarity=self.min_score,
             label_unsigned=True,
             save_images=False,
+            logo_plotting_kws={"ic_scale": False, "trim": True},
         )
         self.done.add((id(to_mc), from_name))
 
@@ -296,7 +298,7 @@ def main() -> None:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     MotifCompendium.set_compute_options(max_chunk=args.max_chunk, max_cpus=args.max_cpus, use_gpu=args.use_gpu,
-                                        ic_scale=True, fast_plotting=False)
+                                        ic_scaled_similarity=True, fast_plotting=False)
     os.makedirs(args.output_dir, exist_ok=True)
     out = lambda stem: os.path.join(args.output_dir, stem)  # noqa: E731
 

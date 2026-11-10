@@ -2,8 +2,8 @@
 """The ENCODE MotifCompendium and its atlases against each other and the motif databases, one figure per set.
 
 From encode/src/analysis/all_eval_comparison_mc.ipynb, with the ProCap atlas (ProCapNet) added. For two motif sets A
-and B, each motif of A is labeled by its best match in B (MotifCompendium.utils.analysis.
-assign_label_from_other_compendium, one submotif, unsigned), and A's motifs are counted by that similarity: > 0.95,
+and B, each motif of A is labeled by its best match in B (MotifCompendium.analysis.annotation.
+annotate_from_compendium, per round, one submotif, unsigned), and A's motifs are counted by that similarity: > 0.95,
 0.90 - 0.95, 0.85 - 0.90, 0.80 - 0.85, 0.75 - 0.80, < 0.75. The ENCODE sets: the final compendium (--encode-mc) and
 the BPNet, ChromBPNet and ProCapNet atlases (their modelclusters, C3); motifs flagged in --filter-flag-col are left
 out. The databases: JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20, CAP-SELEX (Taipale 2025),
@@ -40,7 +40,7 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 
 import MotifCompendium  # noqa: E402
-import MotifCompendium.utils.analysis as utils_analysis  # noqa: E402
+import MotifCompendium.analysis.annotation as annotation  # noqa: E402
 import MotifCompendium.utils.motif as utils_motif  # noqa: E402
 
 DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf"
@@ -111,7 +111,7 @@ def reference_all(refs: list, path: str, rebuild: bool) -> "MotifCompendium.Moti
         mc_all = MotifCompendium.load(path, safe=SAFE)
     else:
         logging.info(f"Combining the databases ({motif_length} positions; columns: {columns}) -> {path}")
-        mc_all = MotifCompendium.combine(mcs, safe=SAFE)
+        mc_all = MotifCompendium.combine(mcs, safe=SAFE, source_col=None)
         mc_all.save(path)
     logging.info(f"  {len(mc_all)} motifs")
     return mc_all
@@ -129,14 +129,16 @@ class Annotator:
         if (id(to_mc), from_name) in self.done:
             return
         logging.info(f"Annotating {flat(to_name)} using {flat(from_name)}")
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=to_mc,
-            assign_from_mc=from_mc,
+        annotation.annotate_from_compendium(
+            to_mc,
+            from_mc,
             save_col_prefix=from_name,
-            max_submotifs=self.max_submotifs,
-            min_score=self.min_score,
+            method="per_round",
+            max_composite_size=self.max_submotifs,
+            min_match_similarity=self.min_score,
             label_unsigned=True,
             save_images=False,
+            logo_plotting_kws={"ic_scale": False, "trim": True},
         )
         self.done.add((id(to_mc), from_name))
 
@@ -344,7 +346,7 @@ def main() -> None:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     MotifCompendium.set_compute_options(max_chunk=args.max_chunk, max_cpus=args.max_cpus, use_gpu=args.use_gpu,
-                                        ic_scale=True, fast_plotting=False)
+                                        ic_scaled_similarity=True, fast_plotting=False)
     os.makedirs(args.output_dir, exist_ok=True)
 
     # Sets
