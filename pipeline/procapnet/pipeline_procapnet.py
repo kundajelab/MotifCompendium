@@ -434,6 +434,40 @@ def aggregate_weighted_avg(mc: MotifCompendium, mc_cluster: MotifCompendium,
     
     mc_cluster[new_col] = weighted_avgs
 
+
+def concat_aggregations(mc: MotifCompendium, mc_cluster: MotifCompendium, cluster_col: str, aggregations: list) -> None:
+    """
+    Redo the "concat" aggregations of mc.cluster_averages() as next_version computes them.
+
+    The aggregated columns hold comma-separated lists (e.g. *_constit_prev of the level below). next_version's
+    "concat" splits each value into its items, drops empty items and joins the distinct items, sorted; v1's
+    joins the distinct values as they are (so "A,B" and "B" give "A,B,B", and "" a leading comma).
+
+    Args:
+        mc (MotifCompendium): The MotifCompendium object that was cluster averaged.
+        mc_cluster (MotifCompendium): The cluster averaged MotifCompendium object.
+        cluster_col (str): The column name of clusterings.
+        aggregations (list): The aggregations passed to cluster_averages(): (source, method, save) tuples.
+
+    Returns:
+        None
+    """
+    members = mc.metadata.groupby(cluster_col, sort=True).indices  # Cluster -> row positions
+    for source, method, save in aggregations:
+        if method not in ("concatenate", "concat"):
+            continue
+        values = mc.metadata[source]
+        mc_cluster[save] = [
+            ",".join(sorted(set(
+                item.strip()
+                for value in values.iloc[members[cluster]].dropna()
+                for item in str(value).split(",")
+                if item.strip()
+            )))
+            for cluster in mc_cluster["source_cluster"]
+        ]
+
+
 # %%
 
 
@@ -1558,6 +1592,7 @@ def run_procap_sequential(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_filtered, mc_cluster, cluster_cluster_col, aggregations_cluster)  # next_version's "concat"
 
     # Weighted ClusterArgs.aggregations
     weighted_aggregations_cluster = []
@@ -2024,6 +2059,7 @@ def run_procap_sequential(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_cluster_filtered, mc_contribcluster, contribcluster_cluster_col, aggregations_contribcluster)  # next_version's "concat"
 
     # Weighted ClusterArgs.aggregations
     weighted_aggregations_contribcluster = []
@@ -3659,6 +3695,7 @@ def run_procap_combine(args):
         reference="medoid",
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+    concat_aggregations(mc_contribcluster_combined, mc_procapatlas, modelcluster_cluster_col, aggregations_modelcluster)  # next_version's "concat"
     # Weighted aggregations
     weighted_aggregations_modelcluster = []
     for (agg_col_in, agg, agg_col_out) in ClusterArgs.weighted_aggregations:
