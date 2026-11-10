@@ -299,9 +299,10 @@ def load_pfms(
           match the length of the longest motif.
 
     Returns:
-        A tuple of motifs and motif names. The motifs are returned as a (N, L, 4) motif
+        A tuple of motifs and their metadata. The motifs are returned as a (N, L, 4) motif
           stack where L is motif_length if specified or the length of the longest motif
-          otherwise.
+          otherwise; the metadata is a pd.DataFrame with one row per motif (its name, and in
+          "file" the pfm_dict key of the file it came from).
 
     Note:
         Only accepts files in the PFM or MEME file formats.

@@ -1,3 +1,5 @@
+import functools
+
 import pandas as pd
 import pooch
 
@@ -10,6 +12,7 @@ __all__ = ["load_tutorial_data", "HDMA_compendium"]
 def silent_pooch_fetching(func):
     """Decorator to silence pooch fetching messages."""
 
+    @functools.wraps(func)
     def wrapper(*args, **kwargs):
         logger = pooch.get_logger()
         was_disabled = logger.disabled

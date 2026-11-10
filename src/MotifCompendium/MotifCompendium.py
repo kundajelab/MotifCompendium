@@ -216,7 +216,7 @@ def load_old_compendium(file_loc: str) -> MotifCompendium:
     """Loads a MotifCompendium object saved before the 1.0 release.
 
     Reads the motifs and metadata, recomputes similarity and alignments, and moves the
-    image columns of the metadata (prefixed "LOGOIMAGEDATA__") into saved images.
+    image columns of the metadata (prefixed ``LOGOIMAGEDATA__``) into saved images.
 
     Args:
         file_loc: The path to the out of date MotifCompendium file.
