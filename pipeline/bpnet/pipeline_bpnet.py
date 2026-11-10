@@ -4245,15 +4245,15 @@ def run_tf_sequential(args):
     mc_cluster_filtered_name.metadata.loc[mask_direct_c, LabelCols.label_flank_col] = None
 
     # Count occurrence: Core readable TF, TF family (Direct)
-    mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.direct_label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_core_readable_direct = mc_cluster_filtered_name.metadata.explode(LabelCols.direct_label_core_readable_col_set)
 
     # Count occurrence: Core readable TF, TF family
-    mc_cluster_filtered_name[LabelCols.label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered_name[LabelCols.label_core_readable_col_set] = mc_cluster_filtered_name[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_core_readable = mc_cluster_filtered_name.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Flank readable TF family
-    mc_cluster_filtered_name[LabelCols.label_flank_col_set] = mc_cluster_filtered_name[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered_name[LabelCols.label_flank_col_set] = mc_cluster_filtered_name[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_readable_composite = mc_cluster_filtered_name.metadata.explode(LabelCols.label_flank_col_set)
 
 
@@ -6232,15 +6232,15 @@ def run_tf_combine(args):
 
     # #### Name: Aggregate TF, Composite TF family
     # Count occurrence: Core TF family (Direct)
-    mc_contribcluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_contribcluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_contribcluster_combined[LabelCols.direct_label_core_readable_col_set] = mc_contribcluster_combined[LabelCols.direct_label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_contribcluster_explode_core_readable_direct = mc_contribcluster_combined.metadata.explode(LabelCols.direct_label_core_readable_col_set)
 
     # Count occurrence: Core TF family
-    mc_contribcluster_combined[LabelCols.label_core_readable_col_set] = mc_contribcluster_combined[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_contribcluster_combined[LabelCols.label_core_readable_col_set] = mc_contribcluster_combined[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_contribcluster_explode_core_readable = mc_contribcluster_combined.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_contribcluster_combined[LabelCols.label_flank_col_set] = mc_contribcluster_combined[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_contribcluster_combined[LabelCols.label_flank_col_set] = mc_contribcluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_contribcluster_explode_flank = mc_contribcluster_combined.metadata.explode(LabelCols.label_flank_col_set)
 
     ## Count occurrences: Create pivot table

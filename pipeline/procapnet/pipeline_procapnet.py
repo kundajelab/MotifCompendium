@@ -2353,11 +2353,11 @@ def run_procap_sequential(args):
     # ### Final contribcluster names
     logging.info("Assigning final contribcluster names...")
     # Count occurrence: Core TF family
-    mc_cluster_filtered[LabelCols.label_core_readable_col_set] = mc_cluster_filtered[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered[LabelCols.label_core_readable_col_set] = mc_cluster_filtered[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_core_readable = mc_cluster_filtered.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_cluster_filtered[LabelCols.label_flank_col_set] = mc_cluster_filtered[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_cluster_filtered[LabelCols.label_flank_col_set] = mc_cluster_filtered[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_cluster_explode_readable_composite = mc_cluster_filtered.metadata.explode(LabelCols.label_flank_col_set)
 
     ## Count occurrences: Create pivot table
@@ -3999,11 +3999,11 @@ def run_procap_combine(args):
 
     # #### Final name: ProCap Atlas
     # Count occurrence: Core TF family
-    mc_contribcluster_combined[LabelCols.label_core_readable_col_set] = mc_contribcluster_combined[LabelCols.label_core_readable_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_contribcluster_combined[LabelCols.label_core_readable_col_set] = mc_contribcluster_combined[LabelCols.label_core_readable_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_contribcluster_explode_readable_core = mc_contribcluster_combined.metadata.explode(LabelCols.label_core_readable_col_set)
 
     # Count occurrence: Composite TF family
-    mc_contribcluster_combined[LabelCols.label_flank_col_set] = mc_contribcluster_combined[LabelCols.label_flank_col].apply(lambda x: set(re.split(r",|-", x)) if pd.notna(x) else x)
+    mc_contribcluster_combined[LabelCols.label_flank_col_set] = mc_contribcluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_contribcluster_explode_readable_composite = mc_contribcluster_combined.metadata.explode(LabelCols.label_flank_col_set)
     ## Count occurrences: Create pivot table
     # Core: All
