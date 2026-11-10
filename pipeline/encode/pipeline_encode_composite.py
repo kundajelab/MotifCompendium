@@ -1052,10 +1052,10 @@ def run_encode_composite(args):
     # Step 3: reannotate only groups actually merged by the soft/no-synergy step.
     # The complete result is restored after assigning labels to this subset.
     mc_encode_composite_merged = mc_encode_composite.copy()
-    soft_reannotation_idx = np.flatnonzero(
-        mc_encode_composite[CompositeArgs.soft_nosynergy_num_members_col].to_numpy() > 1
-    ).astype(int)
-    mc_encode_composite = mc_encode_composite[soft_reannotation_idx.astype(int).tolist()]
+    soft_reannotation_mask = mc_encode_composite[CompositeArgs.soft_nosynergy_num_members_col].to_numpy() > 1
+    soft_reannotation_idx = np.flatnonzero(soft_reannotation_mask).astype(int)
+    # By mask: with no group merged, an empty compendium (v1's MotifCompendium refuses an empty list of positions)
+    mc_encode_composite = mc_encode_composite[soft_reannotation_mask.tolist()]
     mc_encode_composite[LabelCols.label_col] = MetadataCols.name_unknown
     # Preserve the inherited flank for direct-label rules; indirect labels are reassigned below.
 
