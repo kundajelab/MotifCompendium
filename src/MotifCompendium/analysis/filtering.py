@@ -1,6 +1,7 @@
 import warnings
 
 import numpy as np
+import pandas as pd
 
 from MotifCompendium import MotifCompendium as MotifCompendiumClass
 import MotifCompendium.utils.motif as utils_motif
@@ -24,6 +25,10 @@ def calculate_filters(
         "posneg_inverted",
         "truncated",
     ],
+    *,
+    ic_scale: bool = True,
+    trim_importance: float | int | None = None,
+    trim_length: int | None = None,
 ) -> None:
     """Calculates filter metrics and stores them in the MotifCompendium metadata.
 
@@ -86,12 +91,35 @@ def calculate_filters(
           - "truncated": Checks if the motif is truncated and likely has more mass
               extending beyond the edge of the motif length.
               When True: A truncated motif that has been cut off by the window size.
+        ic_scale: Whether the entropy and composition metrics (motif_entropy through
+          dinuc_score) are computed on IC-scaled motifs. If True (the default), each
+          motif is made non-negative, IC-scaled and L1-normalized. If False, it is made
+          non-negative and L1-normalized only (next_version's metrics).
+        trim_importance: If not None, each motif's flanks are trimmed (as trim_motif()
+          trims them, at this importance threshold) before the entropy, composition and
+          truncated metrics are computed; motifs with nothing left after trimming get NaN
+          for those metrics. 0 trims only all-zero flanks.
+        trim_length: If not None, each motif is first resized to this length (the window
+          with the largest total absolute importance), and all metrics are computed on
+          the resized motifs. Cannot be combined with trim_importance.
 
     Note:
         After these filters are calculated, they can be thresholded to identify and
           filter out low quality or low information content motifs. For guidance on the
           value of thresholds to use, see MotifCompendium Tutorial 6 - Motif Filtering.
+        With ic_scale=False, trim_importance or trim_length, the metrics are computed as
+          next_version's calculate_filters() computes them: entropies and compositions on
+          the (trimmed) normalized motifs, NaN where a motif is all zero or nothing is
+          left after trimming, "truncated" with calculate_truncated() (peak in the first
+          or last 10% of the (trimmed) motif), and posneg_inverted and the ratio metrics
+          on the (resized) motifs. Otherwise "truncated" flags a peak in the first two or
+          last two positions.
     """
+    if ic_scale is not True or trim_importance is not None or trim_length is not None:
+        _calculate_filters_trimmed(
+            mc, metric_list, ic_scale=ic_scale, trim_importance=trim_importance, trim_length=trim_length
+        )
+        return
     # Motifs that are all zero once IC scaled have no defined entropy or composition: NaN
     undefined = ~(
         np.sum(utils_motif.abs_ic_scale_normalize(mc.motifs), axis=(1, 2)) > 0
@@ -164,6 +192,109 @@ def calculate_filters(
                 raise ValueError(f"Filter metric {filter_metric} is not implemented.")
 
 
+
+# Metrics computed on the prepared (non-negative, L1-normalized) motifs
+_PREPARED_METRICS = {
+    "motif_entropy": "_full_motif_entropy",
+    "weighted_base_entropy": "_weighted_base_entropy",
+    "weighted_position_entropy": "_weighted_position_entropy",
+    "posbase_entropy_score": "_position_versus_base_entropy",
+    "copair_entropy_score": "_copair_entropy",
+    "copair_composition": "_copair_composition",
+    "dinuc_entropy_score": "_dinucleotide_entropy",
+    "dinuc_composition": "_dinucleotide_alternating_composition",
+    "dinuc_score": "_dinucleotide_score",
+}
+
+
+def _resize_each(motifs: np.ndarray, length: int) -> np.ndarray:
+    """Each (L, 4) motif padded, or cut to the length-long window of largest total |importance|."""
+    resized = []
+    for motif in motifs:
+        L = motif.shape[0]
+        if L < length:
+            resized.append(utils_motif.pad_motif(motif, pad_to=length))
+        elif L > length:
+            totals = np.sum(np.abs(motif), axis=-1)
+            start = int(np.argmax(np.convolve(totals, np.ones(length), mode="valid")))
+            resized.append(motif[start : start + length])
+        else:
+            resized.append(motif)
+    return np.stack(resized, axis=0)
+
+
+def _calculate_filters_trimmed(
+    mc: MotifCompendiumClass,
+    metric_list: list[str],
+    *,
+    ic_scale: bool,
+    trim_importance: float | int | None,
+    trim_length: int | None,
+) -> None:
+    """calculate_filters() with ic_scale=False, trim_importance or trim_length."""
+    if not isinstance(ic_scale, bool):
+        raise TypeError("ic_scale must be a bool.")
+    if (trim_length is not None) and (trim_importance is not None):
+        raise ValueError("Cannot specify both trim_importance and trim_length.")
+    motifs = mc.motifs
+    if trim_length is not None:
+        if not (isinstance(trim_length, (int, np.integer)) and trim_length > 0):
+            raise ValueError("trim_length must be a positive integer.")
+        if trim_length > motifs.shape[1]:
+            raise ValueError("trim_length cannot be greater than the length of the motifs.")
+        motifs = _resize_each(motifs, int(trim_length))  # (N, trim_length, 4)
+    # Non-negative, (IC-scaled,) L1-normalized motifs
+    prepared = (
+        utils_motif.abs_ic_scale_normalize(motifs)
+        if ic_scale
+        else utils_motif.l1_norm_motif(np.abs(motifs))
+    )
+    # Entropies need a non-zero motif, and trimming must leave something: NaN otherwise
+    trimmable = np.ones(motifs.shape[0], dtype=bool)
+    if trim_importance is not None:
+        trimmable = np.array(
+            [utils_motif.trim_motif(m, trim_importance) is not None for m in prepared],
+            dtype=bool,
+        )
+    valid = trimmable & (np.sum(prepared, axis=(1, 2)) > 0)
+
+    def on_valid(metric_func, valid_mask: np.ndarray) -> np.ndarray:
+        if valid_mask.all():
+            return metric_func(prepared, trim_importance=trim_importance)
+        values = np.full(valid_mask.shape[0], np.nan, dtype=object)
+        if valid_mask.any():
+            values[valid_mask] = list(
+                metric_func(prepared[valid_mask], trim_importance=trim_importance)
+            )
+        return pd.Series(values).infer_objects().to_numpy()
+
+    for filter_metric in metric_list:
+        if filter_metric in _PREPARED_METRICS:
+            formula = globals()[_PREPARED_METRICS[filter_metric]]
+            mc[filter_metric] = on_valid(utils_motif.calculate_metrics(formula), valid)
+            continue
+        match filter_metric:
+            case "posneg_inverted":
+                if "posneg" not in mc.columns():  # e.g. from build() of motif arrays
+                    warnings.warn(
+                        "Skipping posneg_inverted: the MotifCompendium has no 'posneg'"
+                        " column."
+                    )
+                    continue
+                mc["posneg_inverted"] = (
+                    utils_motif.motif_posneg_max(motifs) != mc["posneg"]
+                )
+            case "possum_negsum_ratio":
+                mc["possum_negsum_ratio"] = calculate_possum_vs_negsum(motifs)
+            case "posmax_negmax_ratio":
+                mc["posmax_negmax_ratio"] = calculate_posmax_vs_negmax(motifs)
+            case "maxmean_ratio":
+                mc["maxmean_ratio"] = calculate_max_vs_mean(motifs)
+            case "truncated":
+                mc["truncated"] = on_valid(calculate_truncated, trimmable)
+            case _:
+                raise ValueError(f"Filter metric {filter_metric} is not implemented.")
+
 @utils_motif.single_or_many_motifs
 def calculate_full_motif_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate the full motif entropy of a motif/stack.
@@ -188,7 +319,11 @@ def calculate_full_motif_entropy(x: np.ndarray) -> float | np.ndarray:
           entropy motifs for your particular setting, but you may want to start with a
           threshold of > 0.75.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _full_motif_entropy(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _full_motif_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_full_motif_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     x_fullmotif = np.reshape(x, (x.shape[0], -1))
     return utils_motif.normalized_last_axis_entropy(x_fullmotif).squeeze(axis=-1)
 
@@ -214,7 +349,11 @@ def calculate_weighted_base_entropy(x: np.ndarray) -> float | np.ndarray:
           entropy motifs for your particular setting, but you may want to start with a
           threshold of > 0.5.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _weighted_base_entropy(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _weighted_base_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_weighted_base_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     across_base_entropy = utils_motif.normalized_last_axis_entropy(x)  # (N, L, 1)
     position_importance = np.sum(x, axis=2, keepdims=True)  # (N, L, 1)
     return np.sum(across_base_entropy * position_importance, axis=(1, 2))  # (N, )
@@ -241,7 +380,11 @@ def calculate_weighted_position_entropy(x: np.ndarray) -> float | np.ndarray:
           these high entropy motifs for your particular setting, but you may want to
           start with a threshold of > 0.71.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _weighted_position_entropy(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _weighted_position_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_weighted_position_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     across_position_entropy = np.stack(
         [
             utils_motif.normalized_last_axis_entropy(x[:, :, i]).squeeze(axis=-1)
@@ -275,7 +418,11 @@ def calculate_position_versus_base_entropy(x: np.ndarray) -> float | np.ndarray:
           these high entropy motifs for your particular setting, but you may want to
           start with a threshold of > 0.45.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _position_versus_base_entropy(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _position_versus_base_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_position_versus_base_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(x, axis=2)
     ).squeeze(axis=-1)  # (N, )
@@ -308,7 +455,11 @@ def calculate_copair_entropy(x: np.ndarray) -> float | np.ndarray:
           entropy motifs for your particular setting, but you may want to start with a
           threshold of > 0.35.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _copair_entropy(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _copair_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_copair_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     # Calculate copair
     x_cross = x[:, :, :, np.newaxis] @ x[:, :, np.newaxis, :]  # (N, L, 4, 4)
     copair_mask = np.triu(np.ones(x.shape[2]), k=1).astype(np.bool_)
@@ -349,7 +500,11 @@ def calculate_copair_composition(x: np.ndarray) -> float | np.ndarray:
           composition motifs for your particular setting, but you may want to start with a
           threshold of > 0.41.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _copair_composition(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _copair_composition(x: np.ndarray) -> np.ndarray:
+    """calculate_copair_composition() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     # Calculate copair
     N, L, K = x.shape
     num_copairs = K * (K - 1) // 2  # Number of unique copairs for K bases
@@ -387,7 +542,11 @@ def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
           identifying these high entropy motifs for your particular setting, but you may
           want to start with a threshold of > 0.42.
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _dinucleotide_entropy(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _dinucleotide_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_dinucleotide_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     # Calculate dinucleotide
     L = x.shape[1]
     even_idxs = np.arange(0, L, 2)
@@ -445,7 +604,11 @@ def calculate_dinucleotide_alternating_composition(x: np.ndarray) -> float | np.
           be a little looser with this filter and a little stricter with
           calculate_dinucleotide_score().
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _dinucleotide_alternating_composition(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _dinucleotide_alternating_composition(x: np.ndarray) -> np.ndarray:
+    """calculate_dinucleotide_alternating_composition() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     # Calculate dinucleotide
     L = x.shape[1]
     even_idxs = np.arange(0, L, 2)
@@ -494,7 +657,11 @@ def calculate_dinucleotide_score(x: np.ndarray) -> float | np.ndarray:
           patterns. You should be a little stricter with this filter and can be a
           little looser with calculate_dinucleotide_alternating_composition().
     """
-    x = utils_motif.abs_ic_scale_normalize(x)  # Prerequisite for filter calculations
+    return _dinucleotide_score(utils_motif.abs_ic_scale_normalize(x))  # Prerequisite for filter calculations
+
+
+def _dinucleotide_score(x: np.ndarray) -> np.ndarray:
+    """calculate_dinucleotide_score() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     # Calculate dinucleotide
     x_0 = x[:, :-1, :]  # (N, L-1, 4)
     x_1 = x[:, 1:, :]  # (N, L-1, 4)

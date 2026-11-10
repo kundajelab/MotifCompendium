@@ -688,7 +688,11 @@ def motif_to_df(motifs: np.ndarray) -> pd.DataFrame:
 
 @single_or_many_motifs
 def motif_to_string(
-    motifs: np.ndarray, *, specificity: float = 0.7, importance: float = 1 / 30
+    motifs: np.ndarray,
+    *,
+    specificity: float = 0.7,
+    importance: float = 1 / 30,
+    ic_scale: bool = True,
 ) -> str | list[str]:
     """Transforms motifs into ATCG strings.
 
@@ -705,6 +709,11 @@ def motif_to_string(
           included in the string.
         importance: The minimum level of importance a position must have to be included
           in the string.
+        ic_scale: If True (the default), the motifs are made non-negative, IC-scaled and
+          L1-normalized first. If False, next_version's computation: the motifs are only
+          made non-negative, a position is included if its importance is at least
+          importance times the motif's total (or within floating-point tolerance of it),
+          and a motif without any included position gives (None, None).
 
     Returns:
         A string or list of strings representing the motifs.
@@ -714,8 +723,8 @@ def motif_to_string(
         raise ValueError("specificity must be a number in (0.5, 1].")
     if not (isinstance(importance, (int, float)) and 0 <= importance <= 1):
         raise ValueError("importance must be a number in [0, 1].")
-    # Non-negative + L1-normalized + IC-scaled
-    motifs = abs_ic_scale_normalize(motifs)
+    # Non-negative + L1-normalized + IC-scaled (or only non-negative)
+    motifs = abs_ic_scale_normalize(motifs) if ic_scale else np.abs(motifs)
     # Turns to 1s and 0s
     per_position_totals = np.sum(motifs, axis=2, keepdims=True)
     meets_specificity = (
@@ -727,7 +736,15 @@ def motif_to_string(
         )
         >= specificity
     )
-    meets_importance = per_position_totals >= importance
+    if ic_scale:
+        meets_importance = per_position_totals >= importance
+    else:  # Relative to the motif's total, as trim_motif(); isclose for exactly 1/L
+        importance_threshold = importance * np.sum(
+            per_position_totals, axis=1, keepdims=True
+        )
+        meets_importance = (per_position_totals >= importance_threshold) | np.isclose(
+            per_position_totals, importance_threshold
+        )
     motif_to_str = meets_specificity * meets_importance
     assert (
         np.sum(motif_to_str, axis=2) <= 1
@@ -737,6 +754,9 @@ def motif_to_string(
     base_map = np.array(["A", "C", "G", "T"])
     for m in motif_to_str:
         m_valid = np.sum(m, axis=1) > 0
+        if not ic_scale and not np.any(m_valid):
+            str_revstr.append((None, None))
+            continue
         min_index = np.argmax(m_valid)
         max_index = m_valid.shape[0] - np.argmax(m_valid[::-1])
         motif_str_list, motif_revstr_list = [], []

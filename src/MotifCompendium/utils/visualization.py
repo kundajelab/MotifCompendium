@@ -60,7 +60,12 @@ def motif_collection_html(
 
 
 def table_html(
-    table: pd.DataFrame, image_column: list[bool], html_out: str, editable: bool
+    table: pd.DataFrame,
+    image_column: list[bool],
+    html_out: str,
+    editable: bool,
+    *,
+    column_desc_dict: dict[str, str] | None = None,
 ) -> None:
     """Creates an HTML file displaying the values in a pd.DataFrame.
 
@@ -75,6 +80,8 @@ def table_html(
           that the corresponding column contain values that will be displayed as text.
         html_out: The path to save he html file.
         editable: A boolean of whether or not the text values in the table can be edited.
+        column_desc_dict: A dictionary from column name to a description, shown as the
+          tooltip of that column's header.
     """
     # Check inputs
     if not isinstance(table, pd.DataFrame):
@@ -108,7 +115,11 @@ def table_html(
     template = env.get_template("table_template.html")
     # Render HTML with data
     rendered_html = template.render(
-        columns=columns, rows=rows, image_column=image_column, editable=editable
+        columns=columns,
+        rows=rows,
+        image_column=image_column,
+        editable=editable,
+        col_desc=column_desc_dict or {},
     )
     # Write HTML to file
     with open(html_out, "w") as f:

@@ -236,9 +236,9 @@
             <tr>
                 {% for col in columns %}
                     {% if image_column[loop.index0] %}
-                        <th>{{ col }}</th>
+                        <th{% if col in col_desc %} title="{{ col_desc[col] }}"{% endif %}>{{ col }}</th>
                     {% else %}
-                        <th>
+                        <th{% if col in col_desc %} title="{{ col_desc[col] }}"{% endif %}>
                             {{ col }}
                             <br></br>
                             <button class="sort-button" onclick="sortTable({{ loop.index0 }}, true)">&uarr;</button>

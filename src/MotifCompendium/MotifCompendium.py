@@ -321,6 +321,9 @@ def build_from_modisco(
     normalize_over_seqlets: bool = False,
     modisco_region_width: int = 400,
     safe: bool = True,
+    score_type: str = "contrib_scores",
+    summit_distance: str = "mean",
+    match_seqlet_dtype: bool = False,
 ) -> MotifCompendium:
     """Builds a MotifCompendium object from a set of Modisco outputs.
 
@@ -340,13 +343,27 @@ def build_from_modisco(
           needs to be specified if using a non-standard region width.
         safe: Whether or not to construct the MotifCompendium safely. Safe building
           validates object integrity but may take significantly longer for large objects.
+        score_type: The Modisco track to build motifs from: "contrib_scores" (default),
+          "hypothetical_contribs", or "sequence".
+        summit_distance: "mean" (the default) or "median": how the avgdist_summit column
+          summarizes the distances of a motif's peak from the region centers over its
+          seqlets (next_version: the median, in a column named avg_dist_from_summit).
+        match_seqlet_dtype: If True, motifs are cast to the dtype of their seqlets' mean
+          (float32 for float32 seqlets), as next_version does. See
+          utils.loader.load_modiscos().
 
     Returns:
         A MotifCompendium object containing all motifs in all Modisco objects.
     """
     # Load from Modisco
     motifs, metadata = utils_loader.load_modiscos(
-        modisco_dict, load_subpatterns=load_subpatterns, normalize_over_seqlets=normalize_over_seqlets, modisco_region_width=modisco_region_width
+        modisco_dict,
+        load_subpatterns=load_subpatterns,
+        normalize_over_seqlets=normalize_over_seqlets,
+        modisco_region_width=modisco_region_width,
+        score_type=score_type,
+        summit_distance=summit_distance,
+        match_seqlet_dtype=match_seqlet_dtype,
     )
     # Construct object
     return build(
@@ -360,6 +377,9 @@ def build_from_pfm(
     pfm_dict: dict[str, str],
     *,
     safe: bool = True,
+    prefix_names: bool = False,
+    add_posneg: bool = False,
+    file_col: str = "file",
 ) -> MotifCompendium:
     """Builds a MotifCompendium object from a set of PFM files.
 
@@ -370,11 +390,29 @@ def build_from_pfm(
           must be in the PFM or MEME file format.
         safe: Whether or not to construct the MotifCompendium safely. Safe building
           validates object integrity but may take significantly longer for large objects.
+        prefix_names: Whether to prefix each motif name with its motif set name, as
+          "{set name}-{motif name}" (as next_version names them).
+        add_posneg: Whether to add a "posneg" column ("pos" or "neg", by the sign of the
+          motif's sum), after "name" (as next_version does).
+        file_col: The name of the column holding each motif's set name. next_version
+          calls it "source".
 
     Returns:
         A MotifCompendium object containing all motifs in all PFM files.
     """
     motifs, metadata = utils_loader.load_pfms(pfm_dict)
+    if prefix_names:
+        metadata["name"] = [f"{f}-{n}" for f, n in zip(metadata["file"], metadata["name"])]
+    if add_posneg:
+        metadata.insert(
+            metadata.columns.get_loc("name") + 1,
+            "posneg",
+            utils_motif.motif_posneg_sum(motifs),
+        )
+    if file_col != "file":
+        if not isinstance(file_col, str) or file_col in metadata.columns:
+            raise ValueError(f"file_col must be a new column name; got {file_col!r}")
+        metadata = metadata.rename(columns={"file": file_col})
     # Construct object
     return build(
         motifs,
@@ -388,6 +426,7 @@ def combine(
     compendium_names: list[str] | None = None,
     *,
     safe: bool = True,
+    source_col: str | None = "source_compendium",
 ) -> MotifCompendium:
     """Combines multiple MotifCompendium objects into one MotifCompendium.
 
@@ -405,14 +444,18 @@ def combine(
           names.
         safe: Whether or not to construct the MotifCompendium safely. Safe building
           validates object integrity but may take significantly longer for large objects.
+        source_col: The name of the metadata column that records which MotifCompendium
+          each motif came from (compendium_names, or generic names). If None, no such
+          column is added (as next_version does when compendium_names is not given),
+          and compendium_names must be None.
 
     Returns:
         A MotifCompendium object containing all motifs from all individual
           MotifCompendium.
 
     Note:
-        The 'source_compendium' column may not exist in any of the MotifCompendium
-          objects passed into this function.
+        The source_col column ('source_compendium' by default) may not exist in any of
+          the MotifCompendium objects passed into this function.
     """
     # Check inputs
     if not (
@@ -422,6 +465,10 @@ def combine(
         raise TypeError("The input must be a list of MotifCompendium objects.")
     if len(compendiums) == 0:
         raise ValueError("The input list must contain at least one MotifCompendium.")
+    if source_col is None and compendium_names is not None:
+        raise ValueError("compendium_names are saved in source_col, which is None.")
+    if not (source_col is None or isinstance(source_col, str)):
+        raise TypeError("source_col must be a string or None.")
     if compendium_names is not None:
         if not (
             isinstance(compendium_names, list)
@@ -447,10 +494,10 @@ def combine(
             "Each MotifCompendium must have the same saved images."
             + "\n(Check mc.images() for each MotifCompendium.)"
         )
-    # MotifCompendium cannot already have a "source_compendium" column
-    if "source_compendium" in metadata_columns:
+    # MotifCompendium cannot already have the source_col column
+    if source_col is not None and source_col in metadata_columns:
         raise KeyError(
-            "The 'source_compendium' column may not already exist in the source MotifCompendium."
+            f"The '{source_col}' column may not already exist in the source MotifCompendium."
         )
     # Prepare motifs
     motif_lengths = [mc.motifs.shape[1] for mc in compendiums]
@@ -500,10 +547,11 @@ def combine(
     motifs = np.concatenate(motifs_list, axis=0)
     # Metadata
     metadata = pd.concat([mc.metadata for mc in compendiums], ignore_index=True)
-    source_compendium = []
-    for i, mc in enumerate(compendiums):
-        source_compendium.extend([compendium_names[i]] * len(mc))
-    metadata["source_compendium"] = source_compendium
+    if source_col is not None:
+        source_compendium = []
+        for i, mc in enumerate(compendiums):
+            source_compendium.extend([compendium_names[i]] * len(mc))
+        metadata[source_col] = source_compendium
     # Images
     _images = pd.DataFrame(index=metadata.index)
     for images in compendiums[0].images():
@@ -1304,6 +1352,7 @@ class MotifCompendium:
         weight_col: str | None = None,
         algorithm_kwargs: dict | list[dict] | None = None,
         largest_clusters_first: bool = True,
+        cluster_on_reference: str = "first",
         **kwargs,
     ) -> None:
         """Cluster motifs in the MotifCompendium based on similarity.
@@ -1352,6 +1401,9 @@ class MotifCompendium:
             largest_clusters_first: Whether or not the first clusters (0, 1, 2, ...)
               should be the largest clusters. If True, cluster 0 will be the largest
               cluster. If False, the cluster order will not relate to cluster size.
+            cluster_on_reference: The reference passed to cluster_averages() when
+              averaging the cluster_on (or cluster_within_on) clusters: "first" (the
+              default) or "medoid" (next_version's averages). See cluster_averages().
             algorithm_kwargs: Additional named arguments per clustering algorithm step.
               If a list is provided, each dictionary is used for the corresponding
               algorithm in the algorithm list. If a dictionary is keyed by algorithm
@@ -1381,6 +1433,8 @@ class MotifCompendium:
             raise ValueError(
                 "similarity_threshold must be a float or int between [0, 1]."
             )
+        if cluster_on_reference not in ("first", "medoid"):
+            raise ValueError('cluster_on_reference must be "first" or "medoid".')
         if not isinstance(algorithm, (list, str)):
             raise TypeError("algorithm must be a string or a list of strings.")
         if isinstance(algorithm, str):
@@ -1510,6 +1564,7 @@ class MotifCompendium:
                 clustering=cluster_on,
                 aggregations=weight_col_aggregations,
                 weight_col=weight_col,
+                reference=cluster_on_reference,
             )
             # Cluster
             mc_average.metadata["cluster"] = run_clustering(mc_average, None)
@@ -1556,6 +1611,7 @@ class MotifCompendium:
                     clustering=cluster_on,
                     aggregations=weight_col_aggregations,
                     weight_col=weight_col,
+                    reference=cluster_on_reference,
                 )
                 # Cluster
                 c_mc_average.metadata["cluster"] = run_clustering(c_mc_average, None)
@@ -2168,6 +2224,7 @@ class MotifCompendium:
         editable=False,
         *,
         logo_plotting_kws: dict = {"ic_scale": True, "trim": False},
+        column_desc_dict: dict[str, str] | None = None,
     ) -> None:
         """Creates an HTML file summarizing all motifs and metadata about them.
 
@@ -2187,12 +2244,19 @@ class MotifCompendium:
               .add_logos() method that specify how motifs should be plotted. This will
               only be used if `logo (fwd)` and `logo (rev)` are not already in the saved
               images. Please refer to the .add_logos() method for more details.
+            column_desc_dict: A dictionary from column name to a description, shown as
+              the tooltip of that column's header. Columns without one get no tooltip.
 
         Note:
             It is highly suggested that this function just be run on a MotifCompendium
               of motif clusters. Consider doing
               mc.cluster_averages(cluster).summary_table_html(html_out, summary_cols).
         """
+        if column_desc_dict is not None and not (
+            isinstance(column_desc_dict, dict)
+            and all(isinstance(v, str) for v in column_desc_dict.values())
+        ):
+            raise TypeError("column_desc_dict must be a dict from column name to str.")
         # Check columns
         all_columns = self.metadata.columns.tolist() + self._images.columns.tolist()
         if columns is None:
@@ -2234,7 +2298,9 @@ class MotifCompendium:
                     f"{c} must be a column in metadata or a generated image."
                 )
         table_df = pd.concat(table_columns, axis=1)
-        utils_visualization.table_html(table_df, image_column, html_out, editable)
+        utils_visualization.table_html(
+            table_df, image_column, html_out, editable, column_desc_dict=column_desc_dict
+        )
 
     def update_from_summary_table(self, html_loc: str) -> None:
         """Updates object based on edited HTML summary table.
@@ -2491,6 +2557,7 @@ class MotifCompendium:
         *,
         specificity: float = 0.7,
         importance: float | bool = 1 / 30,
+        ic_scale: bool = True,
     ) -> None:
         """Adds a column to the metadata that is a string representation of each motif.
 
@@ -2503,12 +2570,17 @@ class MotifCompendium:
               be included in the string.
             importance: The minimum level of importance a position must have to be
               included in the string. If True, 1 / L for motifs of length L.
+            ic_scale: Whether the motifs are IC-scaled first. If False, next_version's
+              motif strings (see utils.motif.motif_to_string()).
         """
         unsigned_motifs = np.abs(self.motifs)
         if importance is True:
             importance = 1 / unsigned_motifs.shape[1]
         motif_str_revstrs = utils_motif.motif_to_string(
-            unsigned_motifs, specificity=specificity, importance=importance
+            unsigned_motifs,
+            specificity=specificity,
+            importance=importance,
+            ic_scale=ic_scale,
         )
         self.metadata[name] = [f"{x[0]}<br/>{x[1]}" for x in motif_str_revstrs]
 
