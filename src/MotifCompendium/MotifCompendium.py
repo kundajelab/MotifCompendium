@@ -122,67 +122,136 @@ def load(file_loc: str, *, safe: bool = True) -> MotifCompendium:
         The corresponding MotifCompendium object.
 
     Note:
-        Old objects may be incompatable with the newest version of the load function.
+        Files saved by earlier versions of MotifCompendium are handed to load_old() (with a
+        FutureWarning); save them again to update them.
     """
     if not os.path.exists(file_loc):
         raise FileNotFoundError(f"File {file_loc} does not exist.")
+    generation = _file_generation(file_loc)
+    if generation != "current":
+        warnings.warn(
+            f"{file_loc} was saved by an earlier version of MotifCompendium ({generation});"
+            " loading it with load_old(). Save it again to update the file.",
+            FutureWarning,
+        )
+        return load_old(file_loc, safe=safe)
+    try:
+        with h5py.File(file_loc, "r") as f:
+            motifs = f["motifs"][()]
+            similarity = f["similarity"][()]
+            alignment_rc = f["alignment_rc"][()]
+            alignment_h = f["alignment_h"][()]
+        metadata = pd.read_hdf(file_loc, key="metadata")
+        _images = pd.read_hdf(file_loc, key="_images")
+    except Exception as e:
+        raise ValueError(f"File does not specify a valid MotifCompendium: {e}") from e
+    return MotifCompendium(
+        motifs, similarity, alignment_rc, alignment_h, metadata, _images, safe
+    )
+
+
+def _file_generation(file_loc: str) -> str:
+    """The MotifCompendium file layout of file_loc: "current" (objectspec 1),
+    "V1.0.9 to next_version" ("__images"), "V1.0.0-V1.0.8" ("__images", 8-channel motifs)
+    or "before V1.0" (no image group: images as LOGOIMAGEDATA__ metadata columns). Raises
+    ValueError for a newer objectspec or a file that is not a MotifCompendium."""
     try:
         with h5py.File(file_loc, "r") as f:
             if "objectspec" in f.attrs:
                 objectspec = f.attrs["objectspec"]
                 if objectspec == "1":
-                    try:
-                        motifs = f["motifs"][()]
-                        similarity = f["similarity"][()]
-                        alignment_rc = f["alignment_rc"][()]
-                        alignment_h = f["alignment_h"][()]
-                        metadata = pd.read_hdf(file_loc, key="metadata")
-                        _images = pd.read_hdf(file_loc, key="_images")
-                    except:
-                        raise ValueError(
-                            f"File does not specify a valid MotifCompendium."
-                        )
-                    return MotifCompendium(
-                        motifs,
-                        similarity,
-                        alignment_rc,
-                        alignment_h,
-                        metadata,
-                        _images,
-                        safe,
-                    )
-                else:
-                    raise ValueError(f"File does not specify a MotifCompendium.")
-            else:
-                warnings.warn(
-                    f"{file_loc} is an out of date file. Attempting backup load.",
-                    FutureWarning,
+                    return "current"
+                raise ValueError(
+                    f"{file_loc} was saved by a newer MotifCompendium (objectspec "
+                    f"{objectspec}); load it with that version."
                 )
-                try:
-                    motifs = f["motifs"][()]
-                    if motifs.shape[2] == 8:
-                        motifs = _motif_8_to_4_signed(motifs)
-                    similarity = f["similarity"][()]
-                    alignment_rc = f["alignment_rc"][()]
-                    alignment_h = f["alignment_h"][()]
-                    metadata = pd.read_hdf(file_loc, key="metadata")
-                    _images = pd.read_hdf(
-                        file_loc, key="__images"
-                    )  # old variable used to be double underscore
-                except:
-                    raise ValueError(f"Failed backup load. Manual load needed.")
-                return MotifCompendium(
-                    motifs,
-                    similarity,
-                    alignment_rc,
-                    alignment_h,
-                    metadata,
-                    _images,
-                    safe,
-                )
-    except Exception as e:
-        raise ValueError(f"Failed to load file {file_loc}: {e}.")
+            if "motifs" not in f or "metadata" not in f:
+                raise ValueError(f"{file_loc} does not specify a MotifCompendium.")
+            channels = f["motifs"].shape[-1]
+            has_images = "__images" in f
+    except OSError as e:
+        raise ValueError(f"{file_loc} does not specify a MotifCompendium: {e}") from e
+    if not has_images:
+        return "before V1.0"
+    return "V1.0.0-V1.0.8" if channels == 8 else "V1.0.9 to next_version"
 
+
+def load_old(
+    file_loc: str, *, safe: bool = True, recompute_similarity: bool | None = None
+) -> MotifCompendium:
+    """Loads a MotifCompendium object saved by an earlier version of MotifCompendium.
+
+    The file's layout decides how it is read:
+
+    - Before V1.0 (no image group; images saved as ``LOGOIMAGEDATA__`` metadata columns,
+      and ``alignment_fr`` rather than ``alignment_rc``): the images are taken from the
+      metadata, and the similarity and alignments are recomputed from the motifs with the
+      current compute options (see set_compute_options()).
+    - V1.0.0 to V1.0.8 (8-channel motifs: each base's positive and negative parts): the
+      motifs are converted to signed 4-channel motifs; the saved similarity and alignments
+      are kept.
+    - V1.0.9 to next_version (images under ``__images``): read as saved.
+    - The current layout (objectspec 1) is read as load() reads it.
+
+    Saving the returned object writes the current layout.
+
+    Args:
+        file_loc: The path to the MotifCompendium file.
+        safe: Whether or not to construct the MotifCompendium safely (validates object
+          integrity, but may take significantly longer for large objects).
+        recompute_similarity: Whether to recompute the similarity and alignments from the
+          motifs. If None (default), they are recomputed only when the file has none to
+          keep (files from before V1.0). Saved similarities keep the settings they were
+          computed with (e.g. ic_scaled_similarity); recomputed ones use the current ones.
+
+    Returns:
+        The corresponding MotifCompendium object.
+    """
+    if not os.path.exists(file_loc):
+        raise FileNotFoundError(f"File {file_loc} does not exist.")
+    generation = _file_generation(file_loc)
+    if generation == "current" and not recompute_similarity:
+        return load(file_loc, safe=safe)
+    images_key = {"current": "_images", "before V1.0": None}.get(generation, "__images")
+    try:
+        with h5py.File(file_loc, "r") as f:
+            motifs = f["motifs"][()]
+            saved = all(k in f for k in ("similarity", "alignment_rc", "alignment_h"))
+            if saved:
+                similarity = f["similarity"][()]
+                alignment_rc = f["alignment_rc"][()]
+                alignment_h = f["alignment_h"][()]
+        metadata = pd.read_hdf(file_loc, key="metadata")
+        if images_key is None:
+            _images = pd.DataFrame(index=metadata.index)
+        else:
+            _images = pd.read_hdf(file_loc, key=images_key)
+    except Exception as e:
+        raise ValueError(f"File does not specify a MotifCompendium: {e}") from e
+    if not (motifs.ndim == 3 and motifs.shape[2] in (4, 8)):
+        raise ValueError(f"Motifs must be (N, L, 4) or (N, L, 8); got {motifs.shape}.")
+    if motifs.shape[2] == 8:  # (A+, A-, C+, C-, G-, G+, T-, T+): every saved generation
+        motifs = _motif_8_to_4_signed(motifs)
+    # Images saved as metadata columns (before V1.0)
+    image_columns = [c for c in metadata.columns if str(c).startswith("LOGOIMAGEDATA__")]
+    for image_column in image_columns:
+        _images[image_column.split("LOGOIMAGEDATA__", 1)[1]] = metadata[image_column]
+    metadata = metadata.drop(columns=image_columns)
+    if recompute_similarity is None:
+        recompute_similarity = generation == "before V1.0" or not saved
+    if recompute_similarity:
+        similarity, alignment_rc, alignment_h = utils_similarity.compute_similarities(
+            [motifs], [(0, 0)]
+        )[0]
+        np.fill_diagonal(similarity, 1)  # Sometimes diagonal is 0.999... but should be 1
+        similarity = (similarity + similarity.T) / 2  # Ensure symmetric
+    elif not saved:
+        raise ValueError(
+            f"{file_loc} has no saved similarity and alignments: use recompute_similarity=True."
+        )
+    return MotifCompendium(
+        motifs, similarity, alignment_rc, alignment_h, metadata, _images, safe
+    )
 
 def inspect(file_loc: str) -> pd.DataFrame:
     """Inspects a MotifCompendium object from file and returns its metadata.
@@ -196,82 +265,47 @@ def inspect(file_loc: str) -> pd.DataFrame:
     Note:
         This function does not ever explicitly load the full object into memory.
 
-        Files saved before objectspec 1 (with their images under "__images") can also
-        be inspected.
+        Files saved by earlier versions of MotifCompendium (see load_old()) can also be
+        inspected.
     """
     if not os.path.exists(file_loc):
         raise FileNotFoundError(f"File {file_loc} does not exist.")
+    generation = _file_generation(file_loc)
     try:
         with h5py.File(file_loc, "r") as f:
             motifs_shape = f["motifs"].shape  # Shape only: the motifs are not read
-            images_key = "_images" if "_images" in f else "__images"  # Old files: "__images"
         metadata = pd.read_hdf(file_loc, key="metadata")
-        _images = pd.read_hdf(file_loc, key=images_key)
-    except:
-        raise ValueError("File does not specify a MotifCompendium.")
+        if generation == "before V1.0":  # Images as LOGOIMAGEDATA__ metadata columns
+            image_columns = [c for c in metadata.columns if str(c).startswith("LOGOIMAGEDATA__")]
+            image_names = [c.split("LOGOIMAGEDATA__", 1)[1] for c in image_columns]
+            metadata = metadata.drop(columns=image_columns)
+        else:
+            images_key = "_images" if generation == "current" else "__images"
+            image_names = list(pd.read_hdf(file_loc, key=images_key).columns)
+    except Exception as e:
+        raise ValueError(f"File does not specify a MotifCompendium: {e}") from e
     print(
         f"MotifCompendium with {len(metadata)} motifs."
+        + ("" if generation == "current" else f" (saved by MotifCompendium {generation})")
         + f"\n--- Motifs = {motifs_shape} ---\n"
         + f"\n--- Metadata ---\n{metadata}"
-        + f"\n--- Images ---\n{list(_images.columns)}"
+        + f"\n--- Images ---\n{image_names}"
     )
     return metadata
 
 
 def load_old_compendium(file_loc: str) -> MotifCompendium:
-    """Loads a MotifCompendium object saved before the 1.0 release.
+    """Loads an old MotifCompendium object from file, recomputing its similarity.
 
-    Reads the motifs and metadata, recomputes similarity and alignments, and moves the
-    image columns of the metadata (prefixed ``LOGOIMAGEDATA__``) into saved images.
+    Same as ``load_old(file_loc, safe=True, recompute_similarity=True)``; see load_old().
 
     Args:
         file_loc: The path to the out of date MotifCompendium file.
 
     Returns:
         A MotifCompendium object that is up to date.
-
-    Note:
-        Assumes the file is an h5py file with a 'motifs' dataset and a DataFrame called
-        'metadata'. 8-channel motifs are converted to signed 4-channel motifs.
-
-        For files saved since the 1.0 release, use load().
-
-        Objects will forcibly be loaded safely.
     """
-    if not os.path.exists(file_loc):
-        raise FileNotFoundError(f"File {file_loc} does not exist.")
-    try:
-        with h5py.File(file_loc, "r") as f:
-            motifs = f["motifs"][()]
-        metadata = pd.read_hdf(file_loc, key="metadata")
-    except:
-        raise ValueError("File does not specify a MotifCompendium.")
-    if motifs.ndim == 3 and motifs.shape[2] == 8:
-        motifs = _motif_8_to_4_signed(motifs)
-    # Recompute similarity on motifs
-    similarity, alignment_rc, alignment_h = utils_similarity.compute_similarities(
-        [motifs], [(0, 0)]
-    )[0]
-    np.fill_diagonal(similarity, 1)  # Sometimes diagonal is 0.999... but should be 1
-    similarity = (similarity + similarity.T) / 2  # Ensure symmetric
-    # Split metadata into images if needed
-    metadata_columns = list(metadata.columns)
-    image_columns = [x for x in metadata_columns if x.startswith("LOGOIMAGEDATA__")]
-    nonimage_columns = [x for x in metadata_columns if x not in image_columns]
-    metadata_nonimage = metadata[nonimage_columns].copy()
-    _images = pd.DataFrame(index=metadata.index)
-    for image_column in image_columns:
-        _images[image_column.split("LOGOIMAGEDATA__")[1]] = metadata[image_column]
-    return MotifCompendium(
-        motifs,
-        similarity,
-        alignment_rc,
-        alignment_h,
-        metadata_nonimage,
-        _images,
-        safe=True,
-    )
-
+    return load_old(file_loc, safe=True, recompute_similarity=True)
 
 def build(
     motifs: np.ndarray,
