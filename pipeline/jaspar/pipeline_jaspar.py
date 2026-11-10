@@ -1008,8 +1008,8 @@ if __name__ == "__main__":
             missing_encids.extend(encid)
 
     logging.info(f"TFs without JASPAR motif: {missing_TF}")
-    logging.info(f"TF families without JASPAR motifs: {set(missing_family)}")
-    logging.info(f"ENCID without JASPAR motif: {set(missing_encids)}")
+    logging.info(f"TF families without JASPAR motifs: {sorted(set(missing_family))}")
+    logging.info(f"ENCID without JASPAR motif: {sorted(set(missing_encids))}")
 
     # Apply updates: Metadata, Images
     mc_metadata_updates_df = pd.concat(mc_metadata_updates)
@@ -1043,11 +1043,10 @@ if __name__ == "__main__":
 
     # ## In vitro: Motifs
     # Match metadata columns
-    metadata_cols = mc_ref_invitro.columns()
-    for ref_mc in [mc_jaspar, mc_ref_invitro]:
-        for metadata_col in metadata_cols:
-            if metadata_col not in ref_mc.columns():
-                metadata_cols.remove(metadata_col)
+    metadata_cols = [
+        metadata_col for metadata_col in mc_ref_invitro.columns()
+        if all(metadata_col in ref_mc.columns() for ref_mc in [mc_jaspar, mc_ref_invitro])
+    ]
 
     for ref_mc in [mc_jaspar, mc_ref_invitro]:
         ref_mc.metadata = ref_mc.metadata[metadata_cols]
@@ -1110,7 +1109,7 @@ if __name__ == "__main__":
             continue
 
     logging.info(f"TFs with missing known invitro motif: {missing_TF}")
-    logging.info(f"TF families with missing known invitro motifs: {set(missing_family)}")
+    logging.info(f"TF families with missing known invitro motifs: {sorted(set(missing_family))}")
 
     # Apply updates: Metadata, Images
     mc_filtered_metadata_updates_df = pd.concat(mc_filtered_metadata_updates)
@@ -1480,8 +1479,8 @@ if __name__ == "__main__":
 
     # ## All: Clusters
     # Update: Metadata, Images
-    mc_cluster_metadata_cols = set(mc_cluster_invitro.columns() + mc_cluster_noninvitro.columns())
-    mc_cluster_image_cols = set(mc_cluster_invitro.images() + mc_cluster_noninvitro.images())
+    mc_cluster_metadata_cols = list(dict.fromkeys(mc_cluster_invitro.columns() + mc_cluster_noninvitro.columns()))
+    mc_cluster_image_cols = list(dict.fromkeys(mc_cluster_invitro.images() + mc_cluster_noninvitro.images()))
     for mc_cluster_i in [mc_cluster_invitro, mc_cluster_noninvitro]:
         for metadata_col in mc_cluster_metadata_cols:
             if metadata_col not in mc_cluster_i.columns():
