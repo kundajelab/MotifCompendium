@@ -10642,6 +10642,28 @@ def run_encode_combine(args):
     ## Derived clustering column names
     encodecluster_cluster_col = f"{ClusterArgs.cluster_algorithm_merge}_{ClusterArgs.cluster_sim_threshold_force}"
 
+    # Check input: the initial atlas metadata (--tf-init-metadata, --chrom-init-metadata), together, must
+    # have the columns aggregated after the ENCODE clustering. Checked here, before the long steps.
+    init_metadata_cols = set()
+    for init_metadata_path in (args.tf_init_metadata, args.chrom_init_metadata):
+        if not init_metadata_path.endswith((".csv", ".tsv")):
+            raise ValueError(f"Initial metadata must be a CSV or TSV file: {init_metadata_path}")
+        init_sep = "," if init_metadata_path.endswith(".csv") else "\t"
+        init_metadata_cols |= set(pd.read_csv(init_metadata_path, sep=init_sep, nrows=0).columns)
+    missing_init_metadata_cols = [
+        col for col in (
+            MetadataCols.id_col, MetadataCols.head_col, MetadataCols.biosample_col,
+            CellTypeCols.celltype_col, CellTypeCols.organ_col, CellTypeCols.slim_cell_col,
+            CellTypeCols.slim_organ_col, CellTypeCols.slim_dev_col, CellTypeCols.slim_system_col, "finemo",
+        )
+        if col not in init_metadata_cols
+    ]
+    if missing_init_metadata_cols:
+        raise ValueError(
+            "Initial atlas metadata (--tf-init-metadata, --chrom-init-metadata) is missing required "
+            "columns (in neither file): " + ", ".join(missing_init_metadata_cols)
+        )
+
     ## HTML column descriptions
     html_column_desc_df = pd.read_csv(args.column_desc_tsv, sep="\t", header=0)
     html_column_desc_dict = html_column_desc_df.set_index('column_name')['column_desc'].to_dict()
