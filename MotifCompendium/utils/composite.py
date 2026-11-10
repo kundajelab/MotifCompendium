@@ -53,7 +53,6 @@ def run_modified_bellman_ford_composite(
     match_pos_penalty=0.0,
     subunit_groups=None,
     exact_profile=False,
-    batched_similarity=False,
 ):
     '''
     Aligns a composite of subunit motifs of any lengths against a motif: each subunit is trimmed
@@ -156,13 +155,6 @@ def run_modified_bellman_ford_composite(
             match_count_penalty * N), or, while no smaller N reaches target_similarity, reaching it.
             The alignment returned is the same; mbf_profile[N] is then exact where it clears that bar,
             and a lower bound (the best alignment found) where it does not - bool
-        batched_similarity: Compute the candidates' window similarities in one product (every
-            candidate zero-padded to the longest, against every window of that length; window
-            energies from cumulative sums) rather than one GPU call per trimmed length: faster on the
-            GPU, the more so the more distinct trimmed lengths. It changes the summation order, so
-            similarities and scores differ by about 1e-16, and where two alignments tie exactly (e.g.
-            a fully masked extra subunit with collapse="none"), the number of matches chosen can flip
-            (1 to 2 of 399 random cases). If False (the default), the per-length computation - bool
 
     Returns:
         mbf_score: Score of the optimal alignment (cosine), minus match_count_penalty * N - float
@@ -246,29 +238,18 @@ def run_modified_bellman_ford_composite(
     num_starts = len(target_norm)
 
     ## Similarities and projections, by candidate and start (padded positions)
-    if batched_similarity:  # Every candidate, zero-padded to the longest (J_c), against every window of that length
-        J_c = int(cand_len.max())
-        target_sim = target_norm if label_unsigned else utils_motif.motif_4_to_8(target_norm)  # Signed: 8 channels
-        windows_sim = _unroll_motif(np.pad(target_sim, ((0, J_c - 1), (0, 0))), J_c, np)  # (L+2M-2, J_c, D'): Window l
-        dots = (_padded_candidates(candidates) @ cp.asarray(windows_sim.reshape(num_starts, -1)).T).get()  # (C, S)
-        cum = np.concatenate([[0.0], np.cumsum((target_norm * target_norm).sum(axis=1))])  # Energy before each position
-        win_end = np.arange(num_starts)[None, :] + cand_len[:, None]  # (C, S): End of each window
-        valid = win_end <= num_starts
-        energy = np.where(valid, cum[np.minimum(win_end, num_starts)] - cum[:num_starts][None, :], 0.0)
-        sim = np.where(valid & (energy > 0), dots / np.sqrt(np.where(energy > 0, energy, 1.0)), 0.0)  # Cosine
-        windows_sim_by_length = {m: windows_sim[:, :m] for m, _, _, _ in candidates.by_length}
-    else:  # One GPU call per trimmed length
-        sim = np.zeros((len(cand_motif), num_starts))
-        energy = np.zeros((len(cand_motif), num_starts))
-        valid = np.zeros((len(cand_motif), num_starts), dtype=bool)
-        windows_sim_by_length = {}
-        for m, cands, stack_m, stack_m_gpu in candidates.by_length:  # The candidates of length m, in the similarity space
-            windows = _unroll_motif(target_norm, m, np)  # (L+2M-1-m, m, D)
-            windows_sim = windows if label_unsigned else utils_motif.motif_4_to_8(windows)  # Signed: 8 channels
-            sim[cands, :len(windows)] = compute_aligned_similarity(stack_m_gpu, cp.asarray(windows_sim))
-            energy[cands, :len(windows)] = (windows * windows).sum(axis=(1, 2))[None, :]
-            valid[cands, :len(windows)] = True
-            windows_sim_by_length[m] = windows_sim
+    # One product: every candidate, zero-padded to the longest (J_c), against every window of that length;
+    #   each window's energy over a candidate's length from cumulative sums, then the cosine
+    J_c = int(cand_len.max())
+    target_sim = target_norm if label_unsigned else utils_motif.motif_4_to_8(target_norm)  # Signed: 8 channels
+    windows_sim = _unroll_motif(np.pad(target_sim, ((0, J_c - 1), (0, 0))), J_c, np)  # (L+2M-2, J_c, D'): Window l
+    dots = (_padded_candidates(candidates) @ cp.asarray(windows_sim.reshape(num_starts, -1)).T).get()  # (C, S)
+    cum = np.concatenate([[0.0], np.cumsum((target_norm * target_norm).sum(axis=1))])  # Energy before each position
+    win_end = np.arange(num_starts)[None, :] + cand_len[:, None]  # (C, S): End of each window
+    valid = win_end <= num_starts
+    energy = np.where(valid, cum[np.minimum(win_end, num_starts)] - cum[:num_starts][None, :], 0.0)
+    sim = np.where(valid & (energy > 0), dots / np.sqrt(np.where(energy > 0, energy, 1.0)), 0.0)  # Cosine
+    windows_sim_by_length = {m: windows_sim[:, :m] for m, _, _ in candidates.by_length}
     matchable = valid & (energy > 0) & (sim > sim_threshold)  # Not a window of padding only (sim 0)
     pairs_c, pairs_l = np.nonzero(matchable)  # (K,), (K,): The matchable placements
     proj = np.sqrt(energy[pairs_c, pairs_l]) * np.maximum(sim[pairs_c, pairs_l], 0.0)  # (K,): b = |w| * cosine
@@ -283,7 +264,7 @@ def run_modified_bellman_ford_composite(
         cost = np.zeros((len(proj), len(covered)))
         if masked:
             prefix = np.zeros((len(proj), len(covered)))  # (K, max(cand_len)+1): Running <motif, candidate>, by position
-            for m, cands, stack_m, _ in candidates.by_length:  # In the similarity space
+            for m, cands, stack_m in candidates.by_length:  # In the similarity space
                 sel = np.flatnonzero(cand_len[pairs_c] == m)
                 if len(sel):
                     per_position = np.einsum("kxd,kxd->kx", stack_m[np.searchsorted(cands, pairs_c[sel])],
@@ -431,8 +412,8 @@ def _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label
                 candidate - np.array (C,) of int
             cand_motif: Each candidate, unit norm - list of np.array (M_c, D)
             unit: Each candidate in the similarity space - list of np.array (M_c, D')
-            by_length: For each length m, (m, its candidates, their stack in the similarity space, on the GPU)
-                - list of (int, np.array (C_m,) of int, np.array (C_m, m, D'), cp.array (C_m, m, D'))
+            by_length: For each length m, (m, its candidates, their stack in the similarity space)
+                - list of (int, np.array (C_m,) of int, np.array (C_m, m, D'))
     '''
     stack = np.array(subunit_motif_stack)  # A copy: the cache holds views of it
     key = (hashlib.blake2b(np.ascontiguousarray(stack).tobytes(), digest_size=16).digest(), stack.shape, stack.dtype.str,
@@ -461,8 +442,8 @@ def _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label
         stack_m = np.stack([cand_motif[c] for c in cands])
         if not label_unsigned:  # 8 channels: Each base's positive and negative part apart
             stack_m = utils_motif.motif_4_to_8(stack_m)
-        by_length.append((int(m), cands, stack_m, cp.asarray(stack_m)))
-    for x in [cand_subunit, cand_rc, cand_len, *cand_motif, *unit] + [x for _, c, s_, _ in by_length for x in (c, s_)]:
+        by_length.append((int(m), cands, stack_m))
+    for x in [cand_subunit, cand_rc, cand_len, *cand_motif, *unit] + [x for _, c, s_ in by_length for x in (c, s_)]:
         x.flags.writeable = False
     out = SimpleNamespace(cand_subunit=cand_subunit, cand_rc=cand_rc, cand_len=cand_len, cand_motif=cand_motif,
                           unit=unit, by_length=by_length)
@@ -475,7 +456,7 @@ def _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label
 def _padded_candidates(candidates):
     '''
     The candidates of _subunit_candidates() in the similarity space, zero-padded to the longest and
-    flattened, on the GPU (batched_similarity): made once per cached stack, on first use.
+    flattened, on the GPU (for the one similarity product): made once per cached stack, on first use.
 
     Returns:
         padded - cp.array of shape (C, max(cand_len) * D')
