@@ -14,7 +14,9 @@ import numpy as np
 import pandas as pd
 
 import MotifCompendium
-import MotifCompendium.utils.analysis as utils_analysis
+import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.export as export
+import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
 
 import configs
@@ -174,7 +176,7 @@ def export_compendium_meme(
         )
         mc = mc[exportable]
 
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc,
         name_col=name_col,
         save_loc=save_loc, probabilities=False,
@@ -496,7 +498,7 @@ if __name__ == "__main__":
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 
@@ -715,7 +717,10 @@ if __name__ == "__main__":
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
+                    summit_distance="median",
+                    match_seqlet_dtype=True,
                 )
+                mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
                 if args.verbose:
                     logging.info(
                         f"Completed building MotifCompendium object:\n"
@@ -766,6 +771,9 @@ if __name__ == "__main__":
         mc = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
         if args.verbose:
             logging.info(
@@ -859,15 +867,17 @@ if __name__ == "__main__":
 
     # Calculate filter metrics
     mc[FilterArgs.filter_flag_col] = False
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc,
+        ic_scale=False,
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
     # Calculate filters: No scaling, trim zeros
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc,
+        ic_scale=False,
         metric_list=['posneg_inverted', 'truncated'],
         trim_importance=0,
     )
@@ -928,6 +938,9 @@ if __name__ == "__main__":
         mc_jaspar_core = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.jaspar_core))[0]: args.jaspar_core},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
     if args.jaspar_unvalid.endswith(".mc"):
         mc_jaspar_unvalid = MotifCompendium.load(args.jaspar_unvalid, safe=args.safe)
@@ -935,6 +948,9 @@ if __name__ == "__main__":
         mc_jaspar_unvalid = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.jaspar_unvalid))[0]: args.jaspar_unvalid},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
     if args.ref.endswith(".mc"):
         mc_ref = MotifCompendium.load(args.ref, safe=args.safe)
@@ -942,6 +958,9 @@ if __name__ == "__main__":
         mc_ref = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref))[0]: args.ref},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
     if args.ref_invitro.endswith(".mc"):
         mc_ref_invitro = MotifCompendium.load(args.ref_invitro, safe=args.safe)
@@ -949,6 +968,9 @@ if __name__ == "__main__":
         mc_ref_invitro = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_invitro))[0]: args.ref_invitro},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
 
     # Reference: Exclude composites
@@ -959,11 +981,14 @@ if __name__ == "__main__":
     mc_ref_invitro = mc_ref_invitro[~mc_ref_invitro[MetadataCols.name_col].str.contains("::")]
 
     # Combine: JASPAR CORE + Unvalidated
+    # The names replace a source_compendium column the references already have (as next_version's
+    # combine; v1's raises KeyError when given names for compendia that have one)
     mc_jaspar = MotifCompendium.combine(
         [mc_jaspar_core, mc_jaspar_unvalid],
-        ['JASPAR_CORE', 'JASPAR_UNVALID'],
         safe=args.safe,
+        source_col=None,
     )
+    mc_jaspar["source_compendium"] = ['JASPAR_CORE'] * len(mc_jaspar_core) + ['JASPAR_UNVALID'] * len(mc_jaspar_unvalid)
 
     # ## Select JASPAR models only
     # Select ENCIDs with known TF JASPAR motif
@@ -988,14 +1013,16 @@ if __name__ == "__main__":
 
         # Assign labels
         if len(mc_jaspar_i) > 0:
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_i,
-                assign_from_mc=mc_jaspar_i,
+            annotation.annotate_from_compendium(
+                mc_i,
+                mc_jaspar_i,
                 save_col_prefix=ReferenceMatchCols.ref_jaspar_select_col,
-                min_score=MotifMatchArgs.min_composite_score,
-                max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+                method="per_round",
+                min_match_similarity=MotifMatchArgs.min_composite_score,
+                max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+                label_unsigned=True,
                 save_images=False,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
             )
 
             ## Update: Metadata, Images
@@ -1053,11 +1080,13 @@ if __name__ == "__main__":
         ref_mc.metadata = ref_mc.metadata[metadata_cols]
 
     # Use reference: In vitro + JASPAR (CORE+Unvalidated)
+    # The names replace the source_compendium column (as above)
     mc_ref_invitro_jaspar = MotifCompendium.combine(
         [mc_jaspar, mc_ref_invitro],
-        ['JASP', 'Reference-invitro'],
         safe=args.safe,
+        source_col=None,
     )
+    mc_ref_invitro_jaspar["source_compendium"] = ['JASP'] * len(mc_jaspar) + ['Reference-invitro'] * len(mc_ref_invitro)
 
     # Find motifs that match with its target/surrogate in vitro motif
     # Save MotifCompendium
@@ -1083,14 +1112,16 @@ if __name__ == "__main__":
         # Assign labels
         try:
             if len(mc_ref_i) > 0:
-                utils_analysis.assign_label_from_other_compendium(
-                    assign_to_mc=mc_filtered_i,
-                    assign_from_mc=mc_ref_i,
+                annotation.annotate_from_compendium(
+                    mc_filtered_i,
+                    mc_ref_i,
                     save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-                    min_score=MotifMatchArgs.min_composite_score,
-                    max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+                    method="per_round",
+                    min_match_similarity=MotifMatchArgs.min_composite_score,
+                    max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+                    label_unsigned=True,
                     save_images=False,
-                    logo_trimming=0,
+                    logo_plotting_kws={"ic_scale": False, "trim": 0},
                 )
 
                 ## Update: Metadata, Images
@@ -1128,15 +1159,16 @@ if __name__ == "__main__":
             logging.info("Annotating motifs with reference database matches...")
 
     ## [General] Label motifs
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_filtered,
-        assign_from_mc=mc_ref,
+    annotation.annotate_from_compendium(
+        mc_filtered,
+        mc_ref,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
     )
 
     # Apply filters
@@ -1162,7 +1194,7 @@ if __name__ == "__main__":
     # Combine the per-target in vitro matches collected above. Targets are not contiguous
     # in `mc_filtered`, so concatenating the per-target slices is NOT the same row order as
     # filtering `mc_filtered` once; the per-target order is the one used downstream.
-    mc_invitro = MotifCompendium.combine(mc_invitro_is, safe=args.safe)
+    mc_invitro = MotifCompendium.combine(mc_invitro_is, safe=args.safe, source_col=None)
     del mc_invitro_is
     # Non-in vitro: every candidate that is not in vitro. The candidate pool already
     # encodes the min_seqlets / min_hits criteria, so nothing further is excluded here.
@@ -1214,6 +1246,7 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
+            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
         
@@ -1233,6 +1266,7 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
+            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
         
@@ -1252,6 +1286,7 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
+            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
         
@@ -1270,6 +1305,7 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
+            cluster_on_reference="medoid",
             save_name=MetadataCols.cluster_col,
         )
 
@@ -1287,12 +1323,16 @@ if __name__ == "__main__":
         clustering=MetadataCols.cluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
     mc_cluster_noninvitro = mc_noninvitro.cluster_averages(
         clustering=MetadataCols.cluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
     # Sort by num_hits: fixes the order in which clusters of a target are numbered below
@@ -1322,50 +1362,58 @@ if __name__ == "__main__":
         mc_jaspar_family_i = mc_jaspar[mc_jaspar[MetadataCols.family_col] == target_family]
 
         ## Assign labels: In vitro
-        utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_cluster_invitro_i,
-            assign_from_mc=mc_ref_i,
+        annotation.annotate_from_compendium(
+            mc_cluster_invitro_i,
+            mc_ref_i,
             save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-            min_score=MotifMatchArgs.min_composite_score,
-            max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+            method="per_round",
+            min_match_similarity=MotifMatchArgs.min_composite_score,
+            max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+            label_unsigned=True,
             save_images=True,
-            logo_trimming=0,
+            logo_plotting_kws={"ic_scale": False, "trim": 0},
         )
 
         # JASPAR-CORE
         if len(mc_jaspar_core_i) > 0:
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_cluster_invitro_i,
-                assign_from_mc=mc_jaspar_core_i,
+            annotation.annotate_from_compendium(
+                mc_cluster_invitro_i,
+                mc_jaspar_core_i,
                 save_col_prefix=ReferenceMatchCols.ref_jaspar_core_col,
-                min_score=MotifMatchArgs.min_composite_score,
-                max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+                method="per_round",
+                min_match_similarity=MotifMatchArgs.min_composite_score,
+                max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+                label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
             )
 
         # JASPAR-UNVALID
         if (len(mc_jaspar_unvalid_i) > 0) and (len(mc_cluster_invitro_i) > 0):
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_cluster_invitro_i,
-                assign_from_mc=mc_jaspar_unvalid_i,
+            annotation.annotate_from_compendium(
+                mc_cluster_invitro_i,
+                mc_jaspar_unvalid_i,
                 save_col_prefix=ReferenceMatchCols.ref_jaspar_unvalid_col,
-                min_score=MotifMatchArgs.min_composite_score,
-                max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+                method="per_round",
+                min_match_similarity=MotifMatchArgs.min_composite_score,
+                max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+                label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
             )
 
         # JASPAR-OTHER: If remaining
         if len(mc_cluster_invitro_i) > 0:
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_cluster_invitro_i,
-                assign_from_mc=mc_jaspar_family_i,
+            annotation.annotate_from_compendium(
+                mc_cluster_invitro_i,
+                mc_jaspar_family_i,
                 save_col_prefix=ReferenceMatchCols.ref_invitro_other_col,
-                min_score=MotifMatchArgs.min_composite_score,
-                max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+                method="per_round",
+                min_match_similarity=MotifMatchArgs.min_composite_score,
+                max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+                label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
             )
 
         ## Update: Metadata, Images
@@ -1404,24 +1452,28 @@ if __name__ == "__main__":
 
     # ANNOTATE ---
     logging.info("Annotating clusters...")
-    utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_cluster_noninvitro,
-            assign_from_mc=mc_ref_invitro,
+    annotation.annotate_from_compendium(
+            mc_cluster_noninvitro,
+            mc_ref_invitro,
             save_col_prefix=ReferenceMatchCols.ref_invitro_col,
-            min_score=MotifMatchArgs.min_composite_score,
-            max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+            method="per_round",
+            min_match_similarity=MotifMatchArgs.min_composite_score,
+            max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+            label_unsigned=True,
             save_images=True,
-            logo_trimming=0,
+            logo_plotting_kws={"ic_scale": False, "trim": 0},
         )
     
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_cluster_noninvitro,
-        assign_from_mc=mc_jaspar,
+    annotation.annotate_from_compendium(
+        mc_cluster_noninvitro,
+        mc_jaspar,
         save_col_prefix=ReferenceMatchCols.ref_jaspar_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+        label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
     )
 
 
@@ -1501,6 +1553,7 @@ if __name__ == "__main__":
     mc_cluster = MotifCompendium.combine(
         [mc_cluster_invitro, mc_cluster_noninvitro],
         safe=args.safe,
+        source_col=None,
     )
 
 
@@ -1525,6 +1578,7 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=MetadataCols.metacluster_col,
+            cluster_on_reference="medoid",
             save_name=MetadataCols.metacluster_col,
         )
         
@@ -1544,6 +1598,7 @@ if __name__ == "__main__":
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=MetadataCols.metacluster_col,
+            cluster_on_reference="medoid",
             save_name=MetadataCols.metacluster_col,
         )
         
@@ -1561,18 +1616,22 @@ if __name__ == "__main__":
         clustering=MetadataCols.metacluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
     
     # ANNOTATE ---
     logging.info("Annotating metaclusters...")
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_metacluster_invitro,
-        assign_from_mc=mc_jaspar,
+    annotation.annotate_from_compendium(
+        mc_metacluster_invitro,
+        mc_jaspar,
         save_col_prefix=ReferenceMatchCols.ref_jaspar_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs_jasp,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs_jasp,
+        label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
     )
 
     # Rename metacluster: new_name, cluster_name = name
@@ -1699,6 +1758,8 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
     # L1 normalize, per position
@@ -1737,6 +1798,8 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
     # L1 normalize, per position
@@ -1857,8 +1920,8 @@ if __name__ == "__main__":
     mc_cluster_invitro.summary_table_html(
         html_out=html_cluster_invitro_path,
         columns=html_columns,
-        logo_trimming=0,
         editable=True,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
     )
 
     if args.save_all:
@@ -1867,8 +1930,8 @@ if __name__ == "__main__":
         mc_cluster_noninvitro.summary_table_html(
             html_out=html_cluster_noninvitro_path,
             columns=html_columns,
-            logo_trimming=0,
             editable=True,
+            logo_plotting_kws={"ic_scale": False, "trim": 0},
         )
 
         # Metaclusters
@@ -1881,8 +1944,8 @@ if __name__ == "__main__":
         mc_metacluster_invitro.summary_table_html(
             html_out=html_metacluster_invitro_path,
             columns=html_columns,
-            logo_trimming=0,
             editable=True,
+            logo_plotting_kws={"ic_scale": False, "trim": 0},
         )  
 
 
@@ -1891,19 +1954,19 @@ if __name__ == "__main__":
         logging.info(f"Saving as MoDISco HDF5 files to: {args.output_dir}...")
         # Motifs: All
         os.makedirs(os.path.dirname(modisco_motif_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_path,
         )
         os.makedirs(os.path.dirname(modisco_motif_ppm_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_ppm,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_ppm_path,
         )
         os.makedirs(os.path.dirname(modisco_motif_pfm_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_pfm,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_pfm_path,
@@ -1911,19 +1974,19 @@ if __name__ == "__main__":
 
         # Motifs: Invitro
         os.makedirs(os.path.dirname(modisco_motif_invitro_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_invitro,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_invitro_path,
         )
         os.makedirs(os.path.dirname(modisco_motif_invitro_ppm_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_invitro_ppm,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_invitro_ppm_path,
         )
         os.makedirs(os.path.dirname(modisco_motif_invitro_pfm_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_invitro_pfm,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_invitro_pfm_path,
@@ -1931,19 +1994,19 @@ if __name__ == "__main__":
 
         # Cluster: Invitro
         os.makedirs(os.path.dirname(modisco_cluster_invitro_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_cluster_invitro,
             name_col=MetadataCols.name_col,
             save_loc=modisco_cluster_invitro_path,
         )
         os.makedirs(os.path.dirname(modisco_cluster_invitro_ppm_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_cluster_invitro_ppm,
             name_col=MetadataCols.name_col,
             save_loc=modisco_cluster_invitro_ppm_path,
         )
         os.makedirs(os.path.dirname(modisco_cluster_invitro_pfm_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_cluster_invitro_pfm,
             name_col=MetadataCols.name_col,
             save_loc=modisco_cluster_invitro_pfm_path,
@@ -1952,19 +2015,19 @@ if __name__ == "__main__":
         if args.save_all:
             # Motifs: Noninvitro
             os.makedirs(os.path.dirname(modisco_motif_noninvitro_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_noninvitro,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_motif_noninvitro_path,
             )
             os.makedirs(os.path.dirname(modisco_motif_noninvitro_ppm_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_noninvitro_ppm,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_motif_noninvitro_ppm_path,
             )
             os.makedirs(os.path.dirname(modisco_motif_noninvitro_pfm_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_noninvitro_pfm,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_motif_noninvitro_pfm_path,
@@ -1972,19 +2035,19 @@ if __name__ == "__main__":
 
             # Cluster: Noninvitro
             os.makedirs(os.path.dirname(modisco_cluster_noninvitro_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_cluster_noninvitro,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_cluster_noninvitro_path,
             )
             os.makedirs(os.path.dirname(modisco_cluster_noninvitro_ppm_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_cluster_noninvitro_ppm,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_cluster_noninvitro_ppm_path,
             )
             os.makedirs(os.path.dirname(modisco_cluster_noninvitro_pfm_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_cluster_noninvitro_pfm,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_cluster_noninvitro_pfm_path,
@@ -1992,19 +2055,19 @@ if __name__ == "__main__":
 
             # Metacluster: Invitro
             os.makedirs(os.path.dirname(modisco_metacluster_invitro_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_metacluster_invitro,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_metacluster_invitro_path,
             )
             os.makedirs(os.path.dirname(modisco_metacluster_invitro_ppm_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_metacluster_invitro_ppm,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_metacluster_invitro_ppm_path,
             )
             os.makedirs(os.path.dirname(modisco_metacluster_invitro_pfm_path), exist_ok=True)
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_metacluster_invitro_pfm,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_metacluster_invitro_pfm_path,
