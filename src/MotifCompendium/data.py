@@ -31,11 +31,20 @@ tutorial_data = pooch.create(
     version="0",
     registry=None,
 )
-tutorial_data.load_registry_from_doi()
+
+
+def _tutorial_data() -> pooch.Pooch:
+    """The tutorial data Pooch, its registry loaded from the DOI on first use.
+
+    Loading it lazily keeps importing this module free of network access.
+    """
+    if not tutorial_data.registry:
+        tutorial_data.load_registry_from_doi()
+    return tutorial_data
 
 
 @silent_pooch_fetching
-def load_tutorial_data() -> dict[str, pd.DataFrame]:
+def load_tutorial_data() -> dict[str, str]:
     """Load tutorial data.
 
     Returns:
@@ -57,7 +66,7 @@ def load_tutorial_data() -> dict[str, pd.DataFrame]:
     #     "reference_pfms": "h13_motifs.pfm",
     #     "tutorial_mc": "tutorial_compendium.mc",
     # } # NOTE: Currently on dataV1
-    data_files = {x: tutorial_data.fetch(y) for x, y in data_objs.items()}
+    data_files = {x: _tutorial_data().fetch(y) for x, y in data_objs.items()}
     return data_files
 
 
@@ -74,5 +83,5 @@ def HDMA_compendium() -> MotifCompendiumClass:
     Note:
         Paper link: https://www.biorxiv.org/content/10.1101/2025.04.30.651381.
     """
-    hdma_file = tutorial_data.fetch("HDMA.mc")
+    hdma_file = _tutorial_data().fetch("HDMA.mc")
     return load_MotifCompendium(hdma_file)

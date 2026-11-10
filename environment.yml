@@ -6,10 +6,12 @@ dependencies:
 - python=3.10
 - h5py
 - jupyter
-- numba
 - numpy
+- openpyxl
 - pandas
+- pooch
 - pytables
+- scipy
 - seaborn
 - scikit-learn
 - tqdm
