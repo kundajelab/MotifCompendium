@@ -3447,6 +3447,19 @@ def run_procap_combine(args):
     # ### Combine: Contribclusters
     logging.info("Combining counts + profile contribclusters...")
 
+    # A head without composite contribclusters has no later-round label columns and images (e.g.
+    # best_reference_constit_all_name1, _logo1): each head gets the other's, empty, so that they can be combined
+    for mc_head, mc_other in (
+        (mc_contribcluster_filtered_counts, mc_contribcluster_filtered_profile),
+        (mc_contribcluster_filtered_profile, mc_contribcluster_filtered_counts),
+    ):
+        for col in mc_other.columns():
+            if col not in mc_head.columns():
+                mc_head[col] = None
+        for image_col in mc_other.images():
+            if image_col not in mc_head.images():
+                mc_head.set_images(image_col, [None] * len(mc_head))
+
     # #### Pairwise similarity
     # Combine MotifCompendium
     mc_contribcluster_combined = MotifCompendium.combine(
