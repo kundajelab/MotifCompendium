@@ -149,7 +149,46 @@ Behaviour changes in v1's own defaults (bug fixes) worth reviewing:
 - Spectral clustering is seeded (seed=100).
 - avgdist_summit changes by up to 17 bp.
 
-Open:
-- D11 (clients) needs a decision.
-- v1's tutorials and docs still call removed v1 APIs (`utils.analysis`, `assign_label_*`); the README is unchanged.
-- numba is no longer a dependency.
+numba is no longer a dependency.
+
+## Phase 2 status (2026-11-10): clients, tutorials, docs
+D11 decision (user): port everything to the v1 API inside this repo, (b).
+- **Clients:** pipeline/, analysis/ and data/ were imported from next_version da4a6ec, then ported to the v1 API
+  per docs/source/porting_from_next_version.md. CLIs, config keys and output paths are unchanged; clients pass
+  the parity options explicitly, so next_version's results are kept.
+- **Parity options (keyword-only, v1 defaults unchanged):**
+  - calculate_filters(ic_scale=, trim_importance=, trim_length=);
+  - build_from_pfm(prefix_names=, add_posneg=, file_col=);
+  - build_from_modisco(score_type=, summit_distance=, match_seqlet_dtype=);
+  - combine(source_col=);
+  - cluster(cluster_on_reference=);
+  - cluster_averages(concat_split=);
+  - summary_table_html(column_desc_dict=);
+  - motif_collection_html(ic_scale=);
+  - add_motif_strings(ic_scale=);
+  - cluster_average_and_export_modisco(reference=).
+- **Fixes with no option:**
+  - resize_motif breaks exact ties as next_version (np.convolve);
+  - the collection average is no longer IC scaled twice;
+  - per_round save_all_matches logos honour ic_scale;
+  - data.py keeps function names and docstrings;
+  - docstrings build with sphinx -W.
+- **Static check:** tools/check_client_api.py gives 0 problems and 0 notes for every pipeline and analysis script
+  (447 problems before), and every CLI `--help` runs.
+- **Runtime equivalence** (next_version vs port, same real-subset inputs, outputs compared by value; .mc files
+  through v1's load): basic (incl. the benchmark launcher's flags), jaspar, jaspar/2026, compare_motifs*,
+  encode (combine + composite/MBF), encode_4 (stages 1-7), bpnet, chrombpnet, procapnet. All match except:
+  - v1's extra avg_contrib column and its column order;
+  - v1's summary-table HTML format (data and tooltips match);
+  - quality-stat column names;
+  - Python-set string order in TSVs (it differs between next_version runs too);
+  - ulp noise from different numpy/OpenBLAS builds.
+- **Existing pipeline bugs, the same in both versions, not fixed:**
+  - encode_4 encode-combine hits annotation (ProcessPoolExecutor with local functions);
+  - an empty direct type (pd.concat([]));
+  - basic --sim-threshold-sub (args.sort_cluster).
+- **Not reproducible on v1:** next_version's JSON summary table, and quality-stat column names. v1-written .mc
+  files can't be loaded by next_version, so code still on next_version can't read the new pipelines' outputs.
+- **Tutorials:** all 8 run on CPU and are committed executed. **Docs:** API pages for the current modules, all
+  tutorials and the porting guide; sphinx -W passes. The README needed no correction.
+- **Tests:** 55 passed, 4 skipped (the optional historical-composite oracles).
