@@ -39,7 +39,9 @@ import numpy as np
 import pandas as pd
 
 import MotifCompendium
-import MotifCompendium.utils.analysis as utils_analysis
+import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.export as export
+import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
@@ -244,12 +246,12 @@ def assign_direct_composite(
     indirect_reference_motifs_raw = indirect_reference_motifs
 
     # Initial: IC-scale (only once)
-    if utils_config.get_ic_scale():
+    if utils_config.get_ic_scaled_similarity():
         ic_scale = True
         my_motifs = utils_motif.ic_scale(my_motifs)
         direct_reference_motifs = utils_motif.ic_scale(direct_reference_motifs)
         indirect_reference_motifs = utils_motif.ic_scale(indirect_reference_motifs)
-        utils_config.set_ic_scale(False)  # Turn off IC scale for rest of function
+        utils_config.set_ic_scaled_similarity(False)  # Turn off IC scale for rest of function
     else:
         ic_scale = False
 
@@ -315,7 +317,8 @@ def assign_direct_composite(
         match_motif,
         alignment_rc,
         alignment_h,
-    )
+        clip_to_motif_sign=True,
+    )[0]
     # Remove motifs with no match
     my_motifs[~match_mask] = 0
     # Save match information
@@ -363,7 +366,8 @@ def assign_direct_composite(
                     match_motif,
                     alignment_rc,
                     alignment_h,
-                )
+                    clip_to_motif_sign=True,
+                )[0]
                 # Remove motifs with no match
                 my_motifs[~match_mask] = 0
                 # Save match information
@@ -379,7 +383,7 @@ def assign_direct_composite(
 
     # Restore IC-scale setting
     if ic_scale:
-        utils_config.set_ic_scale(True)
+        utils_config.set_ic_scaled_similarity(True)
     
     # Save match information
     for i in range(len(match_scores)):
@@ -389,7 +393,7 @@ def assign_direct_composite(
         if save_images:
             # Generate forward logos if not provided
             target_mc.add_logos(
-                match_motifs[i], f"{save_col_prefix}_logo{i}", logo_trimming
+                match_motifs[i], f"{save_col_prefix}_logo{i}", logo_plotting_kws={"ic_scale": False, "trim": logo_trimming}
             )
 
 
@@ -846,7 +850,7 @@ def run_chrom_sequential(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 
@@ -1011,7 +1015,11 @@ def run_chrom_sequential(args):
                     load_subpatterns=args.input_subpatterns,
                     modisco_region_width=TFMoDIScoCols.region_width,
                     safe=args.safe,
+                    summit_distance="median",
+                    match_seqlet_dtype=True,
                 )
+                # v1's summit-distance column is avgdist_summit: this pipeline's (next_version's) name
+                mc.rename_columns({"avgdist_summit": MetadataCols.avgdist_summit_col})
                 if args.verbose:
                     logging.info(
                         f"Completed building MotifCompendium object:\n"
@@ -1066,6 +1074,9 @@ def run_chrom_sequential(args):
         mc = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(pfm))[0]: pfm for pfm in args.input_pfms},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
         if args.verbose:
             logging.info(
@@ -1230,16 +1241,18 @@ def run_chrom_sequential(args):
 
     # Calculate filter metrics
     mc[FilterArgs.filter_flag_col] = False
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc,
         metric_list=MotifFilterArgs.motif_metrics,
+        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
     # Calculate filters: No scaling, trim zeros
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc,
         metric_list=['posneg_inverted', 'truncated'],
+        ic_scale=False,
         trim_importance=0,
     )
 
@@ -1259,6 +1272,9 @@ def run_chrom_sequential(args):
         mc_ref_qc = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
 
     # Remove multimers
@@ -1306,15 +1322,17 @@ def run_chrom_sequential(args):
     }).copy()
 
     ## [General] Label motifs
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_qc,
-        assign_from_mc=mc_ref_qc,
+    annotation.annotate_from_compendium(
+        mc=mc_qc,
+        reference_mc=mc_ref_qc,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        keep_other_rounds=True,
     )
 
     ## Annotate:
@@ -1430,6 +1448,7 @@ def run_chrom_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.cluster_within, cluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=cluster_cluster_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -1466,6 +1485,7 @@ def run_chrom_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.cluster_within, cluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=cluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -1508,6 +1528,8 @@ def run_chrom_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -1557,7 +1579,8 @@ def run_chrom_sequential(args):
     mc_cluster.add_motif_strings(
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
-        specificity=VisualizeArgs.motif_string_specificity
+        specificity=VisualizeArgs.motif_string_specificity,
+        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -1581,15 +1604,17 @@ def run_chrom_sequential(args):
             mc_ref_qc_i = mc_ref_qc[mc_ref_qc[MetadataCols.name_col].isin(ref_name_constituents_i)]
 
             # Annotate with best reference constituents
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_cluster_i,
-                assign_from_mc=mc_ref_qc_i,
+            annotation.annotate_from_compendium(
+                mc=mc_cluster_i,
+                reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                min_score=0,
-                max_submotifs=max_submotifs_i,
+                method="per_round",
+                min_match_similarity=0,
+                max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                keep_other_rounds=True,
             )
         
         ## Update: Metadata, Images
@@ -1637,15 +1662,17 @@ def run_chrom_sequential(args):
 
 
     # [General] Label clusters
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_cluster,
-        assign_from_mc=mc_ref_qc,
+    annotation.annotate_from_compendium(
+        mc=mc_cluster,
+        reference_mc=mc_ref_qc,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        keep_other_rounds=True,
     )
 
     ## Annotate: Centroids
@@ -1698,16 +1725,18 @@ def run_chrom_sequential(args):
 
     # Calculate filters
     mc_cluster[FilterArgs.filter_flag_col] = False
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc_cluster,
         metric_list=MotifFilterArgs.motif_metrics,
+        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
     # Calculate filters: No scaling, trim zeros
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc_cluster,
         metric_list=['posneg_inverted', 'truncated'],
+        ic_scale=False,
         trim_importance=0,
     )
 
@@ -1887,6 +1916,7 @@ def run_chrom_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_within_on=(ClusterArgs.contribcluster_within, contribcluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=contribcluster_cluster_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -1923,6 +1953,7 @@ def run_chrom_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.contribcluster_within, contribcluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=contribcluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -1963,6 +1994,8 @@ def run_chrom_sequential(args):
         aggregations=aggregations_contribcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -2014,7 +2047,8 @@ def run_chrom_sequential(args):
     mc_contribcluster.add_motif_strings(
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
-        specificity=VisualizeArgs.motif_string_specificity
+        specificity=VisualizeArgs.motif_string_specificity,
+        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -2037,15 +2071,17 @@ def run_chrom_sequential(args):
             mc_ref_qc_i = mc_ref_qc[mc_ref_qc[MetadataCols.name_col].isin(ref_name_constituents_i)]
 
             # Annotate with best reference constituents
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_contribcluster_i,
-                assign_from_mc=mc_ref_qc_i,
+            annotation.annotate_from_compendium(
+                mc=mc_contribcluster_i,
+                reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                min_score=0,
-                max_submotifs=max_submotifs_i,
+                method="per_round",
+                min_match_similarity=0,
+                max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                keep_other_rounds=True,
             )
         
         ## Update: Metadata, Images
@@ -2092,15 +2128,17 @@ def run_chrom_sequential(args):
 
 
     # [General] Label clusters
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_contribcluster,
-        assign_from_mc=mc_ref_qc,
+    annotation.annotate_from_compendium(
+        mc=mc_contribcluster,
+        reference_mc=mc_ref_qc,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        keep_other_rounds=True,
     )
 
     ## Annotate: Centroids
@@ -2155,16 +2193,18 @@ def run_chrom_sequential(args):
     # Calculate filters
     mc_contribcluster[FilterArgs.filter_flag_col] = False
 
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc_contribcluster,
         metric_list=MotifFilterArgs.motif_metrics,
+        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
     # Calculate filters: No scaling, trim zeros
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc_contribcluster,
         metric_list=['posneg_inverted', 'truncated',],
+        ic_scale=False,
         trim_importance=0,
     )
 
@@ -2218,6 +2258,7 @@ def run_chrom_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -2254,6 +2295,7 @@ def run_chrom_sequential(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -2750,7 +2792,7 @@ def run_chrom_sequential(args):
             mc_removed_sample.summary_table_html(
                 html_out=html_motif_removed_path,
                 columns=(mc_removed_sample.columns() + mc_removed_sample.images()),
-                logo_trimming=VisualizeArgs.html_logo_trim,
+                logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
                 editable=True,
                 column_desc_dict=html_column_desc_dict_contribcluster,
             )
@@ -2759,14 +2801,14 @@ def run_chrom_sequential(args):
     mc_cluster.summary_table_html(
         html_out=html_cluster_path,
         columns=[FilterArgs.filter_flag_col] + html_columns_cluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         editable=True,
         column_desc_dict=html_column_desc_dict_cluster,
     )
     mc_cluster_filtered.summary_table_html(
         html_out=html_cluster_filtered_path,
         columns=html_columns_cluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         editable=True,
         column_desc_dict=html_column_desc_dict_cluster,
     )
@@ -2774,7 +2816,7 @@ def run_chrom_sequential(args):
         mc_cluster_removed.summary_table_html(
             html_out=html_cluster_removed_path,
             columns=[col for col in html_columns_cluster if col in (mc_cluster_removed.columns() + mc_cluster_removed.images())],
-            logo_trimming=VisualizeArgs.html_logo_trim,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             editable=True,
             column_desc_dict=html_column_desc_dict_cluster,
         )
@@ -2783,14 +2825,14 @@ def run_chrom_sequential(args):
     mc_contribcluster.summary_table_html(
         html_out=html_contribcluster_path,
         columns=[FilterArgs.filter_flag_col] + html_columns_contribcluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         editable=True,
         column_desc_dict=html_column_desc_dict_contribcluster,
     )
     mc_contribcluster_filtered.summary_table_html(
         html_out=html_contribcluster_filtered_path,
         columns=html_columns_contribcluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         editable=True,
         column_desc_dict=html_column_desc_dict_contribcluster,
     )
@@ -2798,7 +2840,7 @@ def run_chrom_sequential(args):
         mc_contribcluster_removed.summary_table_html(
             html_out=html_contribcluster_removed_path,
             columns=[col for col in html_columns_contribcluster if col in (mc_contribcluster_removed.columns() + mc_contribcluster_removed.images())],
-            logo_trimming=VisualizeArgs.html_logo_trim,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             editable=True,
             column_desc_dict=html_column_desc_dict_contribcluster,
         )
@@ -2810,54 +2852,54 @@ def run_chrom_sequential(args):
         os.makedirs(export_dir, exist_ok=True)
 
         # (1) Motifs
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_path,
         )
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_filtered,
             name_col=MetadataCols.name_col,
             save_loc=modisco_motif_filtered_path,
         )
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_removed,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_motif_removed_path,
             )
 
         # (2) Clusters
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_cluster,
             name_col=MetadataCols.name_col,
             save_loc=modisco_cluster_path,
         )
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_cluster_filtered,
             name_col=MetadataCols.name_col,
             save_loc=modisco_cluster_filtered_path,
         )
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_cluster_removed,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_cluster_removed_path,
             )
 
         # (3) Contribclusters
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_contribcluster,
             name_col=MetadataCols.name_col,
             save_loc=modisco_contribcluster_path,
         )
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_contribcluster_filtered,
             name_col=MetadataCols.name_col,
             save_loc=modisco_contribcluster_filtered_path,
         )
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_contribcluster_removed,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_contribcluster_removed_path,
@@ -2869,20 +2911,20 @@ def run_chrom_sequential(args):
     os.makedirs(export_dir, exist_ok=True)
 
     # (1) Motifs
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_path,
         trim_importance=(1/(2*mc.motifs.shape[1])), probabilities=False,
     )
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_motif_filtered_path,
         trim_importance=(1/(2*mc_filtered.motifs.shape[1])), probabilities=False,
     )
     if args.save_all:
-        utils_analysis.export_compendium_meme(
+        export.export_meme(
             mc=mc_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_motif_removed_path,
@@ -2890,20 +2932,20 @@ def run_chrom_sequential(args):
         )
 
     # (2) Clusters
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_cluster,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_path,
         trim_importance=(1/(2*mc_cluster.motifs.shape[1])), probabilities=False,
     )
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_cluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_cluster_filtered_path,
         trim_importance=(1/(2*mc_cluster_filtered.motifs.shape[1])), probabilities=False,
     )
     if args.save_all:
-        utils_analysis.export_compendium_meme(
+        export.export_meme(
             mc=mc_cluster_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_cluster_removed_path,
@@ -2911,20 +2953,20 @@ def run_chrom_sequential(args):
         )
 
     # (3) Contribclusters
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_contribcluster,
         name_col=MetadataCols.name_col,
         save_loc=meme_contribcluster_path,
         trim_importance=(1/(2*mc_contribcluster.motifs.shape[1])), probabilities=False,
     )
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_contribcluster_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_contribcluster_filtered_path,
         trim_importance=(1/(2*mc_contribcluster_filtered.motifs.shape[1])), probabilities=False,
     )
     if args.save_all:
-        utils_analysis.export_compendium_meme(
+        export.export_meme(
             mc=mc_contribcluster_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_contribcluster_removed_path,
@@ -3245,7 +3287,7 @@ def run_chrom_constituents(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
     mc_dir = os.path.join(args.output_dir, "mc")
@@ -3299,7 +3341,7 @@ def run_chrom_combine(args):
         max_chunk=args.max_chunk,
         max_cpus=args.max_cpus,
         use_gpu=args.use_gpu,
-        ic_scale=args.ic,
+        ic_scaled_similarity=args.ic,
         fast_plotting=args.fast_plot,
     )
 
@@ -3397,6 +3439,9 @@ def run_chrom_combine(args):
         mc_ref_qc = MotifCompendium.build_from_pfm(
             pfm_dict={os.path.splitext(os.path.basename(args.ref_qc))[0]: args.ref_qc},
             safe=args.safe,
+            prefix_names=True,
+            add_posneg=True,
+            file_col="source",
         )
 
     # Remove multimers
@@ -3426,6 +3471,7 @@ def run_chrom_combine(args):
     mc_contribcluster_combined = MotifCompendium.combine(
         [mc_contribcluster_filtered_counts, mc_contribcluster_filtered_profile],
         safe=args.safe,
+        source_col=None,
     )
 
 
@@ -3462,6 +3508,7 @@ def run_chrom_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_within_on=(ClusterArgs.modelcluster_within, modelcluster_cluster_col),
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=modelcluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -3583,6 +3630,8 @@ def run_chrom_combine(args):
         aggregations=aggregations_modelcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
+        reference="medoid",
+        logo_plotting_kws={"ic_scale": False, "trim": False},
     )
     # Weighted aggregations
     weighted_aggregations_modelcluster = []
@@ -3632,7 +3681,8 @@ def run_chrom_combine(args):
     mc_chromatlas.add_motif_strings(
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
-        specificity=VisualizeArgs.motif_string_specificity
+        specificity=VisualizeArgs.motif_string_specificity,
+        ic_scale=False,
     )  # Add strings
 
     ## Add: Unique ID
@@ -3655,15 +3705,17 @@ def run_chrom_combine(args):
             mc_ref_qc_i = mc_ref_qc[mc_ref_qc[MetadataCols.name_col].isin(ref_name_constituents_i)]
 
             # Annotate with best reference constituents
-            utils_analysis.assign_label_from_other_compendium(
-                assign_to_mc=mc_chromatlas_i,
-                assign_from_mc=mc_ref_qc_i,
+            annotation.annotate_from_compendium(
+                mc=mc_chromatlas_i,
+                reference_mc=mc_ref_qc_i,
                 save_col_prefix=ReferenceMatchCols.best_ref_constit_col,
-                min_score=0,
-                max_submotifs=max_submotifs_i,
+                method="per_round",
+                min_match_similarity=0,
+                max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                keep_other_rounds=True,
             )
     
         ## Update: Metadata, Images
@@ -3706,16 +3758,18 @@ def run_chrom_combine(args):
     mc_chromatlas[LabelCols.label_flank_col] = None
     # mc_chromatlas[ref_readable_name_col] = None
     ## [General] Label contribclusters
-    utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_chromatlas,
-        assign_from_mc=mc_ref_qc,
-        from_label_col=MetadataCols.name_col,
+    annotation.annotate_from_compendium(
+        mc=mc_chromatlas,
+        reference_mc=mc_ref_qc,
+        reference_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
-        min_score=MotifMatchArgs.min_composite_score,
-        max_submotifs=MotifMatchArgs.max_submotifs,
+        method="per_round",
+        min_match_similarity=MotifMatchArgs.min_composite_score,
+        max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_trimming=0,
+        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        keep_other_rounds=True,
     )
     ## Annotate: Centroids
     # Map human-readable name
@@ -3780,9 +3834,10 @@ def run_chrom_combine(args):
     # Calculate filters
     mc_chromatlas[FilterArgs.filter_flag_col] = False
 
-    utils_analysis.calculate_filters(
+    filtering.calculate_filters(
         mc=mc_chromatlas,
         metric_list=AtlasFilterArgs.motif_metrics,
+        ic_scale=FilterArgs.filter_ic_scale,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
     )
@@ -3836,6 +3891,7 @@ def run_chrom_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             n_iterations=ClusterArgs.n_iterations,
@@ -3872,6 +3928,7 @@ def run_chrom_combine(args):
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
+            cluster_on_reference="medoid",
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
@@ -4244,7 +4301,7 @@ def run_chrom_combine(args):
     mc_chromatlas.summary_table_html(
         html_out=html_modelcluster_path,
         columns=[FilterArgs.filter_flag_col]+html_columns_modelcluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         editable=True,
         column_desc_dict=html_column_desc_dict_modelcluster,
     )
@@ -4254,7 +4311,7 @@ def run_chrom_combine(args):
     mc_chromatlas_filtered.summary_table_html(
         html_out=html_modelcluster_filtered_path,
         columns=html_columns_modelcluster,
-        logo_trimming=VisualizeArgs.html_logo_trim,
+        logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
         editable=True,
         column_desc_dict=html_column_desc_dict_modelcluster,
     )
@@ -4265,7 +4322,7 @@ def run_chrom_combine(args):
         mc_chromatlas_removed.summary_table_html(
             html_out=html_modelcluster_removed_path,
             columns=[col for col in html_columns_modelcluster if col in mc_chromatlas_removed.columns()],
-            logo_trimming=VisualizeArgs.html_logo_trim,
+            logo_plotting_kws={"ic_scale": False, "trim": VisualizeArgs.html_logo_trim},
             editable=True,
             column_desc_dict=html_column_desc_dict_modelcluster,
         )
@@ -4316,7 +4373,7 @@ def run_chrom_combine(args):
     # ### Export
     # Export as MEME txt
     os.makedirs(os.path.dirname(meme_modelcluster_path), exist_ok=True)
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_chromatlas,
         name_col=MetadataCols.name_col,
         save_loc=meme_modelcluster_path,
@@ -4324,7 +4381,7 @@ def run_chrom_combine(args):
     )
 
     os.makedirs(os.path.dirname(meme_modelcluster_filtered_path), exist_ok=True)
-    utils_analysis.export_compendium_meme(
+    export.export_meme(
         mc=mc_chromatlas_filtered,
         name_col=MetadataCols.name_col,
         save_loc=meme_modelcluster_filtered_path,
@@ -4333,7 +4390,7 @@ def run_chrom_combine(args):
 
     if args.save_all:
         os.makedirs(os.path.dirname(meme_modelcluster_removed_path), exist_ok=True)
-        utils_analysis.export_compendium_meme(
+        export.export_meme(
             mc=mc_chromatlas_removed,
             name_col=MetadataCols.name_col,
             save_loc=meme_modelcluster_removed_path,
@@ -4344,18 +4401,18 @@ def run_chrom_combine(args):
     if args.export_modisco:
         logging.info("Saving MoDISco HDF5 files...")
         os.makedirs(os.path.dirname(modisco_modelcluster_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_chromatlas,
             name_col=MetadataCols.name_col,
             save_loc=modisco_modelcluster_path,
         )
-        utils_analysis.export_compendium_modisco(
+        export.export_modisco(
             mc=mc_chromatlas_filtered,
             name_col=MetadataCols.name_col,
             save_loc=modisco_modelcluster_filtered_path,
         )
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
+            export.export_modisco(
                 mc=mc_chromatlas_removed,
                 name_col=MetadataCols.name_col,
                 save_loc=modisco_modelcluster_removed_path,
