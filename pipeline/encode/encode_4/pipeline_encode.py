@@ -4925,7 +4925,7 @@ def run_tf_sequential(args):
 
     # Removed motifs: Sample a subset, for the HTML summary table only
     mc_removed_sample = mc_removed[list(
-        mc_removed.metadata.sample(n=VisualizeArgs.html_removed_sample_size,
+        mc_removed.metadata.sample(n=min(VisualizeArgs.html_removed_sample_size, len(mc_removed)),
                                    random_state=ClusterArgs.seeds[0]).index
     )]
 
@@ -8958,7 +8958,7 @@ def run_chrom_sequential(args):
 
     # Removed motifs: Sample a subset, for the HTML summary table only
     mc_removed_sample = mc_removed[list(
-        mc_removed.metadata.sample(n=VisualizeArgs.html_removed_sample_size,
+        mc_removed.metadata.sample(n=min(VisualizeArgs.html_removed_sample_size, len(mc_removed)),
                                    random_state=ClusterArgs.seeds[0]).index
     )]
 
