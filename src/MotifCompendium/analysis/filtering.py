@@ -40,57 +40,58 @@ def calculate_filters(
     Args:
         mc: The MotifCompendium to compute motif filters for.
         metric_list: A list of filter metrics to calculated. Metrics must be one of:
+
           - "motif_entropy": Computes the Shannon entropy of the motif treated as a
-              Lx4 vector.
-              When Low: Sharp nucleotide peak (e.g., G).
-              When High: Noise/chaos.
+            Lx4 vector.
+            When Low: Sharp nucleotide peak (e.g., G).
+            When High: Noise/chaos.
           - "weighted_base_entropy": Computes the position-weighted base entropy of the
-              motif.
-              When High: Noisy motif core (e.g., motif is not a single base).
+            motif.
+            When High: Noisy motif core (e.g., motif is not a single base).
           - "weighted_position_entropy": Computes the base-weighted position entropy of
-              the motif.
-              When High: Wide repeats (e.g., AAAAA, GGGGG).
+            the motif.
+            When High: Wide repeats (e.g., AAAAA, GGGGG).
           - "posbase_entropy_score": Computes the position entropy * (1 - base entropy)
-              entropy score for the motif.
-              When High: Wide repeats (e.g., AAAAA, GGGGG).
+            entropy score for the motif.
+            When High: Wide repeats (e.g., AAAAA, GGGGG).
           - "copair_entropy_score": Computes the frequency of co-occurring bases, and
-              uses that copair representation to compute an entropy score for the motif.
-              When High: Noisy motif with base pair ambiguity (e.g. C/G share the same
-              position).
+            uses that copair representation to compute an entropy score for the motif.
+            When High: Noisy motif with base pair ambiguity (e.g. C/G share the same
+            position).
           - "copair_composition": Computes a measure of how much of the motif can be
-              represented by pairs of co-occurring bases.
-              When High: Noisy motif with base pair ambiguity (e.g. C/G share the same
-              position).
+            represented by pairs of co-occurring bases.
+            When High: Noisy motif with base pair ambiguity (e.g. C/G share the same
+            position).
           - "dinuc_entropy_score": Computes the frequency of repeating dinucleotide
-              pairs, and uses that dinucleotide representation to compute an entropy
-              score for the motif.
-              When High: Dinucleotide repeats (e.g. GCGCGC, ATATAT).
+            pairs, and uses that dinucleotide representation to compute an entropy
+            score for the motif.
+            When High: Dinucleotide repeats (e.g. GCGCGC, ATATAT).
           - "dinuc_composition": Computes a measure of how much of the motif can be
-              represented by an alternating dinucleotide pair.
-              When High: Dinucleotide repeats (e.g. GCGCGC, ATATAT).
+            represented by an alternating dinucleotide pair.
+            When High: Dinucleotide repeats (e.g. GCGCGC, ATATAT).
           - "dinuc_score": Computes a score of how much dinucleotide repeating occurs
-              within the motif. This filter can identify a prominent dinucleotide pair
-              that does not appear in a strictly alternating manner.
-              When High: Dinucleotide repeats (e.g. GCGCGC, ATATAT).
+            within the motif. This filter can identify a prominent dinucleotide pair
+            that does not appear in a strictly alternating manner.
+            When High: Dinucleotide repeats (e.g. GCGCGC, ATATAT).
           - "posneg_inverted": Checks if a positive motif exists in an otherwise
-              negative pattern or if a negative motifs in an otherwise positive pattern.
-              When True: Positive motif in a negative pattern or visa versa.
+            negative pattern or if a negative motifs in an otherwise positive pattern.
+            When True: Positive motif in a negative pattern or visa versa.
           - "possum_negsum_ratio": Computes the ratio of the sum of positive values to
-              the sum of negative values in a motif. (Or vice versa if the sum of
-              negative values is greater than the sum of positive values). When close to
-              1: A motif with a similar maximum positive and negative value, which may
-              indicate a low information content motif.
+            the sum of negative values in a motif. (Or vice versa if the sum of
+            negative values is greater than the sum of positive values). When close to
+            1: A motif with a similar maximum positive and negative value, which may
+            indicate a low information content motif.
           - "posmax_negmax_ratio": Computes the ratio of the max positive value to the
-              max negative value in a motif. (Or vice versa if max negative value is
-              greater than max positive value). When close to 1: A motif with a similar
-              maximum positive and negative value, which may indicate a low information
-              content motif.
+            max negative value in a motif. (Or vice versa if max negative value is
+            greater than max positive value). When close to 1: A motif with a similar
+            maximum positive and negative value, which may indicate a low information
+            content motif.
           - "maxmean_ratio": Computes the ratio of the max value in the motif to the
-              mean value in the motif. When High: A motif with a very strong peak
-              compared to the average value in the motif.
+            mean value in the motif. When High: A motif with a very strong peak
+            compared to the average value in the motif.
           - "truncated": Checks if the motif is truncated and likely has more mass
-              extending beyond the edge of the motif length.
-              When True: A truncated motif that has been cut off by the window size.
+            extending beyond the edge of the motif length.
+            When True: A truncated motif that has been cut off by the window size.
         ic_scale: Whether the entropy and composition metrics (motif_entropy through
           dinuc_score) are computed on IC-scaled motifs. If True (the default), each
           motif is made non-negative, IC-scaled and L1-normalized. If False, it is made
@@ -105,15 +106,16 @@ def calculate_filters(
 
     Note:
         After these filters are calculated, they can be thresholded to identify and
-          filter out low quality or low information content motifs. For guidance on the
-          value of thresholds to use, see MotifCompendium Tutorial 6 - Motif Filtering.
+        filter out low quality or low information content motifs. For guidance on the
+        value of thresholds to use, see MotifCompendium Tutorial 6 - Motif Filtering.
+
         With ic_scale=False, trim_importance or trim_length, the metrics are computed as
-          next_version's calculate_filters() computes them: entropies and compositions on
-          the (trimmed) normalized motifs, NaN where a motif is all zero or nothing is
-          left after trimming, "truncated" with calculate_truncated() (peak in the first
-          or last 10% of the (trimmed) motif), and posneg_inverted and the ratio metrics
-          on the (resized) motifs. Otherwise "truncated" flags a peak in the first two or
-          last two positions.
+        next_version's calculate_filters() computes them: entropies and compositions on
+        the (trimmed) normalized motifs, NaN where a motif is all zero or nothing is
+        left after trimming, "truncated" with calculate_truncated() (peak in the first
+        or last 10% of the (trimmed) motif), and posneg_inverted and the ratio metrics
+        on the (resized) motifs. Otherwise "truncated" flags a peak in the first two or
+        last two positions.
     """
     if ic_scale is not True or trim_importance is not None or trim_length is not None:
         _calculate_filters_trimmed(

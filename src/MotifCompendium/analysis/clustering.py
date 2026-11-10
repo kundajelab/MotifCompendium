@@ -263,6 +263,7 @@ def k_centroids_clustering(
         k: The number of clusters to find. Must be specified if init_membership is not specified. 
           Otherwise, k will be set to the number of unique clusters in init_membership.
         init_method: The method for initializing cluster centroids. Supported options:
+
           - "random": Pick k random indices as initial centroids.
           - "kmeans++": Pick the first centroid at random, then pick subsequent centroids
             iteratively by picking points with probability proportional to the square of distance 
@@ -297,9 +298,10 @@ def k_centroids_clustering(
 
     Notes:
         After the first iteration each motif is aligned to the centroid it is assigned to,
-          rather than to one of its fellow cluster members, so that a centroid depends only
-          on which motifs are in its cluster and not on their ordering, and so that the
-          averaging step optimizes the same objective the assignment step evaluates.
+        rather than to one of its fellow cluster members, so that a centroid depends only
+        on which motifs are in its cluster and not on their ordering, and so that the
+        averaging step optimizes the same objective the assignment step evaluates.
+
         Clusters left empty are dropped, so a run may return fewer than k clusters.
     """
     N = similarity_matrix.shape[0]
@@ -446,6 +448,7 @@ def k_medoids_clustering(
         k: The number of clusters to find. Must be specified if init_membership is not specified. 
           Otherwise, k will be set to the number of unique clusters in init_membership.
         init_method: The method for initializing cluster centroids. Supported options:
+
           - "random": Pick k random indices as initial centroids.
           - "kmeans++": Pick the first centroid at random, then pick subsequent centroids
             iteratively by picking points with probability proportional to the square of distance 
@@ -583,6 +586,7 @@ def k_mean_distance_clustering(
         k: The number of clusters to find. Must be specified if init_membership is not specified. 
           Otherwise, k will be set to the number of unique clusters in init_membership.
         init_method: The method for initializing cluster centroids. Supported options:
+
           - "random": Pick k random indices as initial centroids.
           - "kmeans++": Pick the first centroid at random, then pick subsequent centroids
             iteratively by picking points with probability proportional to the square of distance 
@@ -719,6 +723,7 @@ def k_median_distance_clustering(
         k: The number of clusters to find. Must be specified if init_membership is not specified. 
           Otherwise, k will be set to the number of unique clusters in init_membership.
         init_method: The method for initializing cluster centroids. Supported options:
+
           - "random": Pick k random indices as initial centroids.
           - "kmeans++": Pick the first centroid at random, then pick subsequent centroids
             iteratively by picking points with probability proportional to the square of distance 

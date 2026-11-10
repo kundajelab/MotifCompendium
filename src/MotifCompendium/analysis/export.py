@@ -83,11 +83,13 @@ def cluster_average_and_export_modisco(
 
     Note:
         Cluster names cannot have slashes (/) in them! If export_subpatterns is True,
-          then motif names (taken from the "name" column) cannot have slashes (/) in
-          them!
+        then motif names (taken from the "name" column) cannot have slashes (/) in
+        them!
+
         The cluster averages are those of mc.cluster_averages(cluster_name,
-          weight_col=weight_col, reference=reference), computed without building their
-          MotifCompendium.
+        weight_col=weight_col, reference=reference), computed without building their
+        MotifCompendium.
+
         The resultant h5py file can be fed directly into FiNeMo.
     """
     if cluster_name not in mc.columns():

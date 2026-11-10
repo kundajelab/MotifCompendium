@@ -81,20 +81,24 @@ def run_modified_bellman_ford_composite(
     Each candidate is scaled by its least-squares weight, b = <motif, candidate>, the cosine of the
     candidate (placed at its start, zero elsewhere) to the whole L2-normalized motif. The scaled
     candidates are collapsed into one motif r, and the alignment's score is the cosine similarity
-    of the motif with r, L2-normalized, cos(motif, r) = <motif, r> / |r|. One candidate scores b,
+    of the motif with r, L2-normalized, cos(motif, r) = <motif, r> / ``|r|``. One candidate scores b,
     and candidates that do not overlap score sqrt(sum_k b_k^2), whatever the collapse. Where two
     candidates overlap, collapse sets r there:
+
         "sum_norm": the sum of the two (the collapsed alignment returned): a subunit placed over
-            another adds only what it explains in addition. Exact: 2 subunits by a pair search
-            (see _best_collapsed_pair()), 3 or more by branch and bound (see _best_collapsed_set())
+        another adds only what it explains in addition. Exact: 2 subunits by a pair search
+        (see _best_collapsed_pair()), 3 or more by branch and bound (see _best_collapsed_set())
+
         "lsq_norm": the sum of the two with both scales refit together by non-negative least
-            squares (r is then the best fit of the two, already at its least-squares scale), in
-            place of each subunit's own b. Exact (see _best_collapsed_pair())
+        squares (r is then the best fit of the two, already at its least-squares scale), in
+        place of each subunit's own b. Exact (see _best_collapsed_pair())
+
         "max_norm": the larger of the two, entry by entry: a subunit placed over another changes
-            r only where it exceeds it, so overlapping costs nothing. Exact (see _best_max_pair())
+        r only where it exceeds it, so overlapping costs nothing. Exact (see _best_max_pair())
+
         "none": no collapse: the candidates' squared scores b^2 add, as if they did not overlap
-            (only overlap_penalty_fraction charges overlaps). Exact, for any number of candidates
-            (see _chain_composite_union())
+        (only overlap_penalty_fraction charges overlaps). Exact, for any number of candidates
+        (see _chain_composite_union())
 
     overlap_penalty_fraction (0, the default: none) charges an overlap through the incoming
     (later-starting) candidate's own match score, subtracted from the squared score (the masked
@@ -169,26 +173,33 @@ def run_modified_bellman_ford_composite(
 
     Returns:
         mbf_score: Score of the optimal alignment (cosine), minus match_count_penalty * N - float
+
         sim_score: MotifCompendium similarity score of the optimal alignment (collapse "none" with
-            an overlap penalty: with each incoming subunit, times overlap_penalty_fraction, taken out
-            where earlier subunits cover it, as scored) - float
+        an overlap penalty: with each incoming subunit, times overlap_penalty_fraction, taken out
+        where earlier subunits cover it, as scored) - float
+
         aligned_subunit_stack: Each matched subunit (IC-scaled, if ic_scale, and trimmed),
-            scaled, in the orientation it matched in, left to right. The target spans columns M-1 to L+M-2, leaving M-1
-            columns past either end - np.array of shape (N, 2*M + L - 2, D)
+        scaled, in the orientation it matched in, left to right. The target spans columns M-1 to L+M-2, leaving M-1
+        columns past either end - np.array of shape (N, 2*M + L - 2, D)
+
         aligned_subunit_idx: Subunit of each match, as an index into subunit_motif_stack
-            - np.array of shape (N,) of int
+        - np.array of shape (N,) of int
+
         aligned_subunit_alignment_rc: Orientation of each match (0: forward, 1: reverse
-            complement) - np.array of shape (N,) of int
+        complement) - np.array of shape (N,) of int
+
         aligned_subunit_alignment_h: Column of aligned_subunit_stack where each match starts
-            (as oriented, trimmed) - np.array of shape (N,) of int
+        (as oriented, trimmed) - np.array of shape (N,) of int
+
         aligned_subunit_scale: Scaling of each match: its least-squares weight b, times the
-            least-squares weight of the collapsed alignment, <motif, r> / |r|^2 (1 without overlaps),
-            so that the summed aligned subunits are the best fit of the collapsed alignment to the
-            target (collapse="none": b) - np.array of shape (N,)
+        least-squares weight of the collapsed alignment, <motif, r> / ``|r|^2`` (1 without overlaps),
+        so that the summed aligned subunits are the best fit of the collapsed alignment to the
+        target (collapse="none": b) - np.array of shape (N,)
+
         mbf_profile: Best score (cosine) of an alignment with exactly N matches, by N (0: empty;
-            -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile), up to
-            match_count_max (collapse="none" with match_count_max=None: up to the most matches the target
-            allows) - np.array, only if return_match_profile
+        -inf: impossible), before match_count_penalty (sum_norm, N >= 3: see exact_profile), up to
+        match_count_max (collapse="none" with match_count_max=None: up to the most matches the target
+        allows) - np.array, only if return_match_profile
     '''
     ## Check arguments
     F, M, D = subunit_motif_stack.shape
@@ -1170,20 +1181,30 @@ def run_modified_bellman_ford_alignment(
 
     Returns:
         mbf_score: Modified Bellman-Ford score of optimal alignment - float
+
         sim_score: MotifCompendium similarity score of optimal alignment - float
+
         aligned_motif_fs: Aligned finger motifs (IC-scaled, if ic_scale) - np.array of shape
-            (F, L+2M-2, D)
+        (F, L+2M-2, D)
+
         mbf_orient: Optimal orientation ("for" or "rev") - str
+
         mbf_align_f: Finger alignment indices - list of int
+
         mbf_align_l: CWM alignment indices (padded) - list of int
+
         mbf_scale_f: Finger scaling projection - np.array of shape (F,)
+
         mbf_actions: Optimal alignment arrangement - list of str
+
         H_final: Best score of an alignment ending at each DP cell - np.array of shape
-            (F+1, L+3M-2), None unless requested
+        (F+1, L+3M-2), None unless requested
+
         state_final: H, the best score, by DP cell and state, and the state axes ("H", "axes"; see
-            calculate_modified_bellman_ford()) - dict, None unless requested
+        calculate_modified_bellman_ford()) - dict, None unless requested
+
         mbf_profile: Best score of an alignment with exactly N matches, by N (0: empty; -inf:
-            impossible) - np.array, only if return_match_profile
+        impossible) - np.array, only if return_match_profile
     '''
     subunit_motif_stack = reference_motif.reshape(
         -1, finger_length, reference_motif.shape[-1]
@@ -2404,18 +2425,22 @@ def calculate_modified_bellman_ford(
 
     Each finger covers M motif positions, so a finger placed at motif position l can be
     reached from M diagonals: diagonal k comes from the cell k positions earlier. Given the
-    distance d = l - l_j to the previously placed finger:
+    distance d = l - l_j to the previously placed finger::
+
         d <  M: the fingers overlap over o = M - d positions, which costs
                 overlap_penalty_f1 + (o - 1) * overlap_penalty_f2
         d == M: the fingers are adjacent
         d >  M: the fingers are separated by a gap of G = d - M positions, which costs
                 skip_penalty_l1 + (G - 1) * skip_penalty_l2
+
     A run of g fingers skipped between two matches costs skip_penalty_f1 + (g-1) * skip_penalty_f2.
     Every penalty is affine (a first unit, then each further one), given as a number >= 0, and
     subtracted. Nothing before the first match or after the last one is charged.
 
-    The score of an alignment is
+    The score of an alignment is ::
+
         H = H_match - H_penalty_overlap_f - H_penalty_skip_f - H_penalty_skip_l,
+
     with H_match the sum of scale_factor * similarity over its matches, and the three penalty
     sums.
 
@@ -2473,19 +2498,25 @@ def calculate_modified_bellman_ford(
         return_matrices: Also return H_final/state_final; None unless requested - bool
     Returns:
         mbf_score: Optimal alignment score, minus match_count_penalty * N when the number of
-            matches N is chosen - float
+        matches N is chosen - float
+
         mbf_orient: Optimal orientation ("for" or "rev") - str
+
         mbf_actions: Optimal alignment arrangement - list of str
+
         mbf_state: H_match, the three penalty sums (each >= 0) and F_total of the optimal
-            alignment, before match_count_penalty - dict
+        alignment, before match_count_penalty - dict
+
         H_final: Best score of an alignment ending at each DP cell - np.array (F+1, L+M), None
-            unless requested
+        unless requested
+
         state_final: H, the best score (see _state_space()), by DP cell and state (see _state_matrices()), or without
-            global_exact, by DP cell with the state fields a penalty depends on (see
-            _one_state_matrices()), None unless requested - dict
+        global_exact, by DP cell with the state fields a penalty depends on (see
+        _one_state_matrices()), None unless requested - dict
+
         mbf_profile: Best score with exactly N matches, by N - np.array (min(F, L-M+1,
-            match_count_max) + 1,), None unless a match count penalty, fraction, maximum or
-            return_match_profile
+        match_count_max) + 1,), None unless a match count penalty, fraction, maximum or
+        return_match_profile
     '''
     assert matrix_f.shape[-1] == matrix_l.shape[-1]
     assert sim_for.shape == sim_rev.shape

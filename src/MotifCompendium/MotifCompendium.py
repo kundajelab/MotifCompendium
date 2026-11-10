@@ -75,14 +75,19 @@ def set_compute_options(
 
     Note:
         Not setting an argument or setting an argument to None will leave the option at
-          its current value.
+        its current value.
+
         CuPy is required to use GPU acceleration.
+
         If possible, it is recommended to use GPU acceleration.
+
         It is recommended to set max_cpus to the maximum number of available CPUs.
+
         Multi-GPU calculation is currently not supported.
+
         If memory constraints are not an issue, set max_chunk to -1 for faster
-          performance. Otherwise, set max_chunk so that calculations fit in memory. For
-          a GPU with ~12GB of memory, use max_chunk=1152.
+        performance. Otherwise, set max_chunk so that calculations fit in memory. For
+        a GPU with ~12GB of memory, use max_chunk=1152.
     """
     if max_cpus is not None:
         if isinstance(max_cpus, int) and max_cpus < 1:
@@ -190,8 +195,9 @@ def inspect(file_loc: str) -> pd.DataFrame:
 
     Note:
         This function does not ever explicitly load the full object into memory.
+
         Files saved before objectspec 1 (with their images under "__images") can also
-          be inspected.
+        be inspected.
     """
     if not os.path.exists(file_loc):
         raise FileNotFoundError(f"File {file_loc} does not exist.")
@@ -226,8 +232,10 @@ def load_old_compendium(file_loc: str) -> MotifCompendium:
 
     Note:
         Assumes the file is an h5py file with a 'motifs' dataset and a DataFrame called
-          'metadata'. 8-channel motifs are converted to signed 4-channel motifs.
+        'metadata'. 8-channel motifs are converted to signed 4-channel motifs.
+
         For files saved since the 1.0 release, use load().
+
         Objects will forcibly be loaded safely.
     """
     if not os.path.exists(file_loc):
@@ -1044,21 +1052,22 @@ class MotifCompendium:
             image_name: The name of the images to save the logos as.
             logo_plotting_kws: A dictionary of keyword arguments that certain attributes
               about the logo plots. The allowed keys are:
-                - "ic_scale": Whether or not the motifs should be IC scaled when
-                    plotting. If not specified, ic_scale is set to True.
-                - "trim": A bool or float/int indicating how the motifs should be
-                    trimmed when plotting. If not specified, trim is set to False. If
-                    False, the motif will not be trimmed at all. If True, the motif will
-                    be trimmed at the flanks with a standard threshold of 1/L. If a
-                    number is provided, that number must be in [0, 1], and will define
-                    the trimming threshold. At a value of 0, only zero positions are
-                    trimmed and at a value of 1, all positions would be trimmed. If trim
-                    is not False, then the motif is not repositioned or reindexed.
-                - "bgcolor": The background color of the logo plot. If not specified,
-                    the background color will be white.
-                - "length": An int: the motif is trimmed to the window of this length
-                    with the maximum importance. If not specified, no such trimming is
-                    done. Cannot be combined with "trim".
+
+              - "ic_scale": Whether or not the motifs should be IC scaled when
+                plotting. If not specified, ic_scale is set to True.
+              - "trim": A bool or float/int indicating how the motifs should be
+                trimmed when plotting. If not specified, trim is set to False. If
+                False, the motif will not be trimmed at all. If True, the motif will
+                be trimmed at the flanks with a standard threshold of 1/L. If a
+                number is provided, that number must be in [0, 1], and will define
+                the trimming threshold. At a value of 0, only zero positions are
+                trimmed and at a value of 1, all positions would be trimmed. If trim
+                is not False, then the motif is not repositioned or reindexed.
+              - "bgcolor": The background color of the logo plot. If not specified,
+                the background color will be white.
+              - "length": An int: the motif is trimmed to the window of this length
+                with the maximum importance. If not specified, no such trimming is
+                done. Cannot be combined with "trim".
         """
         # Check inputs
         utils_motif.validate_motif_stack(motifs)
@@ -1409,20 +1418,23 @@ class MotifCompendium:
               algorithm in the algorithm list. If a dictionary is keyed by algorithm
               name, its values are used for those algorithms; other keys are shared by
               every step. A "weight_col" entry names a metadata column of weights for
-              that step. For example:
+              that step. For example::
+
                 algorithm=["cpm_leiden", "k_centroids"],
                 algorithm_kwargs=[
                     {"similarity_threshold": 0.9, "resolution_parameter": 0.5},
                     {"weight_col": "col1", "assignment_threshold": 0.01},
                 ]
+
             **kwargs: Additional named arguments specific to the clustering algorithm of
                 choice. With a list of algorithms, they are passed to every algorithm.
 
         Note:
             Review MotifCompendium.utils.clustering.cluster() for available clustering
-              algorithms and algorithm-specific arguments.
+            algorithms and algorithm-specific arguments.
+
             Only one of cluster_within, cluster_on, or cluster_within_on can be used at
-              once.
+            once.
         """
         # Check arguments
         if not (
@@ -1667,22 +1679,23 @@ class MotifCompendium:
             with_stats: Whether or not to compute and store extra quality statistics
               columns. If True, it adds the following columns, which have per-cluster
               information to the returned pd.DataFrame:
-                - "lowest_internal_similarity": The lowest internal similarity.
-                - "lowest_internal_similarity_motif1_name": The name of the first motif
-                  contributing to the lowest internal similarity.
-                - "lowest_internal_similarity_motif1_motif": The motif of the first
-                  motif contributing to the lowest internal similarity.
-                - "lowest_internal_similarity_motif2_name": The name of the second motif
-                  contributing to the lowest internal similarity.
-                - "lowest_internal_similarity_motif2_motif": The motif of the second
-                  motif contributing to the lowest internal similarity.
-                - "highest_external_similarity": The highest external similarity.
-                - "highest_external_similarity_cluster": The cluster within which the
-                  highest external similarity motif is found in.
-                - "highest_external_similarity_motif_name": The name of the motif in the
-                  external cluster that is driving high external similarity.
-                - "highest_external_similarity_motif_motif": The motif of the motif in
-                  the external cluster that is driving high external similarity.
+
+              - "lowest_internal_similarity": The lowest internal similarity.
+              - "lowest_internal_similarity_motif1_name": The name of the first motif
+                contributing to the lowest internal similarity.
+              - "lowest_internal_similarity_motif1_motif": The motif of the first
+                motif contributing to the lowest internal similarity.
+              - "lowest_internal_similarity_motif2_name": The name of the second motif
+                contributing to the lowest internal similarity.
+              - "lowest_internal_similarity_motif2_motif": The motif of the second
+                motif contributing to the lowest internal similarity.
+              - "highest_external_similarity": The highest external similarity.
+              - "highest_external_similarity_cluster": The cluster within which the
+                highest external similarity motif is found in.
+              - "highest_external_similarity_motif_name": The name of the motif in the
+                external cluster that is driving high external similarity.
+              - "highest_external_similarity_motif_motif": The motif of the motif in
+                the external cluster that is driving high external similarity.
 
         Returns:
             A pd.DataFrame containing information about the lowest intra-cluster
@@ -1693,7 +1706,8 @@ class MotifCompendium:
 
         Note:
             If with_stats is True, it is assumed that "name" is a column in the
-              MotifCompendium.
+            MotifCompendium.
+
             With a single cluster, the highest_external_similarity columns are NaN.
         """
         # Cache cluster --> idxs dictionary
@@ -1852,24 +1866,28 @@ class MotifCompendium:
               annotations to group motifs by. Each row in the new MotifCompendium will
               correspond to a value in this column.
             aggregations: A list of tuples of strings: (source, method, save).
-                source: The name of the column in the metadata to aggregate.
-                method: The aggregation method to use. The possible choices are:
-                    - "count": This option counts the number of values in the source
-                        column for each cluster.
-                    - "unique": This option counts the number of unique values in the
-                        source column for each cluster.
-                    - "sum": This option sums the values in the source column for each
-                        cluster.
-                    - "average" or "avg" or "mean": This option averages the values in
-                        the source column for each cluster. NaN if a cluster has no
-                        values (or only zero weights).
-                    - "concatenate" or "concat": This option lists all the unique values
-                        in the source column for each cluster.
-                    - "concat_counted": This option lists all the unique values and
-                        their number of occurrences in the source column for each
-                        cluster.
-                save: The name of the column in the new metadata to save the aggregated
-                  data to.
+
+              source: The name of the column in the metadata to aggregate.
+
+              method: The aggregation method to use. The possible choices are:
+
+              - "count": This option counts the number of values in the source
+                column for each cluster.
+              - "unique": This option counts the number of unique values in the
+                source column for each cluster.
+              - "sum": This option sums the values in the source column for each
+                cluster.
+              - "average" or "avg" or "mean": This option averages the values in
+                the source column for each cluster. NaN if a cluster has no
+                values (or only zero weights).
+              - "concatenate" or "concat": This option lists all the unique values
+                in the source column for each cluster.
+              - "concat_counted": This option lists all the unique values and
+                their number of occurrences in the source column for each
+                cluster.
+
+              save: The name of the column in the new metadata to save the aggregated
+              data to.
             compute_quality_stats: Whether or not to compute quality statistics for the
               clustering. If True, the quality statistics will be saved in the metadata
               of the returned MotifCompendium.
@@ -1891,16 +1909,19 @@ class MotifCompendium:
 
         Note:
             Any non-supported aggregations types must be added manually to the cluster
-              average MotifCompendium after it has been created.
+            average MotifCompendium after it has been created.
+
             Turning compute_quality_stats off can save time but the quality statistics
-              it generates are useful to have.
+            it generates are useful to have.
+
             With a single cluster, there is no other cluster to compare with: the
-              best-match and highest-external-similarity statistics are None and their
-              logos are not added.
+            best-match and highest-external-similarity statistics are None and their
+            logos are not added.
+
             Aggregations cannot save to column names "name", "source_cluster",
-              "best_match_similarity", "min_internal_similarity",
-              "max_external_similarity" as these column names have reserved usage in this
-              function.
+            "best_match_similarity", "min_internal_similarity",
+            "max_external_similarity" as these column names have reserved usage in this
+            function.
         """
         # Set up aggregations
         aggregations_dicts = []
@@ -2144,8 +2165,9 @@ class MotifCompendium:
 
         Note:
             Assumes self.metadata has a "name" column.
+
             If you just want to plot cluster averages, consider doing
-              mc.cluster_averages(group_by).motif_collection_html(html_out, "name").
+            mc.cluster_averages(group_by).motif_collection_html(html_out, "name").
         """
         # Prepare groups/names/motifs
         if isinstance(group_by, str):
@@ -2519,8 +2541,9 @@ class MotifCompendium:
 
         Note:
             Assumes self.metadata has a "name" column.
+
             Consider visualizing just one cluster at a time with
-              mc[mc["cluster"] == "cluster_1"].heatmap().
+            mc[mc["cluster"] == "cluster_1"].heatmap().
         """
         if similarity_threshold is not None:
             if not (

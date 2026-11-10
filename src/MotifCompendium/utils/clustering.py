@@ -138,8 +138,8 @@ def cluster(
 
     Given a similarity matrix, a similarity threshold, and a choice of algorithm, return
     a clustering of the similarity matrix. The clustering is a list that assigns each
-      index in the similarity matrix to a number number. When a list of algorithms is
-      given, they run in order, each initialized with the membership from the previous one.
+    index in the similarity matrix to a number number. When a list of algorithms is
+    given, they run in order, each initialized with the membership from the previous one.
 
     Args:
         similarity_matrix: A square similarity matrix.
@@ -147,21 +147,22 @@ def cluster(
           similar. Can be overridden per algorithm step with algorithm_kwargs.
         algorithm: Which clustering algorithm to use, or a list of algorithms to run in
           order. Supported options:
-            - "mod_leiden": Leiden clustering with modularity as the quality function.
-            - "leiden": Leiden clustering with Reichardt & Bornholdt's quality function
-                and a configuration model as a null.
-            - "cpm" or "cpm_leiden": Leiden clustering with the constant Potts model.
-            - "cc": Connected-component clustering.
-            - "dense_cc": Densely connected-component clustering.
-            - "spectral": Spectral clustering.
-            - "k_centroids": K-means-style clustering, by taking the mean of the cluster
-                ("centroid"). Requires motifs, alignment_rc_matrix and
-                alignment_h_matrix.
-            - "k_medoids": K-means-style clustering, by taking the medoid of the cluster.
-            - "k_mean_distance": K-means-style clustering, by the mean similarity to all
-                cluster members.
-            - "k_median_distance": K-means-style clustering, by the median similarity to
-                all cluster members.
+
+          - "mod_leiden": Leiden clustering with modularity as the quality function.
+          - "leiden": Leiden clustering with Reichardt & Bornholdt's quality function
+            and a configuration model as a null.
+          - "cpm" or "cpm_leiden": Leiden clustering with the constant Potts model.
+          - "cc": Connected-component clustering.
+          - "dense_cc": Densely connected-component clustering.
+          - "spectral": Spectral clustering.
+          - "k_centroids": K-means-style clustering, by taking the mean of the cluster
+            ("centroid"). Requires motifs, alignment_rc_matrix and
+            alignment_h_matrix.
+          - "k_medoids": K-means-style clustering, by taking the medoid of the cluster.
+          - "k_mean_distance": K-means-style clustering, by the mean similarity to all
+            cluster members.
+          - "k_median_distance": K-means-style clustering, by the median similarity to
+            all cluster members.
         motifs: The (N, L, 4) motifs corresponding to the similarity matrix. Required for
           "k_centroids".
         alignment_rc_matrix: The (N, N) reverse complement alignment matrix. Required for
@@ -185,8 +186,10 @@ def cluster(
 
     Note:
         Please look through the possible clustering algorithm options in this function.
-        Per-step algorithm_kwargs override shared **kwargs and the top-level arguments,
-          e.g.:
+
+        Per-step algorithm_kwargs override shared ``**kwargs`` and the top-level
+        arguments, e.g.::
+
           algorithm=["cpm_leiden", "k_centroids"],
           algorithm_kwargs=[
               {"similarity_threshold": 0.9, "resolution_parameter": 0.5},
