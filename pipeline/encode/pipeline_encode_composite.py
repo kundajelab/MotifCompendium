@@ -180,6 +180,52 @@ def _combine_order(metadata, group):
     return keys["row"].astype(int).tolist()
 
 
+def _is_true(values):
+    """A boolean column as bool (True, "True", 1; missing: False)."""
+    return values.map(lambda v: (not pd.isna(v)) and str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
+
+
+def rename_singles_named_as_composites(mc_single):
+    """
+    C5 singles whose readable label is a composite's ("::") though they are not composites: the combine's Bellman step
+    turned them into singles after the combine had named them (pipeline_encode.py, assign_mbf_composites(): label, core
+    and flank labels rewritten; label_readable and prename kept). Each takes its label as its readable label and the
+    prename of the combine's naming rule ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself), so its C5
+    name follows its final label. In place (mc_single's metadata); returns how many.
+    """
+    metadata = mc_single.metadata
+    stale = ~_is_true(metadata[MetadataCols.composite_col]) & metadata[LabelCols.label_readable_col].astype(str).str.contains("::", regex=False).to_numpy()
+    if not stale.any():
+        return 0
+    rows = np.flatnonzero(stale)  # positions
+    label = metadata[LabelCols.label_col].astype(str).to_numpy()[rows]
+    sign = np.where(metadata[MetadataCols.posneg_col].to_numpy()[rows] == "pos", "pos", "neg")
+    confidence = metadata[LabelCols.label_conf_col].to_numpy()[rows]
+    conf = np.select([confidence == LabelCols.label_confs[i] for i in range(3)], LabelCols.label_confs_simple[:-1],
+                     default=LabelCols.label_confs_simple[2])
+    prename = np.array([l if l in FilterArgs.filter_flag_types else f"{l}_{s}_{c}" for l, s, c in zip(label, sign, conf)],
+                       dtype=object)
+    for col, values in ((LabelCols.label_readable_col, label), (MetadataCols.prename_col, prename)):
+        metadata[col] = metadata[col].astype(object)
+        metadata.iloc[rows, metadata.columns.get_loc(col)] = values
+    return int(stale.sum())
+
+
+def check_composite_names(metadata):
+    """
+    C5's names against its composites: a composite's name and label have "::" (core::flank), a single's neither
+    (e.g. analysis/matrix_tf.py and matrix_celltype.py tell composites by "::" in the name). Raises ValueError if not.
+    """
+    is_composite = _is_true(metadata[MetadataCols.composite_col])
+    for col in (MetadataCols.name_col, LabelCols.label_col):
+        has = metadata[col].astype(str).str.contains("::", regex=False).to_numpy()
+        bad = (is_composite & ~has) | (~is_composite & has)
+        if bad.any():
+            examples = metadata.loc[bad, [MetadataCols.name_col, LabelCols.label_col, MetadataCols.composite_col]].head(5).to_dict("records")
+            raise ValueError(f"C5 {col}: {int((is_composite & ~has).sum())} composites without '::', "
+                             f"{int((~is_composite & has).sum())} singles with '::', e.g. {examples}")
+
+
 def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_nosynergy,
                             mcid_prefix, safe):
     """
@@ -269,6 +315,7 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     mc_encode[MetadataCols.simple_name_col] = mc_encode[MetadataCols.prename_col]
     if mc_encode[name_col].isna().any() or not mc_encode[name_col].is_unique:
         raise ValueError("Encodecluster names are missing or not unique (prename)")
+    check_composite_names(mc_encode.metadata)
     logging.info(f"Encodecluster level: {len(mc_encode)} encodeclusters")
 
     # Membership table: each C4 crosscluster (its MCID, name, source_cluster), with its encodecluster
@@ -414,6 +461,12 @@ def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered,
     mc_crosscluster_single = mc_crosscluster[~mc_crosscluster[MetadataCols.unique_id_col].astype(str).isin(mc_encode_composite_ids) & ~mc_crosscluster_error]
     logging.info(f"C5 singles: {len(mc_crosscluster_single)} of {len(mc_crosscluster)} filtered crossclusters "
                  f"({len(mc_encode_composite_ids)} composites, {int(mc_crosscluster_error.sum())} dropped as errors)")
+    # Singles named as composites: the combine names its crossclusters (prename, from label_readable) before its
+    # Bellman step, which can turn a low-confidence composite into a single (pipeline_encode.py, assign_mbf_composites():
+    # label, core and flank labels rewritten, label_readable and prename kept). Such a single is named by its final label
+    renamed = rename_singles_named_as_composites(mc_crosscluster_single)
+    if renamed:
+        logging.info(f"C5 singles named as composites by the combine, renamed by their label: {renamed}")
 
     # Re-Combine: Full ENCODE MotifCompendium
     mc_encode_columns = list(dict.fromkeys(mc_crosscluster_single.columns() + mc_encode_composite.columns()))  # in order: reproducible
