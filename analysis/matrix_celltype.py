@@ -11,11 +11,11 @@ cluster (C1: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of
               blue ProCapNet, black both (BPNet's motifs left out: its models have no cell types)
 Rows: the cell types of --organ-tsv, by system, then organ, then cell type, each system's rows ordered by a
 clustering; all other cell types (cell lines and the cell types the table does not have) collapsed into one row,
-"cell-line", at the end; labels sized to the rows (no overlap), the systems' brackets left of them. Columns: the single
-motifs (left), then the composite ones (right; composite of C3, encode: of C5), each half by hierarchical clustering
-(weighted Euclidean, average linkage) into --n-col-clusters groups, ordered by their mean fill, then by a clustering
-within each group (encode: on whether any model has the motif in the cell type). Only the compendiums' metadata is
-read.
+"cell-line", at the end; labels at the column labels' font size, one per k rows (k the smallest at which they do not
+overlap), the systems' brackets left of them. Columns: the single motifs (left), then, past a gap, the composite ones
+(right: "::" in their name), each half by hierarchical clustering (weighted Euclidean, average linkage) into
+--n-col-clusters groups, ordered by their mean fill, then by a clustering within each group (encode: on whether any
+model has the motif in the cell type). Only the compendiums' metadata is read.
 
 Outputs, per matrix (by default <chrombpnet-combined-dir>/eval, <procapnet-combined-dir>/eval and
 <--encode-mc's directory>/../eval):
@@ -52,8 +52,7 @@ NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
 CELLTYPE_COL = "celltype"
 MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
-ENCODECLUSTER_NAME_COL = "encodecluster_name"
-COMPOSITE_COL = "composite"  # C3 -> its final ENCODE motif (NaN: none)
+ENCODECLUSTER_NAME_COL = "encodecluster_name"  # C3 -> its final ENCODE motif (NaN: none)
 CELL_LINE = "cell-line"
 
 MATRICES = ["chrombpnet", "procapnet", "encode"]
@@ -168,33 +167,26 @@ def ordered_halves(binary: pd.DataFrame, composite: dict, n_clusters: int) -> li
 
 
 #### PLOT ---------------------------------------------------------------------------------------------------------
-def mark_halves(ax, halves: list, fontsize: float) -> None:
-    """A line between the halves of a heatmap's columns; each half's name and size above it."""
-    start = 0
-    for i, (label, cols) in enumerate(halves):
-        if i:
-            ax.axvline(start, color="black", linewidth=1.5)
-        if cols:
-            text = f"{label} ({len(cols):,})"
-            if len(cols) / sum(len(c) for _, c in halves) < 0.2:  # a narrow half: its name on two lines
-                text = text.replace(" ", "\n", 1)
-            ax.text(start + len(cols) / 2, 1.005, text, transform=ax.get_xaxis_transform(), ha="center",
-                    va="bottom", fontsize=fontsize)
-        start += len(cols)
+def composite_by_name(metadata: pd.DataFrame) -> dict:
+    """name -> composite: "::" in its simple_name (its subunits' labels joined by "::")."""
+    return dict(zip(metadata[NAME_COL], metadata[SIMPLE_NAME_COL].astype(str).str.contains("::", regex=False)))
 
 
-def fit_ytick_labels(ax, labels: list, max_size: float = 10.0, min_size: float = 6.0) -> float:
-    """One label per k rows of a heatmap, k the smallest at which a label of min_size fits (0.8 x k rows' height,
-    the axes laid out): no two overlap. Returns the font size."""
+def half_title(label: str, n: int, fraction: float) -> str:
+    """A half's name and size; on two lines if the half is narrow."""
+    text = f"{label} ({n:,})"
+    return text.replace(" ", "\n", 1) if fraction < 0.2 else text
+
+
+def fit_ytick_labels(ax, labels: list, size: float) -> int:
+    """Labels at the font size given, one per k rows of a heatmap, k the smallest at which no two overlap (a label
+    1.25 x its size high, the axes laid out). Returns k."""
     ax.figure.canvas.draw()
     row_pt = ax.get_window_extent().height / ax.figure.dpi * 72 / len(labels)
-    step = 1
-    while min(max_size, 0.8 * step * row_pt) < min_size:
-        step += 1
-    size = min(max_size, 0.8 * step * row_pt)
+    step = max(1, int(np.ceil(1.25 * size / row_pt)))
     ax.set_yticks(np.arange(len(labels)) + 0.5)
     ax.set_yticklabels([label if i % step == 0 else "" for i, label in enumerate(labels)], rotation=0, fontsize=size)
-    return size
+    return step
 
 
 def add_category_brackets(ax, categories: list, x_pos: float, line_width: float, font_size: float) -> None:
@@ -219,33 +211,44 @@ def add_category_brackets(ax, categories: list, x_pos: float, line_width: float,
 
 def plot_matrix(codes: pd.DataFrame, colors: list, rows: pd.DataFrame, column_labels: dict, xlabel: str,
                 output_dir: str, halves: list, bracket_x: float | None = None, legend: list | None = None) -> None:
-    """Heatmap of integer codes (code i -> colors[i]), its columns in halves (single, composite motifs), its systems
-    bracketed left of the row labels (bracket_x: axes coordinates; None: just left of the longest label); saves the
-    matrix and the figure."""
+    """Heatmaps of integer codes (code i -> colors[i]), one per half of the columns (single, composite motifs; widths
+    as their columns, a gap between), the systems bracketed left of the row labels (bracket_x: axes coordinates of the
+    left half; None: just left of the longest label); saves the matrix and the figure."""
     os.makedirs(output_dir, exist_ok=True)
     tsv_path = os.path.join(output_dir, "motif-celltype_matrix.tsv")
     codes.to_csv(tsv_path, sep="\t")
     logging.info(f"Saved {tsv_path}")
 
-    fig, ax = plt.subplots(figsize=(15, 15))
-    sns.heatmap(codes.rename(columns=column_labels), ax=ax, cmap=ListedColormap(colors), vmin=-0.5,
-                vmax=len(colors) - 0.5, cbar=False)
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel("")
+    halves = [(label, cols) for label, cols in halves if cols]
+    total = sum(len(cols) for _, cols in halves)
+    fig, axes = plt.subplots(1, len(halves), figsize=(15, 15), sharey=True, squeeze=False, layout="constrained",
+                             gridspec_kw={"width_ratios": [len(cols) for _, cols in halves]})
+    fig.get_layout_engine().set(wspace=0.015)
+    axes = axes[0]
+    for ax, (label, cols) in zip(axes, halves):
+        sns.heatmap(codes[cols].rename(columns=column_labels), ax=ax, cmap=ListedColormap(colors), vmin=-0.5,
+                    vmax=len(colors) - 0.5, cbar=False, yticklabels=False)
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        ax.set_title(half_title(label, len(cols), len(cols) / total), fontsize=11)
+    for ax in axes[1:]:
+        ax.tick_params(axis="y", left=False, labelleft=False)
+    fig.supxlabel(xlabel)
     if legend:
-        ax.legend(handles=legend, title="Model", loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
-    fig.tight_layout()
-    size = fit_ytick_labels(ax, list(codes.index))
-    mark_halves(ax, halves, fontsize=11)
-    fig.tight_layout()
-    # The systems' brackets: left of the row labels
+        axes[-1].legend(handles=legend, title="Model", loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+    size = axes[0].get_xticklabels()[0].get_fontsize()
+    step = fit_ytick_labels(axes[0], list(codes.index), size)
+    logging.info(f"Row labels: every {step}")
+    # The systems' brackets: left of the row labels, the layout frozen first (a later pass would resize the axes and so
+    # move the brackets, placed in axes coordinates, against the labels, placed in points)
     fig.canvas.draw()
+    fig.set_layout_engine("none")
     if bracket_x is None:
         renderer = fig.canvas.get_renderer()
-        left = min(t.get_window_extent(renderer).x0 for t in ax.get_yticklabels() if t.get_text())
-        bracket_x = ax.transAxes.inverted().transform((left, 0))[0] - 0.004
+        left = min(t.get_window_extent(renderer).x0 for t in axes[0].get_yticklabels() if t.get_text())
+        bracket_x = axes[0].transAxes.inverted().transform((left, 0))[0] - 0.004
     systems = rows.set_index(CELLTYPE_COL).loc[codes.index, "system"].str.replace("-system", "").tolist()
-    add_category_brackets(ax, systems, x_pos=bracket_x, font_size=size + 1, line_width=1)
+    add_category_brackets(axes[0], systems, x_pos=bracket_x, font_size=size, line_width=1)
     for fmt in ("svg", "png"):
         path = os.path.join(output_dir, f"motif-celltype_matrix.{fmt}")
         fig.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
@@ -267,7 +270,7 @@ def atlas_matrix(combined_dir: str, label: str, organ_df: pd.DataFrame, args, ou
     logging.info(f"{binary.shape[0]} cell types, {binary.shape[1]} of the {len(c3)} motifs")
     rows, binary = collapse_rows(binary, organ_df)
     binary = binary.loc[order_rows(binary, rows)]
-    halves = ordered_halves(binary, dict(zip(c3[NAME_COL], c3[COMPOSITE_COL])), args.n_col_clusters)
+    halves = ordered_halves(binary, composite_by_name(c3), args.n_col_clusters)
     binary = binary.loc[:, [c for _, cols in halves for c in cols]]
     logging.info(", ".join(f"{h}: {len(cols)}" for h, cols in halves))
     plot_matrix(binary, ["white", "black"], rows, simplest_names(c3), f"ENCODE MotifCompendium: {label} motifs",
@@ -300,7 +303,7 @@ def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
         rows, collapsed[source] = collapse_rows(b, organ_df)
     any_model = (sum(collapsed.values()) > 0).astype(int)
     any_model = any_model.loc[order_rows(any_model, rows)]
-    halves = ordered_halves(any_model, dict(zip(encode[NAME_COL], encode[COMPOSITE_COL])), args.n_col_clusters)
+    halves = ordered_halves(any_model, composite_by_name(encode), args.n_col_clusters)
     any_model = any_model.loc[:, [c for _, cols in halves for c in cols]]
     logging.info(", ".join(f"{h}: {len(cols)}" for h, cols in halves))
     codes = sum(bit * collapsed[s].loc[any_model.index, any_model.columns] for s, _, bit in SOURCES)
