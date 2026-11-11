@@ -934,7 +934,9 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
     Modified Bellman-Ford: decompose each motif into reference monomers (bellman_* columns and the
     aligned-reference logo). A motif that is not high or medium confidence becomes a composite (with its core and
     flank labels from the matched reference clusters) when the decomposition finds more than one subunit at a
-    similarity of at least min_single_score, and stops being one otherwise.
+    similarity of at least min_single_score, and stops being one otherwise (its label: the first matched reference
+    cluster's). A high or medium confidence composite stops being one too when the decomposition does not find that,
+    but keeps its own core label (demote_to_own_core()); a high or medium confidence single never becomes a composite.
     """
     # Motifs and their metadata rows are matched by position below
     mc_crosscluster.metadata.reset_index(drop=True, inplace=True)
@@ -1032,6 +1034,10 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
                     mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] = ref_cluster_labels[0] if ref_num > 0 else None
                     mc_crosscluster.metadata.loc[org_idx, LabelCols.label_flank_col] = "::".join(ref_cluster_labels[1:]) if bellman_composite else None
                     mc_crosscluster.metadata.loc[org_idx, LabelCols.label_col] = mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] + "::" + mc_crosscluster.metadata.loc[org_idx, LabelCols.label_flank_col] if bellman_composite else mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]
+            elif composite_i and not bellman_composite:
+                # High, medium: a composite the decomposition does not support becomes a single of its own core label
+                # (its flank dropped; the label and direct label "core::flank" -> core). A single stays one
+                demote_to_own_core(mc_crosscluster.metadata, org_idx)
 
             aligned_motifs[org_idx] = bellman_aligned_ref_collapse # Save aligned motif
 
@@ -1041,6 +1047,27 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
         image_name=CompositeArgs.bellman_logo_col,
         logo_plotting_kws={"ic_scale": False, "trim": 0},
     )
+
+
+def demote_to_own_core(metadata_df, idx):
+    """
+    A composite made a single of its own core label (assign_mbf_composites(): a high or medium confidence composite the
+    decomposition does not support): composite False, one subunit, no flank; its label and direct label
+    "core::flank" -> core (the label: its core label, label_core, else its label's part before "::"; the direct label:
+    its part before "::"). In place, row idx (label).
+    """
+    label = metadata_df.loc[idx, LabelCols.label_col]
+    core = metadata_df.loc[idx, LabelCols.label_core_col]
+    if pd.isna(core) or str(core) == "":
+        core = str(label).split("::")[0]
+    metadata_df.loc[idx, MetadataCols.composite_col] = False
+    metadata_df.loc[idx, MetadataCols.num_subunit_col] = 1
+    metadata_df.loc[idx, LabelCols.label_flank_col] = None
+    metadata_df.loc[idx, LabelCols.label_col] = core
+    if LabelCols.direct_label_col in metadata_df.columns:
+        direct = metadata_df.loc[idx, LabelCols.direct_label_col]
+        if not pd.isna(direct) and "::" in str(direct):
+            metadata_df.loc[idx, LabelCols.direct_label_col] = str(direct).split("::")[0]
 
 
 def write_back_rows(mc, mc_rows, rows, columns, image_names):
@@ -4155,7 +4182,7 @@ def run_encode_combine(args):
             CompositeArgs.bellman_align_col, CompositeArgs.bellman_name_col, CompositeArgs.bellman_label_col,
             MetadataCols.composite_col, MetadataCols.num_subunit_col,
             LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_col,
-        ],
+        ] + ([LabelCols.direct_label_col] if LabelCols.direct_label_col in mc_crosscluster_filtered.columns() else []),  # demote_to_own_core()
         image_names=[CompositeArgs.bellman_logo_col],
     )
 
