@@ -105,9 +105,9 @@ class LogoPlottingInput:
         self.trim = trim
         if trim is not False and length is not None:
             raise ValueError("Cannot specify both trim and length.")
-        if not (isinstance(length, int) or length is None):
+        if not (length is None or (isinstance(length, (int, np.integer)) and not isinstance(length, bool))):
             raise ValueError("length must be an int or None.")
-        self.length = length
+        self.length = None if length is None else int(length)  # e.g. np.int64 -> int
         self.name = name
         # Plot options
         self.bgcolor = bgcolor

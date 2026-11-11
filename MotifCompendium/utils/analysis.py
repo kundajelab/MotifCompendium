@@ -470,8 +470,9 @@ def export_compendium_meme(
         for i in range(len(mc)):
             name = motif_names[i]
             motif = motifs[i]
-            # Trim motif
-            motif = utils_motif.trim_motif(motif, trim_importance)
+            # Trim motif (trim_importance None: not trimmed)
+            if trim_importance is not None:
+                motif = utils_motif.trim_motif(motif, trim_importance)
             if motif is None:  # Entire motif trimmed (e.g. all-zero motif)
                 warnings.warn(f"Skipping motif {name} in MEME export: nothing left after trimming.")
                 continue
@@ -484,8 +485,11 @@ def export_compendium_meme(
             # Write motif
             f.write(f"\nMOTIF {name}\n")
             motif_size_line = f"letter-probability matrix: alength= {motif.shape[1]} w= {motif.shape[0]}"
-            if num_seqlets is not None:
-                motif_size_line += f" nsites= {num_seqlets[i]}\n"
+            if num_seqlets is not None and pd.notna(num_seqlets[i]):  # No nsites for a missing count
+                nsites = num_seqlets[i]
+                if float(nsites).is_integer():  # A count, written as an integer (not e.g. 5.0)
+                    nsites = int(nsites)
+                motif_size_line += f" nsites= {nsites}\n"
             else:
                 motif_size_line += "\n"
             f.write(motif_size_line)

@@ -1031,7 +1031,7 @@ class MotifCompendium:
             if len(key) != len(self.metadata):
                 raise ValueError("Boolean mask must be same length as metadata.")
             keep_idxs = list(np.where(key)[0])
-        elif isinstance(key, list) and key and all(isinstance(x, bool) for x in key):
+        elif isinstance(key, list) and key and all(isinstance(x, (bool, np.bool_)) for x in key):
             if len(key) != len(self.metadata):
                 raise ValueError("Boolean mask must be 1D and same length as metadata.")
             keep_idxs = [i for i, x in enumerate(key) if x]
