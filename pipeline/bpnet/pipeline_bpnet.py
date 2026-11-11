@@ -2628,6 +2628,8 @@ def run_tf_sequential(args):
         ## [Direct] Reference annotations 
         if direct_ref_name_constituents_i:
             # Reference direct: Subset (monomer)
+            mc_ref_direct_i = None  # Other direct types (and clusters without direct references): none, not the
+            # previous cluster's subset
             if direct_type_i == DirectTypeArgs.direct_types[0]:  # ALPHA
                 mc_ref_direct_i = mc_ref_direct[
                     (mc_ref_direct[MetadataCols.name_col].isin(direct_ref_name_constituents_i)) &
@@ -2643,7 +2645,7 @@ def run_tf_sequential(args):
             mc_ref_i = mc_ref_direct[mc_ref_direct[MetadataCols.name_col].isin(ref_name_constituents_i)]  # Ref direct = Ref QC + Ref Invitro
 
             # Annotate with best reference constituents
-            if len(mc_ref_direct_i) > 0:
+            if mc_ref_direct_i is not None and len(mc_ref_direct_i) > 0:
                 assign_direct_composite(
                     target_mc=mc_cluster_i,
                     direct_reference_mc=mc_ref_direct_i,
