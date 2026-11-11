@@ -238,3 +238,12 @@ def test_meme_names(tmp_path):
     )
     mc = MotifCompendium.build_from_pfm({"s": str(meme)}, safe=False)
     assert list(mc["name"]) == ["ID1.Name"]
+
+
+def test_meme_nsites(tmp_path):
+    rng = np.random.default_rng(1)
+    mc = MotifCompendium.build(rng.random((3, 8, 4)), pd.DataFrame({"name": ["a", "b", "c"], "num_seqlets": [5, np.nan, 3]}), safe=False)
+    path = str(tmp_path / "x.meme")
+    analysis_export.export_meme(mc, "name", path)
+    lines = [line for line in open(path) if line.startswith("letter-probability matrix")]
+    assert [line.split("nsites= ")[1].strip() if "nsites" in line else None for line in lines] == ["5", None, "3"]

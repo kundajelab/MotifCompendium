@@ -213,8 +213,11 @@ def export_meme(
             # Write motif
             f.write(f"\nMOTIF {name}\n")
             motif_size_line = f"letter-probability matrix: alength= {motif.shape[1]} w= {motif.shape[0]}"
-            if num_seqlets is not None and pd.notna(num_seqlets[i]):
-                motif_size_line += f" nsites= {num_seqlets[i]}\n"
+            if num_seqlets is not None and pd.notna(num_seqlets[i]):  # No nsites for a missing count
+                nsites = num_seqlets[i]
+                if float(nsites).is_integer():  # A count, written as an integer (not e.g. 5.0)
+                    nsites = int(nsites)
+                motif_size_line += f" nsites= {nsites}\n"
             else:
                 motif_size_line += "\n"
             f.write(motif_size_line)
