@@ -2221,7 +2221,10 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     from the level's saved outputs, run_encodecluster_constituents()): the crossclusters (C4, <output-dir>) get the
     number, name and filter flag (True when in no encodecluster) of their encodecluster
     (VisualizeArgs.encodecluster_{cluster,name,flag}_col); every atlas level (by its crosscluster) and the motif
-    indexes its name and filter flag (each level's crosscluster: export_crosscluster_constituents()).
+    indexes its name and filter flag (each level's crosscluster: export_crosscluster_constituents()). Every one of
+    them, at every level, also gets its encodecluster's labels (encodecluster_label_values(): encodecluster_composite,
+    _label, _label_core, _label_flank, _simple_name), so a C5 composite's "core::flank" label reaches all its
+    subclusters; each level's own label columns stay its own (columns about another level are named after it).
     C5's filter, on every atlas level and the atlas pipelines' motif indexes: a row whose crosscluster the combine kept
     but that is in no encodecluster (C5 left it out: no-synergy, composite-unannotated) is removed too (filter flag True,
     flag type: why, confidence: flag; apply_encodecluster_filter()), so each atlas level's _filtered holds exactly its
@@ -2250,11 +2253,21 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
         [CompositeArgs.flag_type_no_synergy, CompositeArgs.flag_type_unannotated])
     left_out_type_by_crosscluster_name = dict(zip(membership.loc[left_out, name_col],
                                             membership.loc[left_out, encodecluster_flag_type_col]))
+    # Its encodecluster's labels, by the encodecluster's name: composite (bool), label ("core::flank" for a composite),
+    # core and flank labels, simple name (encodecluster_label_values())
+    label_values_by_encodecluster_name = encodecluster_label_values(mc_encodecluster.metadata)
+
+    def add_label_cols(target, encodecluster_names):
+        """Its encodecluster's labels (VisualizeArgs.encodecluster_{composite,label,label_core,label_flank,simple_name}_col;
+        missing: in no encodecluster), by the encodecluster's name (a Series, the rows' order)."""
+        for col, values in label_values_by_encodecluster_name.items():
+            target[col] = encodecluster_names.map(values).to_numpy(dtype=object)
 
     def add_encodecluster_cols(metadata_df, by_crosscluster_name_col):
-        """Its encodecluster's name and filter flag (True: none), by its crosscluster's name."""
+        """Its encodecluster's name, filter flag (True: none) and labels, by its crosscluster's name."""
         metadata_df[encodecluster_name_col] = metadata_df[by_crosscluster_name_col].map(encodecluster_name_by_crosscluster_name)
         metadata_df[encodecluster_flag_col] = metadata_df[encodecluster_name_col].isna()
+        add_label_cols(metadata_df, metadata_df[encodecluster_name_col])
         return metadata_df
 
     # C5's filter on a level below: why each crosscluster is in no encodecluster (the membership's flag type)
@@ -2306,6 +2319,7 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
         mc_level[encodecluster_cluster_col] = np.array([None if pd.isna(n) else int(n) for n in numbers], dtype=object)
         mc_level[encodecluster_name_col] = crosscluster_ids.map(membership_by_id[encodecluster_name_col]).to_numpy()
         mc_level[encodecluster_flag_col] = numbers.isna().to_numpy()
+        add_label_cols(mc_level, crosscluster_ids.map(membership_by_id[encodecluster_name_col]))
         mc_level.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(metadata_path, sep="\t", index=False)
         save_replace(mc_level, mc_path)
     # The modelclusters the crossclusters were combined from
@@ -2407,6 +2421,30 @@ MOTIF_COUNTS_SCORES = {"counts": "Counts", "profile": "Profile"}
 def _as_flag(values):
     """A filter flag column as bool (True/False, their strings, 1/0; missing: True, as no crosscluster)."""
     return values.map(lambda v: True if pd.isna(v) else str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
+
+
+def encodecluster_label_values(encodecluster_metadata):
+    """
+    The labels export_encodecluster_constituents() gives every level below its encodecluster (C5), by the
+    encodecluster's name: {VisualizeArgs.encodecluster_*_col: Series (index: encodecluster name)} for composite (bool:
+    True, "True", 1), label ("core::flank" for a composite), core and flank labels and simple name. A label column the
+    encodecluster level lacks gives no values (missing at every level).
+    """
+    names = encodecluster_metadata[MetadataCols.name_col].astype(str).to_numpy()
+    values = {}
+    for col, source_col in ((VisualizeArgs.encodecluster_composite_col, MetadataCols.composite_col),
+                            (VisualizeArgs.encodecluster_label_col, LabelCols.label_col),
+                            (VisualizeArgs.encodecluster_label_core_col, LabelCols.label_core_col),
+                            (VisualizeArgs.encodecluster_label_flank_col, LabelCols.label_flank_col),
+                            (VisualizeArgs.encodecluster_simple_name_col, MetadataCols.simple_name_col)):
+        if source_col not in encodecluster_metadata.columns:
+            values[col] = pd.Series(dtype=object)
+            continue
+        source = encodecluster_metadata[source_col]
+        if col == VisualizeArgs.encodecluster_composite_col:
+            source = source.map(lambda v: (not pd.isna(v)) and str(v).strip().lower() in ("true", "1", "1.0"))
+        values[col] = pd.Series(source.to_numpy(dtype=object), index=names)
+    return values
 
 
 def _yaml_lines(value, indent=0):

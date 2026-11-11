@@ -826,6 +826,13 @@ class Encode_VisualizeArgs:
     encodecluster_mcid_col: str = 'encodecluster_MCID'
     encodecluster_simple_name_col: str = 'encodecluster_simple_name'
     encodecluster_flag_type_col: str = 'encodecluster_flag_type'
+    # Its encodecluster's labels at every level below (the propagate, export_encodecluster_constituents()): whether it
+    # is a composite, its label ("core::flank" for a composite), core and flank labels, and simple name. Each level's
+    # own label columns stay its own
+    encodecluster_composite_col: str = 'encodecluster_composite'
+    encodecluster_label_col: str = 'encodecluster_label'
+    encodecluster_label_core_col: str = 'encodecluster_label_core'
+    encodecluster_label_flank_col: str = 'encodecluster_label_flank'
     atlas_col: str = 'atlas'
     sort_col: str = 'sort'
 
