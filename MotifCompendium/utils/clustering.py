@@ -553,10 +553,11 @@ def densely_cc_clustering(
     #   If init_membership is provided, order based on membership. 
     #   If seed is 0, do not shuffle.
     N = adjacency_matrix.shape[0]
-    if (isinstance(init_membership, np.ndarray) 
-        and init_membership.ndim == 1 
-        and init_membership.shape[0] == N
-    ):
+    if init_membership is not None:
+        init_membership = np.asarray(init_membership)
+        if init_membership.ndim != 1 or init_membership.shape[0] != N:
+            raise ValueError("init_membership must be a vector with one entry per node.")
+    if init_membership is not None:
         _, first_idx, inverse = np.unique(init_membership, return_index=True, return_inverse=True)
         cluster_rank = np.argsort(np.argsort(first_idx))  # Rank clusters by first occurrence
         node_order = np.argsort(cluster_rank[inverse], kind="stable")  # Order nodes by first occurrence of their membership

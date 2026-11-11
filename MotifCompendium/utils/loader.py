@@ -443,17 +443,18 @@ def _load_pfm_file_pfm_format(
                 continue
             if active_pfm:
                 if x.startswith(">"):
-                    # submit
-                    current_pfm_np = pd.DataFrame(current_pfm).to_numpy()
-                    if motif_length is not None:
-                        current_pfm_np = utils_motif.resize_motif(
-                            current_pfm_np, motif_length, ic=True
+                    # submit (a header without matrix rows is no motif, as at the end of the file)
+                    if len(current_pfm["A"]) > 0:
+                        current_pfm_np = pd.DataFrame(current_pfm).to_numpy()
+                        if motif_length is not None:
+                            current_pfm_np = utils_motif.resize_motif(
+                                current_pfm_np, motif_length, ic=True
+                            )
+                        longest_motif_length = max(
+                            longest_motif_length, current_pfm_np.shape[0]
                         )
-                    longest_motif_length = max(
-                        longest_motif_length, current_pfm_np.shape[0]
-                    )
-                    pfms.append(current_pfm_np)
-                    names.append(current_pfm_name)
+                        pfms.append(current_pfm_np)
+                        names.append(current_pfm_name)
                     # restart
                     current_pfm_name = x[1:]
                     current_pfm = {"A": [], "C": [], "G": [], "T": []}

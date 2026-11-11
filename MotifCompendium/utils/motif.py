@@ -751,10 +751,10 @@ def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
     Returns:
         The L1 normalized motif or motif stack.
     """
-    # L1 normalize by motif
+    # L1 normalize by motif (float output, also for integer input)
     norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
     motifs = np.divide(
-        motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm!=0
+        motifs, norm, out=np.zeros_like(motifs, dtype=np.result_type(motifs.dtype, np.float32)), where=norm!=0
     )
     return motifs
 
