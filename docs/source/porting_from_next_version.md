@@ -186,7 +186,22 @@ setting (`ic_scaled_similarity`) are the same (section 9).
 
 ## 9. Verification of these mappings
 
-VERIFICATION_PLACEHOLDER
+next_version (with the 2026-11-10 fixes) and this package were run on the same inputs, on GPU
+(TITAN V), and their outputs compared by value (.mc files through v1's `load()`):
+
+- **A default-argument workflow** on the tutorial modisco files and H13CORE PFMs: building,
+  filters, motif strings, `cluster()` (default chain, `cluster_on`, spectral, dense_cc),
+  `clustering_quality(with_stats=True)`, `cluster_averages(compute_quality_stats=True)`, PFM and
+  compendium labeling, logos, the summary table's rows and metadata, the motif collection, the
+  MEME and clustered modisco exports, `combine()`, and the motif utilities. The results are
+  identical, apart from the names in section 7.
+- **The pipelines, on real subsets of their inputs:** basic (the benchmark launcher's flags, and
+  filters, PFM references, meta-clusters, quality and all tables), jaspar, jaspar/2026, bpnet,
+  chrombpnet, procapnet and the ENCODE combine. Every output file is identical (.mc motifs,
+  similarities, alignments, metadata and images; TSVs; the summary tables' JSON; motif
+  collections; MEME and modisco exports), except v1's extra `avg_contrib` column and its column
+  order, and the ENCODE combine's MBF composite scores, which differ by at most 4.4e-16 (1-2 ulp,
+  from the two environments' numpy/OpenBLAS builds).
 
 ## 10. What v1 cannot reproduce
 
