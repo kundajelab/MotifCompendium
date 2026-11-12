@@ -1019,6 +1019,14 @@ class HitsCols:
     region_type_barplot_col: str = 'region_type_barplot'
     distToTSS_values_col: str = 'distToTSS_values'
     distToTSS_boxplot_col: str = 'distToTSS_boxplot'
+
+    # Genomic overlap of the cluster's hits (pipeline/encode/hits_overlap.py): hits sharing >= 1 bp with another hit
+    # of the cluster (any experiment), their fraction, the median number of such overlaps per hit, and the bar plot of
+    # the hits per number of overlaps (also n_hits_overlaps_{0,1,2-4,5-9,10-49,50+} in the metadata)
+    hits_overlap_col: str = 'n_hits_overlap'
+    hits_overlap_frac_col: str = 'n_hits_overlap_frac'
+    hits_overlap_median_col: str = 'median_hit_overlaps'
+    hits_overlap_barplot_col: str = 'hits_overlap_barplot'
 ## ENCODE COMBINE PIPELINE -------------------------------------------------------------------------------------
 @dataclass
 class EncodeCombineArgs:

@@ -45,6 +45,17 @@ else:
     _spec.loader.exec_module(pipeline_encode)
 configs = pipeline_encode.configs
 save_replace = pipeline_encode.save_replace
+# The hits' genomic overlap per cluster (this script's sibling), registered by name: its per-chromosome function runs
+# in a process pool, which pickles functions by module name
+if "hits_overlap" in sys.modules:
+    hits_overlap = sys.modules["hits_overlap"]
+else:
+    _spec_overlap = importlib.util.spec_from_file_location(
+        "hits_overlap", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hits_overlap.py")
+    )
+    hits_overlap = importlib.util.module_from_spec(_spec_overlap)
+    sys.modules[_spec_overlap.name] = hits_overlap
+    _spec_overlap.loader.exec_module(hits_overlap)
 
 
 #### ARGUMENTS ---------------------------------------------------------------
@@ -78,6 +89,9 @@ def setup_parser():
                         help="GENCODE annotation GTF (.gz), for hits annotation.")
     parser.add_argument("--column-desc-tsv", type=str, required=True,
                         help="TSV describing HTML summary table column names.")
+    parser.add_argument("--keep-hits-shards", action="store_true",
+                        help="Keep the hits' shards (<export>/hits_overlap_shards: every hit of the level's clusters, "
+                             "for their genomic overlap) for analysis/hits_overlap.py, instead of removing them.")
 
     # Compute
     parser.add_argument("-cp", "--max-cpus", type=int, default=1, help="Maximum number of CPUs to use.")
@@ -242,19 +256,25 @@ def _hits_worker_run(hits_tsv, peaks_bed, hits_tsv_annotated):
     return _HITS_WORKER["annotate_row"](hits_tsv, peaks_bed, hits_tsv_annotated, _HITS_WORKER["fasta"])
 
 
-def _summarize_hits_file(hits_tsv_annotated):
-    # Per annotated hits file: hits per (cluster, peak type), and distances to the TSS / peak summit per cluster
+def _summarize_hits_file(hits_tsv_annotated, shard_path=None, cluster_codes=None, chrom_codes=None, experiment=0):
+    # Per annotated hits file: hits per (cluster, peak type), and distances to the TSS / peak summit per cluster;
+    # with shard_path, also its hits of the level's clusters as a shard, for their genomic overlap
+    # (hits_overlap.write_shard(): cluster_codes, chrom_codes; experiment: its number)
     cols = pd.read_csv(
         hits_tsv_annotated,
         sep="\t",
-        usecols=["hits_bed_cluster", "peakType", "distToTSS", "distToPeakSummit"],
+        usecols=["chrom", "start", "end", "hits_bed_cluster", "peakType", "distToTSS", "distToPeakSummit"],
+        dtype={"chrom": str, "hits_bed_cluster": str},
     )
     peak_type_counts = cols.groupby(['hits_bed_cluster', 'peakType']).size().unstack(fill_value=0)
     dist_values = {
         cluster: (g['distToTSS'].to_numpy(), g['distToPeakSummit'].to_numpy())
         for cluster, g in cols.groupby('hits_bed_cluster')
     }
-    return peak_type_counts, dist_values
+    shard = None
+    if shard_path is not None:
+        shard = hits_overlap.write_shard(cols, cluster_codes, chrom_codes, experiment, shard_path)
+    return peak_type_counts, dist_values, shard
 
 
 def run_encode_hits(args):
@@ -738,15 +758,33 @@ def run_encode_hits(args):
     n_workers = max(1, min(8, args.max_cpus, len(os.sched_getaffinity(0))))
     mp_context = multiprocessing.get_context("fork")
 
+    # Genomic overlap of each cluster's hits: every file's hits of the level's clusters written as a shard
+    # (hits_overlap.write_shard(), in the same read), the overlaps then counted per chromosome (below)
+    overlap_cluster_names = list(dict.fromkeys(str(name) for mc_level in level_mcs for name in mc_level[MetadataCols.name_col]))
+    overlap_cluster_codes = {name: code for code, name in enumerate(overlap_cluster_names)}
+    overlap_chroms, _ = hits_overlap.genome_chromosomes(args.hg38)
+    overlap_chrom_codes = {chrom: code for code, chrom in enumerate(overlap_chroms)}
+    if len(overlap_cluster_names) >= 2 ** 15 or len(hits_tsv_annotated_paths) >= 2 ** 15:
+        raise ValueError("hits_overlap shards hold cluster and experiment numbers below 2**15")
+    shard_dir = os.path.join(paths.export_dir, "hits_overlap_shards")
+    os.makedirs(shard_dir, exist_ok=True)
+    shard_path_of = {p: os.path.join(shard_dir, f"{experiment:05d}.npy") for experiment, p in enumerate(hits_tsv_annotated_paths)}
+    shards_written, hits_unplaced = [], 0
+
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=mp_context) as executor:
-        futures = {executor.submit(_summarize_hits_file, p): p for p in hits_tsv_annotated_paths}
+        futures = {
+            executor.submit(_summarize_hits_file, p, shard_path_of[p], overlap_cluster_codes, overlap_chrom_codes, experiment): p
+            for experiment, p in enumerate(hits_tsv_annotated_paths)
+        }
         for n_done, future in enumerate(as_completed(futures), start=1):
             p = futures[future]
             try:
-                peak_type_counts, dist_values = future.result()
+                peak_type_counts, dist_values, shard = future.result()
             except Exception as e:  # Reported whether or not --verbose: the file's hits are left out of the summary
                 logging.warning(f"[{n_done}/{len(futures)}] {p}: FAILED - {e}")
                 continue
+            shards_written.append(p)
+            hits_unplaced += shard[1]
 
             peak_type_counts_total = (
                 peak_type_counts if peak_type_counts_total is None
@@ -786,8 +824,28 @@ def run_encode_hits(args):
         })
         dist_summary[HitsCols.distToTSS_values_col] = pd.Series(dist_tss_concat, dtype=object)  # full distribution, for box plots
 
+        # Genomic overlap: per hit, the other hits of its cluster overlapping it (any experiment), per chromosome
+        logging.info(f"Hits' genomic overlap per cluster: {len(shards_written)} shards, {len(overlap_chroms)} chromosomes"
+                     + (f" ({hits_unplaced} hits on contigs not in the genome FASTA left out)" if hits_unplaced else ""))
+        overlap_histogram = hits_overlap.summarize_overlaps(
+            [shard_path_of[p] for p in hits_tsv_annotated_paths if p in set(shards_written)],
+            len(overlap_chroms), len(overlap_cluster_names), max_workers=min(4, n_workers),
+        )
+        overlap_summary = hits_overlap.overlap_table(overlap_histogram, overlap_cluster_names)
+        if getattr(args, "keep_hits_shards", False):  # For analysis/hits_overlap.py: what the numbers in the shards mean
+            pd.DataFrame({"experiment": range(len(hits_tsv_annotated_paths)), "hits_annotated": hits_tsv_annotated_paths,
+                          "shard": [shard_path_of[p] if p in set(shards_written) else "" for p in hits_tsv_annotated_paths]}
+                         ).to_csv(os.path.join(shard_dir, "experiments.tsv"), sep="\t", index=False)
+            pd.Series(overlap_cluster_names, name="cluster").to_csv(os.path.join(shard_dir, "clusters.tsv"), sep="\t", index_label="code")
+            pd.Series(overlap_chroms, name="chrom").to_csv(os.path.join(shard_dir, "chroms.tsv"), sep="\t", index_label="code")
+            logging.info(f"Hits' shards kept: {shard_dir}")
+        else:
+            import shutil
+            shutil.rmtree(shard_dir, ignore_errors=True)
+
         hits_summary_df = (
             peak_type_counts_total.join(dist_summary, how='outer')
+            .join(overlap_summary, how='outer')
             .reset_index()
             .rename(columns={'index': 'hits_bed_cluster'})
         )
@@ -821,6 +879,9 @@ def run_encode_hits(args):
             mc_level_i[HitsCols.hits_intronic_frac_col] = mc_level_i[HitsCols.hits_intronic_col] / mc_level_i[HitsCols.hits_total_col]
             mc_level_i[HitsCols.hits_promoter_frac_col] = mc_level_i[HitsCols.hits_promoter_col] / mc_level_i[HitsCols.hits_total_col]
             mc_level_i[HitsCols.hits_distal_frac_col] = mc_level_i[HitsCols.hits_distal_col] / mc_level_i[HitsCols.hits_total_col]
+            # Overlap: of the hits counted for it (those on the genome FASTA's contigs: the bins' sum)
+            overlap_n = mc_level_i.metadata[hits_overlap.overlap_bin_cols()].sum(axis=1).replace(0, np.nan)
+            mc_level_i[HitsCols.hits_overlap_frac_col] = mc_level_i[HitsCols.hits_overlap_col] / overlap_n
 
         # Functions: Plot per-motif figures
         import matplotlib
@@ -918,6 +979,13 @@ def run_encode_hits(args):
             mc_level_i.set_images(HitsCols.region_type_barplot_col, region_type_images)
             mc_level_i.set_images(HitsCols.distToTSS_boxplot_col, disttotss_images)
 
+            # Overlap: the share of the hits per number of overlapping hits of the cluster (hits_overlap.OVERLAP_BINS)
+            overlap_images = []
+            for counts in mc_level_i.metadata[hits_overlap.overlap_bin_cols()].to_numpy(dtype=float):
+                fig = hits_overlap.plot_overlap_barplot(counts)
+                overlap_images.append(None if fig is None else utils_plotting.encode_figure_as_utf8(fig))
+            mc_level_i.set_images(HitsCols.hits_overlap_barplot_col, overlap_images)
+
         # Drop columns: distToTSS_values (full distribution, not needed for HTML)
         for mc_level_i in level_mcs:
             mc_level_i.metadata.drop(columns=[HitsCols.distToTSS_values_col], inplace=True)
@@ -933,6 +1001,9 @@ def run_encode_hits(args):
             HitsCols.hits_distal_frac_col,
             HitsCols.region_type_barplot_col,
             HitsCols.distToTSS_boxplot_col,
+            HitsCols.hits_overlap_frac_col,
+            HitsCols.hits_overlap_median_col,
+            HitsCols.hits_overlap_barplot_col,
         ]  # Add new figure columns here
         if html_col in (mc_level_filtered.columns() + mc_level_filtered.images())
     ]
