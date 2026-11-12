@@ -213,7 +213,7 @@ class BellmanFordArgs:
     skip_penalty_l2: float = 0.1
     finger_length: int = 3
 
-    min_mbf_score: float = 0.6  # F1-optimized: 0.68
+    min_mbf_score: float = 0.75  # 2026-11-12 (was 0.6); the F1 optimum on the ZNF B1H benchmark (znfs/smith-waterman) is 0.71-0.72
     min_topk_mbf_score: float = 0.5  # Select top k
     topk: int = 1
 
