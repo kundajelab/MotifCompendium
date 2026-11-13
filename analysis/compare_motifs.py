@@ -13,7 +13,8 @@ exist, or with --rebuild-ref-all).
 Outputs (--output-dir):
   mc_figure_<set>.{svg,png}  per ENCODE set (ENCODEMotifCompendium, ENCODEBPNet, ENCODEChromBPNet, ENCODEProCapNet),
                              against every set: left, each set's motifs by their best match in it (red); right, its
-                             motifs by their best match in each set (green)
+                             motifs by their best match in each set (green); then the final compendium's motifs by
+                             model (a Venn diagram: BPNet, ChromBPNet, ProCapNet)
   mc_figure_<set>.tsv        their counts: panel (left: sets_in_<set>, right: <set>_in_sets), set (the motifs
                              counted), against (the set of their best matches), bin, count, fraction
   mc_figure_stacked.{svg,png}
@@ -383,7 +384,14 @@ def main() -> None:
             logging.info(f"{row['set']}: mean fraction of the databases' motifs matched > {SIM_THRESHOLDS[0]}: "
                          f"{row['fraction']:.4f}")
 
-    # One figure per ENCODE set
+    # The final compendium's motifs by model (a Venn diagram in every figure)
+    index = {atlas: i for i, (atlas, _) in enumerate(VENN_SOURCES)}
+    sources = mc_encode.metadata["atlas"].astype(str).str.split(",").map(
+        lambda atlases: frozenset(index[a] for a in atlases if a in index))
+    venn = {"counts": sources.value_counts().to_dict(), "labels": [label for _, label in VENN_SOURCES],
+            "title": f"{flat(encode_name)}\n({len(mc_encode):,} motifs)"}
+
+    # One figure per ENCODE set: its two panels, then the Venn diagram
     set_plot_style(args.font_path)
     green_cmap = LinearSegmentedColormap.from_list("green_shades", ["#0F8040", "#FFFFFF"])
     red_cmap = LinearSegmentedColormap.from_list("red_shades", ["#EB2627", "#FFFFFF"])
@@ -397,9 +405,12 @@ def main() -> None:
         n_i = pd.Series(len(mc_i), index=counts_i.columns)
         n_j = pd.Series({name_j: len(mc_j) for name_j, mc_j in alls})
         stacked.append({"name": name_i, "counts_j": counts_j, "n_j": n_j, "counts_i": counts_i, "n_i": n_i})
-        fig, axes = plt.subplots(1, 2, figsize=(16, 8), sharey=False)
+        fig = plt.figure(figsize=(21, 8))
+        grid = fig.add_gridspec(1, 3, width_ratios=[1, 1, 0.42])
+        axes = [fig.add_subplot(grid[0, c]) for c in range(3)]
         plot_panel(axes[0], counts_j, n_j, red_cmap)
         plot_panel(axes[1], counts_i, n_i, green_cmap)
+        draw_venn3(axes[2], venn["counts"], venn["labels"], venn["title"], fontsize=14)
         plt.tight_layout()
         stem = os.path.join(args.output_dir, f"mc_figure_{name_i.replace(chr(10), '')}")
         for fmt in ("svg", "png"):
@@ -412,11 +423,6 @@ def main() -> None:
         logging.info(f"Saved {stem}.tsv")
 
     # The four stacked, in a 4:5 frame, with the final compendium's motifs by model
-    index = {atlas: i for i, (atlas, _) in enumerate(VENN_SOURCES)}
-    sources = mc_encode.metadata["atlas"].astype(str).str.split(",").map(
-        lambda atlases: frozenset(index[a] for a in atlases if a in index))
-    venn = {"counts": sources.value_counts().to_dict(), "labels": [label for _, label in VENN_SOURCES],
-            "title": f"{flat(encode_name)}\n({len(mc_encode):,} motifs)"}
     plot_stacked(stacked, (red_cmap, green_cmap), venn, os.path.join(args.output_dir, "mc_figure_stacked"))
 
 
