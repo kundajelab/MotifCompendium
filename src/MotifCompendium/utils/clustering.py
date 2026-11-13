@@ -512,7 +512,12 @@ def densely_cc_clustering(
 
     Nodes are visited in a random order (seed; 0 keeps the existing order), or, if
       init_membership is given, grouped by initial cluster, in order of each cluster's
-      first occurrence.
+      first occurrence. The first node not yet in a cluster starts a new cluster, and
+      each later node not yet in a cluster joins it, in one pass, if it is adjacent to
+      at least density times the cluster's current members. A node stays in the first
+      cluster it joins. With density 1, every cluster is a clique (greedy clique
+      partitioning); in general, a cluster of n nodes has at least
+      density * n * (n - 1) / 2 edges.
     """
     if not (isinstance(density, float) and (0 < density <= 1)):
         raise ValueError("Density must be a float between 0 and 1.")
@@ -550,10 +555,11 @@ def densely_cc_clustering(
         num_edges = adjacency_matrix[:, current_node].astype(
             count_dtype
         )  # Edges of each node into the cluster
-        # Check all remaining nodes in a single pass for clustering: edge counts only
-        #   change when a node joins, so jump straight to the next node with sufficient
-        #   edge density
+        # Check all remaining nodes not yet in a cluster in a single pass: edge counts
+        #   only change when a node joins, so jump straight to the next node with
+        #   sufficient edge density
         remaining = node_order[i + 1 :]
+        remaining = remaining[clustering[remaining] == 0]
         start = 0
         while True:
             sufficient = np.flatnonzero(
