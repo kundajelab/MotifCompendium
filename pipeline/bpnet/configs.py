@@ -177,15 +177,17 @@ class BellmanFordArgs:
     mbf_logo_col: str = "bellman-ford_logo"
 
     mbf_sim_threshold: float = 0
-    overlap_penalty_f1: float = 0.02
-    overlap_penalty_f2: float = 0.1
+    # Penalties: run_modified_bellman_ford_alignment()'s defaults (2026-11-13, the ZNF B1H benchmark's sweep; were
+    # 0.02, 0.1, 0.1, 0.1, 0.02, 0.1)
+    overlap_penalty_f1: float = 0.5
+    overlap_penalty_f2: float = 0.5
     skip_penalty_f1: float = 0.1
     skip_penalty_f2: float = 0.1
-    skip_penalty_l1: float = 0.02
+    skip_penalty_l1: float = 0.1
     skip_penalty_l2: float = 0.1
     finger_length: int = 3
 
-    min_mbf_score: float = 0.6  # F1-optimized: 0.68
+    min_mbf_score: float = 0.7  # 2026-11-14; utils_composite.ZNF_MIN_MBF_SCORE (0.65) is the benchmark's best F1
     min_topk_mbf_score: float = 0.5  # Select top k
     topk: int = 1
 

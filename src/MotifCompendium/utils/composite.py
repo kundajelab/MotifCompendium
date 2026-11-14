@@ -1110,12 +1110,18 @@ def _best_collapsed_set(proj, starts, ends, cands, unit, n, value, chosen, seed=
     return value, chosen, B / (B + 2 * X) if B + 2 * X > 0 else 1.0
 
 
+# ZNF B1H alignment (run_modified_bellman_ford_alignment()): the mbf_score above which a ZNF's motif is called its
+# direct motif, the best F1 on the ZNF B1H benchmark (znfs/smith-waterman, 2026-11-13) with the default penalties.
+# The pipelines (pipeline/bpnet, pipeline/encode/encode_4: BellmanFordArgs.min_mbf_score) use 0.7.
+ZNF_MIN_MBF_SCORE = 0.65
+
+
 def run_modified_bellman_ford_alignment(
     target_motif, reference_motif,
     sim_threshold=0.0,
-    overlap_penalty_f1=0.02, overlap_penalty_f2=0.1,
+    overlap_penalty_f1=0.5, overlap_penalty_f2=0.5,
     skip_penalty_f1=0.1, skip_penalty_f2=0.1,
-    skip_penalty_l1=0.02, skip_penalty_l2=0.1,
+    skip_penalty_l1=0.1, skip_penalty_l2=0.1,
     global_exact=True,
     match_count_penalty=0.0,
     match_count_fraction=1.0,
@@ -1140,6 +1146,15 @@ def run_modified_bellman_ford_alignment(
     A finger may overhang either end of the CWM, overlapping it by as little as 1 bp. Every CWM
     position in the results (actions, alignment tracks, columns of aligned_motif_fs) is padded
     by M-1: CWM position t is position t + M - 1.
+
+    The score is a sum over the matched fingers of their window's energy (its share of the
+    L2-normalized CWM's sum of squares) times their similarity to it, and the penalties are
+    subtracted from it, in those units: a fraction of the CWM's energy. Overlapping fingers count
+    the positions they share twice, so the default overlap penalties (0.5, more than nearly any
+    window's energy) rule overlaps out, and the default gap penalty keeps fingers adjacent: on the
+    ZNF B1H benchmark (znfs/smith-waterman, 2026-11-13: profile CWMs of 238 ZNFs with a direct
+    motif), the best of a sweep of the six penalties (AUPR 0.36 -> 0.51 and best F1 0.55 -> 0.61
+    from the former 0.02, 0.1, 0.1, 0.1, 0.02, 0.1). Calling a motif direct: ZNF_MIN_MBF_SCORE.
 
     Arguments:
         target_motif: CWM motif matrix (as CWM) - np.array of shape (L, D)
