@@ -17,25 +17,31 @@ labelled under the bottom row). Logos: MotifCompendium's (LogoPlottingInput, its
                         +/- --refine-window bp: some stored starts are off by one); a grey box over the three rows
                         where the two subunits' logos overlap
   bpnet-znfs            the top --top-znfs (5) BPNet ZNF motifs (C0: <run>/bpnet/{counts,profile}/mc/
-                        motifcompendium_motif_filtered.mc, aligned to a B1H ZNF) by B1H alignment score
-                        (smith-waterman_score: the modified Bellman-Ford of the v27 run), one per final motif; the
-                        instances columns: its final motif's (encodecluster_name); under each, the matched B1H
-                        fingers (--b1h), aligned to the motif (smith-waterman_action; "rev": each finger matched to
-                        the reverse complement of its window), each scaled to its window's norm and sign (the
-                        motif's units), dashed lines at their edges
+                        motifcompendium_motif_filtered.mc, of the TFs with a B1H motif) by B1H alignment score, one
+                        per final motif; the instances columns: its final motif's (encodecluster_name); under each,
+                        the matched B1H fingers (--b1h), aligned to the motif, each scaled to its window's norm and
+                        sign (the motif's units), dashed lines at their edges. The alignments: recomputed as
+                        pipeline_bpnet aligns them, with the imported MotifCompendium's
+                        run_modified_bellman_ford_alignment() defaults ("rev": the whole finger chain reverse
+                        complemented), cached in b1h_alignments_<penalties>.tsv.gz (--realign: again); with
+                        --stored-alignments, the v27 run's (smith-waterman_*: its penalties, and "rev" reverse
+                        complementing each finger in place)
   bpnet-znfs-instances  as bpnet-znfs, the top final motifs by instances among those labelled a ZNF's (best label
                         reference's DBD containing --znf-dbd, C2H2-ZF) with a B1H aligned BPNet motif, each with its
                         best aligned BPNet motif (by score)
 
 Outputs (--output-dir): encode, encode-composites, bpnet-znfs, bpnet-znfs-instances .{svg,png,tsv};
-dist_to_tss_hist.npz, the scan's histograms (motifs not in it scanned and added; all again with --rescan).
+dist_to_tss_hist.npz, the scan's histograms (motifs not in it scanned and added; all again with --rescan);
+b1h_alignments_<penalties>.tsv.gz, the BPNet motifs' recomputed B1H alignments (per head:position).
 
   python examples.py --run-dir <run> --ref-direct <reference>/ENCODE/2026/HUMAN-QC-reference-INVITRO_PFM.mc \\
       --b1h <znfs>/smith-waterman/raw/motifcompendium_b1h.mc --output-dir <run>/analysis/examples
 """
 import argparse
 import glob
+import inspect
 import logging
+import multiprocessing
 import os
 import re
 from concurrent.futures import ProcessPoolExecutor
@@ -52,6 +58,7 @@ import matplotlib.font_manager as fm  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 
+import MotifCompendium.utils.composite as utils_composite  # noqa: E402
 import MotifCompendium.utils.motif as utils_motif  # noqa: E402
 import MotifCompendium.utils.plotting as utils_plotting  # noqa: E402
 
@@ -515,6 +522,7 @@ def panel_znfs(znfs: list, xmax: float, path_stem: str) -> None:
         stats_cells(fig, grid, r, columns, m, xmax, k == len(znfs) - 1)
         rows.append({**common_columns(m), "bpnet_motif": z["c0_name"], "head": z["head"],
                      "b1h_score": z["score"], "b1h_isoform": z["isoform"], "orientation": z["orientation"],
+                     "alignment": z["alignment"],
                      "fingers": ",".join(f"F{f['finger'] + 1}@{f['start']}" for f in fingers)})
         r += 1 + n_f + 1
     save(fig, path_stem)
@@ -561,16 +569,89 @@ def composite_subunits(row: pd.Series, motif: np.ndarray, ref: pd.DataFrame, ref
     return subunits
 
 
-def bpnet_znf_motifs(run_dir: str, encode_names: set) -> pd.DataFrame:
-    """The BPNet C0 motifs (both heads) aligned to a B1H ZNF (smith-waterman_score > 0) whose final motif is in the
-    final compendium."""
+def bpnet_c0_motifs(run_dir: str, encode_names: set, b1h_tfs: set) -> pd.DataFrame:
+    """The BPNet C0 motifs (both heads) of the TFs with a B1H motif whose final motif is in the final compendium."""
     frames = []
     for head in ("counts", "profile"):
         path = os.path.join(run_dir, "bpnet", head, "mc", "motifcompendium_motif_filtered.mc")
         c0 = read_metadata(path)
         frames.append(c0.assign(_path=path, _position=np.arange(len(c0)), _head=head))
     c0 = pd.concat(frames, ignore_index=True)
-    return c0[(c0["smith-waterman_score"].fillna(0) > 0) & c0["encodecluster_name"].isin(encode_names)]
+    return c0[c0["target"].isin(b1h_tfs) & c0["encodecluster_name"].isin(encode_names)].copy()
+
+
+ALIGNMENT_PENALTIES = ("overlap_penalty_f1", "overlap_penalty_f2", "skip_penalty_f1", "skip_penalty_f2",
+                       "skip_penalty_l1", "skip_penalty_l2")
+
+
+def alignment_defaults() -> dict:
+    """run_modified_bellman_ford_alignment()'s default penalties (the MotifCompendium imported)."""
+    signature = inspect.signature(utils_composite.run_modified_bellman_ford_alignment)
+    return {k: signature.parameters[k].default for k in ALIGNMENT_PENALTIES}
+
+
+def _realign_chunk(tasks: list) -> list:
+    """Per task (key, motif without zero flanks, [(isoform, IC-scaled fingers (F x 3, 4))]): its best alignment over
+    the isoforms (a later one replaces it only with a higher score, as pipeline_bpnet), the defaults' penalties."""
+    out = []
+    for key, cwm, isoforms in tasks:
+        best = (0.0, None, None, "")
+        for name, protein in isoforms:
+            score, _, _, orient, _, _, _, actions, _, _ = utils_composite.run_modified_bellman_ford_alignment(
+                target_motif=cwm, reference_motif=protein)
+            if score > best[0]:
+                best = (float(score), name, orient, ";".join(actions))
+        out.append((key, *best))
+    return out
+
+
+def realign_b1h(c0: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: int, cache_dir: str,
+                realign: bool) -> pd.DataFrame:
+    """The C0 motifs' B1H alignments recomputed with run_modified_bellman_ford_alignment()'s defaults, as
+    pipeline_bpnet aligns them (each motif to every isoform of its TF, the B1H IC-scaled, both without zero flanks;
+    the best score): smith-waterman_score, _name, _orientation, _action replaced. Cached per penalty set in
+    cache_dir (b1h_alignments_<penalties>.tsv.gz)."""
+    penalties = alignment_defaults()
+    tag = "_".join(f"{k.replace('_penalty_', '')}{v:g}" for k, v in penalties.items())
+    cache_path = os.path.join(cache_dir, f"b1h_alignments_{tag}.tsv.gz")
+    keys = (c0["_head"] + ":" + c0["_position"].astype(str)).to_numpy()
+    cached = None
+    if os.path.exists(cache_path) and not realign:
+        cached = pd.read_csv(cache_path, sep="\t", index_col="key", keep_default_na=False)
+        if not set(keys) <= set(cached.index):
+            cached = None
+    if cached is None:
+        proteins = utils_motif.ic_scale(read_motifs(b1h_path, np.arange(len(b1h))))
+        by_tf = {}
+        for j, row in b1h.iterrows():
+            by_tf.setdefault(row["TF"], []).append((row["name"], utils_motif.trim_motif(proteins[j], 0)))
+        tasks = []
+        for path, group in c0.groupby("_path", sort=False):
+            motifs = read_motifs(path, group["_position"].to_numpy())
+            for (_, row), motif in zip(group.iterrows(), motifs):
+                tasks.append((f"{row['_head']}:{row['_position']}", utils_motif.trim_motif(motif, 0),
+                              by_tf[row["target"]]))
+        chunks = [tasks[k:k + 50] for k in range(0, len(tasks), 50)]
+        logging.info(f"B1H alignments: {len(tasks)} motifs, {sum(len(t[2]) for t in tasks)} alignments "
+                     f"({processes} processes; {penalties})")
+        rows = []
+        with ProcessPoolExecutor(processes, mp_context=multiprocessing.get_context("fork")) as pool:
+            for i, chunk_out in enumerate(pool.map(_realign_chunk, chunks), start=1):
+                rows += chunk_out
+                if i % 50 == 0 or i == len(chunks):
+                    logging.info(f"  [{i}/{len(chunks)}]")
+        cached = pd.DataFrame(rows, columns=["key", "score", "name", "orientation", "action"]).set_index("key")
+        cached.to_csv(cache_path, sep="\t")
+        logging.info(f"Saved {cache_path}")
+    else:
+        logging.info(f"B1H alignments: {cache_path}")
+    aligned = cached.loc[keys]
+    c0 = c0.copy()
+    c0["smith-waterman_score"] = aligned["score"].astype(float).to_numpy()
+    c0["smith-waterman_name"] = aligned["name"].to_numpy()
+    c0["smith-waterman_orientation"] = aligned["orientation"].to_numpy()
+    c0["smith-waterman_action"] = aligned["action"].to_numpy()
+    return c0
 
 
 def select_znfs_by_score(c0: pd.DataFrame, n: int) -> pd.DataFrame:
@@ -596,11 +677,13 @@ def select_znfs_by_instances(c0: pd.DataFrame, encode: pd.DataFrame, ref: pd.Dat
     return best[is_znf].head(n)
 
 
-def znf_fingers(row: pd.Series, b1h: pd.DataFrame, b1h_path: str, motif: np.ndarray) -> list:
+def znf_fingers(row: pd.Series, b1h: pd.DataFrame, b1h_path: str, motif: np.ndarray, chain_rev: bool) -> list:
     """The matched B1H fingers of a ZNF motif: IC-scaled 3-bp finger PPMs, each at its matched position on the
     trimmed motif (smith-waterman_action: F<f>@match@L<l>, l on the motif padded by 2 bp), reverse complemented
-    when "rev" (each finger matched to the reverse complement of its window), on the motif's scale (as the
-    alignment's: L2-normalized, times the energy of the motif window it sits on, with that window's sign)."""
+    when "rev", on the motif's scale (as the alignment's: L2-normalized, times the energy of the motif window it sits
+    on, with that window's sign). "rev": with chain_rev (MotifCompendium since acede55), the whole finger chain
+    reverse complemented, its finger f being finger F-1-f; otherwise (the v27 run's stored alignments) each finger
+    reverse complemented in place. "finger": the B1H finger's own index."""
     position = int(np.flatnonzero(b1h["name"].to_numpy() == row["smith-waterman_name"])[0])
     protein = read_motifs(b1h_path, [position])[0]
     fingers = utils_motif.trim_motif(utils_motif.ic_scale(protein[np.newaxis])[0], 0).reshape(-1, 3, 4)
@@ -611,6 +694,7 @@ def znf_fingers(row: pd.Series, b1h: pd.DataFrame, b1h_path: str, motif: np.ndar
         if match:
             f, l = int(match.group(1)), int(match.group(2))
             start = l - 2
+            f = len(fingers) - 1 - f if rev and chain_rev else f
             finger = fingers[f][::-1, ::-1] if rev else fingers[f]
             window = motif[max(0, start):max(0, start + 3)]
             norm = np.linalg.norm(finger)
@@ -636,7 +720,12 @@ def parse_args() -> argparse.Namespace:
                              "(default: C2H2-ZF)")
     parser.add_argument("--refine-window", type=int, default=2,
                         help="The composites' subunits: the stored start refined within +/- this (bp)")
-    parser.add_argument("--processes", type=int, default=24, help="The hits scan's processes")
+    parser.add_argument("--stored-alignments", action="store_true",
+                        help="The ZNF panels: the v27 run's stored B1H alignments (its penalties and \"rev\"), not "
+                             "recomputed with the MotifCompendium imported")
+    parser.add_argument("--realign", action="store_true", help="Recompute the B1H alignments (not the cached ones)")
+    parser.add_argument("--processes", type=int, default=24,
+                        help="The hits scan's processes (the B1H alignments: at most 16, GPU contexts)")
     parser.add_argument("--rescan", action="store_true", help="Scan the hits again (not the cached histograms)")
     parser.add_argument("--font-path", default=DEFAULT_FONT)
     return parser.parse_args()
@@ -653,11 +742,19 @@ def main() -> None:
     b1h = read_metadata(args.b1h)
 
     tfs = dict(zip(ref["name"], ref["TF"]))
+    logging.info(f"MotifCompendium: {os.path.dirname(utils_composite.__file__)}")
 
-    # The motifs of the panels
+    # The motifs of the panels; the BPNet motifs' B1H alignments (recomputed, or the v27 run's)
     top = encode.sort_values("n_hits_total", ascending=False).head(args.top_motifs)
     composites = select_composites(encode, args.top_composites)
-    znf_c0 = bpnet_znf_motifs(args.run_dir, set(encode["name"]))
+    znf_c0 = bpnet_c0_motifs(args.run_dir, set(encode["name"]), set(b1h["TF"]))
+    if args.stored_alignments:
+        alignment = "v27 stored (overlap 0.02/0.1, skip_f 0.1/0.1, skip_l 0.02/0.1; rev: fingers rc in place)"
+    else:
+        znf_c0 = realign_b1h(znf_c0, b1h, args.b1h, min(args.processes, 16), output_dir, args.realign)
+        alignment = "recomputed (" + ", ".join(f"{k} {v:g}" for k, v in alignment_defaults().items()) + ")"
+    logging.info(f"B1H alignments: {alignment}")
+    znf_c0 = znf_c0[znf_c0["smith-waterman_score"].fillna(0) > 0]
     znf_panels = {"bpnet-znfs": select_znfs_by_score(znf_c0, args.top_znfs),
                   "bpnet-znfs-instances": select_znfs_by_instances(znf_c0, encode, ref, args.znf_dbd, args.top_znfs)}
     names = list(dict.fromkeys(list(top["name"]) + list(composites["name"])
@@ -705,10 +802,10 @@ def main() -> None:
             erow = encode.iloc[final_positions[row["encodecluster_name"]]]
             record = motif_record(erow, read_motifs(encode_path, [final_positions[erow["name"]]])[0], hists)
             items.append({"record": record, "motif": motif, "L": stored.shape[0],
-                          "fingers": znf_fingers(row, b1h, args.b1h, motif),
+                          "fingers": znf_fingers(row, b1h, args.b1h, motif, not args.stored_alignments),
                           "isoform": row["smith-waterman_name"], "score": float(row["smith-waterman_score"]),
                           "orientation": row["smith-waterman_orientation"], "c0_name": row["name"],
-                          "head": row["_head"],
+                          "head": row["_head"], "alignment": alignment,
                           "detail": f"{row['target']} ChIP-seq, {row['biosample']}\n{HEAD_LABEL[row['_head']]}; "
                                     f"final: {erow['name']}"})
         logging.info(f"{stem}: " + ", ".join(f"{z['record']['name']} ({z['detail'].splitlines()[0]}, B1H "
