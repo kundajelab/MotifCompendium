@@ -241,7 +241,7 @@ def k_centroids_clustering(
     weights: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
     max_iterations: int = 100,
     tol: float = 1e-9,
@@ -273,7 +273,7 @@ def k_centroids_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
           If -1, run until convergence, bounded by max_iterations.
         max_iterations: A hard cap on the iterations run per seed, applied even when
@@ -432,7 +432,7 @@ def k_medoids_clustering(
     init_membership: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
     max_iterations: int = 100,
     tol: float = 1e-9,
@@ -458,7 +458,7 @@ def k_medoids_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
           If -1, run until convergence, bounded by max_iterations.
         max_iterations: A hard cap on the iterations run per seed, applied even when
@@ -567,7 +567,7 @@ def k_mean_distance_clustering(
     weights: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
     max_iterations: int = 100,
     tol: float = 1e-9,
@@ -596,7 +596,7 @@ def k_mean_distance_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
           If -1, run until convergence, bounded by max_iterations.
         max_iterations: A hard cap on the iterations run per seed, applied even when
@@ -707,7 +707,7 @@ def k_median_distance_clustering(
     init_membership: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
     max_iterations: int = 100,
     tol: float = 1e-9,
@@ -733,7 +733,7 @@ def k_median_distance_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
           If -1, run until convergence, bounded by max_iterations.
         max_iterations: A hard cap on the iterations run per seed, applied even when
