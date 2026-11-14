@@ -227,7 +227,6 @@ def cluster_pairs(hits, names, labels, n_regions):
 
 #### PRELIMINARY HTML ----------------------------------------------------------
 def write_html(run_dir, c5_mc_path, overlap, out_path, column_desc_tsv):
-    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
     import MotifCompendium
     import MotifCompendium.utils.plotting as utils_plotting
     pipeline_encode = load_module("pipeline_encode", os.path.join(PIPELINE_ENCODE, "pipeline_encode.py"))
@@ -252,7 +251,7 @@ def write_html(run_dir, c5_mc_path, overlap, out_path, column_desc_tsv):
         HitsCols.distToTSS_boxplot_col, HitsCols.hits_overlap_frac_col, HitsCols.hits_overlap_median_col,
         HitsCols.hits_overlap_barplot_col] if c in present]
     desc = pd.read_csv(column_desc_tsv, sep="\t").set_index("column_name")["column_desc"].to_dict() if column_desc_tsv else {}
-    mc.summary_table_html(html_out=out_path, columns=columns, logo_trimming=VisualizeArgs.html_logo_trim, editable=True,
+    mc.summary_table_html(html_out=out_path, columns=columns, logo_plotting_kws={"trim": VisualizeArgs.html_logo_trim}, editable=True,
                           column_desc_dict={c: desc.get(c, c) for c in columns})
 
 

@@ -55,7 +55,7 @@ def align(motif: np.ndarray, fingers: np.ndarray, flipped: bool) -> dict:
     """The alignment of the fingers (F, M, 4) to the motif (L, 4), or to its reverse complement (flipped), as the
     pipeline runs it; each matched finger as drawn on the motif: start, reverse complemented."""
     target = motif[::-1, ::-1] if flipped else motif
-    out = utils_composite.run_modified_smith_waterman_alignment(target_motif=target,
+    out = utils_composite.run_modified_bellman_ford_alignment(target_motif=target,
                                                                 reference_motif=fingers.reshape(-1, 4),
                                                                 **ALIGNMENT_ARGS)
     score, orient, actions = float(out[0]), out[3], out[7]
