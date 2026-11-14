@@ -29,6 +29,7 @@ ClusterType = Literal[
     "dcc",
     "dense_cc",
     "densely_connected_components",
+    "greedy_clique",
     "spectral",
     "k_centroids",
     "kmeans_centroids",
@@ -62,6 +63,7 @@ _CLUSTERING_ALGORITHM_ALIASES = {
     "dcc": "dense_cc",
     "dense_cc": "dense_cc",
     "densely_connected_components": "dense_cc",
+    "greedy_clique": "dense_cc",
     "spectral": "spectral",
     "k_centroids": "k_centroids",
     "kmeans_centroids": "k_centroids",
@@ -153,7 +155,8 @@ def cluster(
             and a configuration model as a null.
           - "cpm" or "cpm_leiden": Leiden clustering with the constant Potts model.
           - "cc": Connected-component clustering.
-          - "dense_cc": Densely connected-component clustering.
+          - "dense_cc" or "greedy_clique": Densely connected-component clustering (greedy
+            clique partitioning with density 1).
           - "spectral": Spectral clustering.
           - "k_centroids": K-means-style clustering, by taking the mean of the cluster
             ("centroid"). Requires motifs, alignment_rc_matrix and
