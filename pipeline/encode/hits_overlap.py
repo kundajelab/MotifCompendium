@@ -58,13 +58,23 @@ def write_shard(hits_df, cluster_codes, chrom_codes, experiment, shard_path):
 
 
 def load_chromosome(shard_paths, chrom):
-    """One chromosome's hits from every shard: start, end, cluster, experiment (arrays, the shards' order)."""
-    parts = []
+    """
+    One chromosome's hits from every shard: start, end, cluster, experiment (arrays, the shards' order). Each shard's
+    rows are copied into one array and its file closed before the next is opened: a run has thousands of shards, more
+    than a process may have files open (a memory map holds its file open; 2026-11-15, v29: "Too many open files").
+    """
+    spans = []
     for path in shard_paths:
         offsets = np.load(path + ".offsets.npy")
         if offsets[chrom + 1] > offsets[chrom]:
-            parts.append(np.load(path, mmap_mode="r")[offsets[chrom]:offsets[chrom + 1]])
-    rows = np.concatenate(parts) if parts else np.empty(0, dtype=SHARD_DTYPE)
+            spans.append((path, int(offsets[chrom]), int(offsets[chrom + 1])))
+    rows = np.empty(sum(stop - begin for _, begin, stop in spans), dtype=SHARD_DTYPE)
+    filled = 0
+    for path, begin, stop in spans:
+        shard = np.load(path, mmap_mode="r")
+        rows[filled:filled + stop - begin] = shard[begin:stop]
+        filled += stop - begin
+        del shard  # closes the file
     return (np.ascontiguousarray(rows["start"]), np.ascontiguousarray(rows["end"]),
             rows["cluster"].astype(np.int32), rows["experiment"].astype(np.int32))
 

@@ -89,6 +89,11 @@ def setup_parser():
                         help="GENCODE annotation GTF (.gz), for hits annotation.")
     parser.add_argument("--column-desc-tsv", type=str, required=True,
                         help="TSV describing HTML summary table column names.")
+    parser.add_argument("--resume", action="store_true",
+                        help="Reuse each experiment's indexed hits (per head and combined) and annotated hits that an "
+                             "earlier, interrupted run of this stage left (complete files only: an index with its .tbi, an "
+                             "annotated file written whole), and do only the rest; the summary, overlap and outputs are "
+                             "always redone.")
     parser.add_argument("--keep-hits-shards", action="store_true",
                         help="Keep the hits' shards (<export>/hits_overlap_shards: every hit of the level's clusters, "
                              "for their genomic overlap) for analysis/hits_overlap.py, instead of removing them.")
@@ -442,10 +447,17 @@ def run_encode_hits(args):
         .to_dict()
     )
     n_workers_index = max(1, min(args.max_cpus, len(os.sched_getaffinity(0))))
+    resume = getattr(args, "resume", False)
+    n_resumed = {"indexed": 0, "combined": 0, "annotated": 0}
     hits_indexed_paths = {}
     with ProcessPoolExecutor(max_workers=n_workers_index, mp_context=multiprocessing.get_context("fork")) as executor:
         futures = {}
         for _, row in hits_models_df.iterrows():
+            hits_bed_out = os.path.join(hits_indexed_dir, f"{row[MetadataCols.id_col]}.{row[MetadataCols.head_col]}.hits.indexed.bed.gz")
+            if resume and os.path.exists(hits_bed_out + ".tbi"):  # --resume: indexed by an earlier run
+                hits_indexed_paths.setdefault(row[MetadataCols.id_col], {})[row[MetadataCols.head_col]] = hits_bed_out
+                n_resumed["indexed"] += 1
+                continue
             model_hits_index = hits_index_df[
                 (hits_index_df[MetadataCols.id_col] == row[MetadataCols.id_col])
                 & (hits_index_df[MetadataCols.head_col] == row[MetadataCols.head_col])
@@ -454,7 +466,6 @@ def run_encode_hits(args):
                 model_hits_index[MetadataCols.name_col], model_hits_index["hits_bed_name"], model_hits_index["hits_bed_cluster"],
                 model_hits_index[LabelCols.label_conf_col], model_hits_index[DirectTypeArgs.category_type_col], model_hits_index["flagged"],
             )))
-            hits_bed_out = os.path.join(hits_indexed_dir, f"{row[MetadataCols.id_col]}.{row[MetadataCols.head_col]}.hits.indexed.bed.gz")
             future = executor.submit(_index_hits_bed, row[MetadataCols.finemo_path_col], hits_bed_out, motif_lookup, row[MetadataCols.head_col])
             futures[future] = (row[MetadataCols.id_col], row[MetadataCols.head_col], hits_bed_out)
         for future in as_completed(futures):
@@ -474,6 +485,10 @@ def run_encode_hits(args):
                 hits_combined_paths[encid] = next(iter(head_paths.values()))
                 continue
             hits_bed_out = os.path.join(hits_indexed_dir, f"{encid}.hits.indexed.combined.bed.gz")
+            if resume and os.path.exists(hits_bed_out + ".tbi"):  # --resume: combined by an earlier run
+                hits_combined_paths[encid] = hits_bed_out
+                n_resumed["combined"] += 1
+                continue
             futures[executor.submit(_combine_hits_beds, [head_paths[head] for head in sorted(head_paths)], hits_bed_out)] = (encid, hits_bed_out)
         for future in as_completed(futures):
             encid, hits_bed_out = futures[future]
@@ -482,7 +497,8 @@ def run_encode_hits(args):
                 hits_combined_paths[encid] = hits_bed_out
             except Exception as e:
                 logging.warning(f"Combining indexed hits failed for {encid}: {e}")
-    logging.info(f"Indexed hits: {len(hits_combined_paths)} experiments")
+    logging.info(f"Indexed hits: {len(hits_combined_paths)} experiments"
+                 + (f" (--resume: {n_resumed['indexed']} heads and {n_resumed['combined']} combined from an earlier run)" if resume else ""))
 
     # Hits metadata: per experiment, its atlas and indexed hits (for the annotation below)
     metadata_hits_df = (
@@ -682,7 +698,9 @@ def run_encode_hits(args):
             keep_default_na=False,
         )
         hits_anno_df = annotate_hits(hits_df, peaks_bed, fasta)
-        hits_anno_df.to_csv(hits_tsv_annotated, sep="\t", index=False)
+        tmp = hits_tsv_annotated[:-len(".tsv.gz")] + ".partial.tsv.gz"  # whole or not at all (--resume trusts it)
+        hits_anno_df.to_csv(tmp, sep="\t", index=False)
+        os.replace(tmp, hits_tsv_annotated)
         return len(hits_anno_df)
 
     # The (forked) workers inherit this closure; the pool runs the module-level _hits_worker_run
@@ -725,6 +743,9 @@ def run_encode_hits(args):
                 )
                 continue
             hits_tsv_annotated = os.path.join(paths.hits_annotated_dir, f"{i}.hits.annotated.tsv.gz")
+            if resume and os.path.exists(hits_tsv_annotated):  # --resume: annotated by an earlier run
+                n_resumed["annotated"] += 1
+                continue
 
             future = executor.submit(_hits_worker_run, hits_tsv, peaks_bed, hits_tsv_annotated)
             futures[future] = i
@@ -737,6 +758,8 @@ def run_encode_hits(args):
                     logging.info(f"[{n_done}/{len(futures)}] {i}: {n_hits} hits")
             except Exception as e:  # Reported whether or not --verbose: the experiment's hits are left out
                 logging.warning(f"[{n_done}/{len(futures)}] {i}: FAILED - {e}")
+    if resume:
+        logging.info(f"Annotated hits: {len(futures)} experiments annotated, {n_resumed['annotated']} from an earlier run (--resume)")
 
     # Functions: Compile hits summary per motif
     # Compile hits summary per motif -- pool per-hit annotations (peakType,
