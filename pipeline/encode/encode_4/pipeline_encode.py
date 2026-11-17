@@ -2115,8 +2115,9 @@ def run_tf_sequential(args):
                 # Update original MotifCompendium metadata
                 mc_metadata_updates.append(mc_direct_gamma_i.metadata.set_index(MetadataCols.unique_id_col))
 
-                # Continue with unannotated motifs
-                mc_i = mc_i[mc_i[DirectTypeArgs.direct_type_col] != DirectTypeArgs.direct_types[3]]
+                # Continue with unannotated motifs (by name: the labels are on mc_gamma_i, a copy, not on mc_i, whose
+                # unlabelled rows would otherwise be appended after them below and win the deduplication)
+                mc_i = mc_i[~mc_i[MetadataCols.name_col].isin(mc_direct_gamma_i[MetadataCols.name_col])]
             
         # Update original MotifCompendium metadata
         mc_metadata_updates.append(mc_i.metadata.set_index(MetadataCols.unique_id_col))
