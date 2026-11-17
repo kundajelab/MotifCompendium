@@ -167,12 +167,22 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def encode_mc_path(run_dir):
+    """The run's C5 compendium: motifcompendium_encode_filtered.mc (runs with the C5 filter, since 2026-11-09), else
+    motifcompendium_encode.mc (earlier runs)."""
+    for name in ("motifcompendium_encode_filtered.mc", "motifcompendium_encode.mc"):
+        path = os.path.join(run_dir, "encode", "mc", name)
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError(f"no C5 compendium in {run_dir}/encode/mc")
+
+
 def main() -> None:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     output_dir = args.output_dir or os.path.join(args.run_dir, "analysis", "znf_alignment")
     os.makedirs(output_dir, exist_ok=True)
-    encode_path = os.path.join(args.run_dir, "encode", "mc", "motifcompendium_encode.mc")
+    encode_path = encode_mc_path(args.run_dir)
     encode = read_metadata(encode_path)
     position = int(np.flatnonzero(encode["name"].to_numpy() == args.motif)[0])
     row = encode.iloc[position]
