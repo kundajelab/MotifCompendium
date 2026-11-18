@@ -4,10 +4,14 @@ HDF5 I/O and the spacing-experiment calculations and plots.
 
 Based on HDMA (https://github.com/GreenleafLab/HDMA/), code/03-chrombpnet/tangermeme_utils, with minor modifications
 (BPNet/ZeroControlWrapper, mean-reduced HDF5 I/O, negative spacings and auto-scaled profile plots, from the local
-ENCODE-MotifCompendium branch). Its modules are copied here, in this order, so that the pipeline does not import from an
+ENCODE-MotifCompendium branch; BPNetWrapper's joint softmax over both strands, files written by rename, effect plots
+scaled to their data). Its modules are copied here, in this order, so that the pipeline does not import from an
 HDMA checkout: constants, utils, wrappers, eval, hdf5_io, syntax_helpers. Each module's code is unchanged; its imports
 are merged below.
 """
+
+import contextlib
+import os
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -49,7 +53,6 @@ INPUTLEN = 2114
 OUTPUTLEN = 1000
 MIDPOINT = INPUTLEN // 2
 SHIFT_REL_INPUT = np.int64((2114 - 1000) / 2)
-SHIFT_REL_INPUT
 
 NARROWPEAK_SCHEMA = ["chr", "start", "end", "1", "2", "3", "4", "5", "6", "summit"]
 
@@ -136,9 +139,9 @@ def trim_cwm(cwm, trim_threshold=0.3, trim_min_length=3, flank=0):
     # then the start is 0
     imp_start = np.max([np.min(pass_inds)-flank, 0])
     
-    # the end is the end of the passing idx + flank, or if the flank makes this extend beyond the length of the seq,
-    # then the end is the last position
-    imp_end = np.min([np.max(pass_inds) + 1 + flank, cwm.shape[0]-1])
+    # the end (exclusive) is the end of the passing idx + flank, or if the flank makes this extend beyond the length
+    # of the seq, then the end of the seq
+    imp_end = np.min([np.max(pass_inds) + 1 + flank, cwm.shape[0]])
     trimmed = cwm[imp_start: imp_end]
 
     # can be None if no base has prob>t
@@ -259,6 +262,12 @@ class BPNetWrapper(torch.nn.Module):
 	This is for convenience when plotting, since in e.g. bigwigs, we are inspecting
 	the scaled profile, not the unnormalized logits.
 
+	The softmax is joint over strands and positions: the stranded TF ChIP BPNets
+	(bpnet-refactor, orig_multi_loss False) predict one count, the log total over
+	both strands, and fit one multinomial over both strands' positions. A
+	per-strand softmax would give each strand the whole total. For one strand
+	the two are the same.
+
 	Parameters
 	----------
 	model: torch.nn.Module
@@ -279,8 +288,8 @@ class BPNetWrapper(torch.nn.Module):
 		# predicted log counts
 		y_counts = y[1]
 			  
-		# softmax the logits to get profile probabilities
-		y_profile = torch.nn.functional.softmax(y_profile, dim = -1)
+		# softmax the logits to get profile probabilities, jointly over (strand, position)
+		y_profile = torch.nn.functional.softmax(y_profile.reshape(y_profile.shape[0], -1), dim = -1).reshape(y_profile.shape)
 
 		# scale the profile by the exponentiated predicted ln(counts)
 		y_profile = y_profile * torch.exp(y_counts).unsqueeze(2)
@@ -446,6 +455,23 @@ def summarize_across_folds(tensor):
 _GZIP_LEVEL = 9
 
 
+@contextlib.contextmanager
+def replacing(path):
+    """
+    A temporary path next to `path` (same directory and extension) to write the file to, renamed over `path` when the
+    block ends without error (else removed). Writing `path` in place would rewrite every hard link to it (ISM runs
+    reused by other run directories) and, interrupted, leave a truncated file for a resumed run to load.
+    """
+    root, ext = os.path.splitext(path)
+    tmp = f"{root}.tmp{os.getpid()}{ext}"
+    try:
+        yield tmp
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _to_numpy(x, dtype=None):
     arr = x.detach().cpu().numpy() if torch.is_tensor(x) else np.asarray(x)
     return arr.astype(dtype) if dtype is not None else arr
@@ -465,7 +491,7 @@ def save_array_h5(path, array, name="data", dtype=None, attrs=None):
     interpret it instead of requiring the caller to re-derive them.
     """
     arr = _to_numpy(array, dtype)
-    with h5py.File(path, "w") as f:
+    with replacing(path) as tmp, h5py.File(tmp, "w") as f:
         _write_dataset(f, name, arr)
         for key, value in (attrs or {}).items():
             f.attrs[key] = value
@@ -475,6 +501,12 @@ def load_array_h5(path, name="data", as_torch=True):
     with h5py.File(path, "r") as f:
         arr = f[name][:]
     return torch.from_numpy(arr) if as_torch else arr
+
+
+def load_h5_attrs(path):
+    """The root-level attributes of an HDF5 file (save_array_h5's `attrs`), as a dict."""
+    with h5py.File(path, "r") as f:
+        return dict(f.attrs)
 
 
 def save_pred_dict_h5(path, preds, profile_dtype=np.float16, counts_dtype=None):
@@ -488,7 +520,7 @@ def save_pred_dict_h5(path, preds, profile_dtype=np.float16, counts_dtype=None):
     float16. `counts` feeds the effect-size/Wilcoxon statistics, so it stays
     at full precision by default.
     """
-    with h5py.File(path, "w") as f:
+    with replacing(path) as tmp, h5py.File(tmp, "w") as f:
         for key, stages in preds.items():
             key_group = f.create_group(key)
             for stage, (profile, counts) in stages.items():
@@ -543,7 +575,7 @@ def save_nested_h5(path, data, dtype=None):
     Save an arbitrarily nested dict of tensors/arrays, one HDF5 group per dict
     level and one dataset per leaf.
     """
-    with h5py.File(path, "w") as f:
+    with replacing(path) as tmp, h5py.File(tmp, "w") as f:
         _save_nested(f, data, dtype)
 
 
@@ -637,6 +669,19 @@ def calc_effect_entropy(effects):
 
 # PLOTTING ------------------------------------------------------------------------
 
+def effect_ylim(*values, margin=0.05):
+	"""
+	y-limits covering every plotted effect (e.g. the means and the means -/+ SD) and 0, with a margin of `margin`
+	times the range: effects can be negative and exceed any fixed top.
+	"""
+	values = np.concatenate([np.ravel(np.asarray(v, dtype=float)) for v in values])
+	values = values[np.isfinite(values)]
+	low = min(0.0, float(values.min())) if len(values) else 0.0
+	high = max(0.0, float(values.max())) if len(values) else 0.0
+	pad = (high - low) * margin or 0.1
+	return [low - pad, high + pad]
+
+
 def plot_effect_spacing(spacing_dfs, input_motifs, fig_path, n_spaces):
 	"""
 	Plot the marginal effects for the motif pairs at every spacing in every 
@@ -646,6 +691,9 @@ def plot_effect_spacing(spacing_dfs, input_motifs, fig_path, n_spaces):
 	n_col = len(input_motifs)
 	fig, axes = plt.subplots(n_col, 1, figsize=(10, n_col * 3))
 	plt.set_loglevel('WARNING') 
+
+	# one y-scale for every orientation, taken from the effects -/+ SD
+	ylim = effect_ylim(spacing_dfs.effect_mean, spacing_dfs.effect_mean - spacing_dfs.effect_sd, spacing_dfs.effect_mean + spacing_dfs.effect_sd)
 
 	# iterate over the motif pairs and plot
 	for i, key in enumerate(input_motifs.keys()):
@@ -670,7 +718,7 @@ def plot_effect_spacing(spacing_dfs, input_motifs, fig_path, n_spaces):
 		axes[i].xaxis.set_minor_locator(ticker.AutoMinorLocator())
 		axes[i].tick_params(axis='x', which='both', length=2, direction='out', top=False, bottom=True)
 		axes[i].set_xlim([spacings.min(), spacings.max()])
-		axes[i].set_ylim([0, 3])
+		axes[i].set_ylim(ylim)
 		# axes[i].legend()
 
 	axes[0].set_ylabel("Mean marginal effect (ln counts)")
@@ -678,7 +726,8 @@ def plot_effect_spacing(spacing_dfs, input_motifs, fig_path, n_spaces):
 	# joint title
 	plt.suptitle("Marginal effects for motif pairs during in silico marginalization", fontsize=12)
 	plt.tight_layout()
-	plt.savefig(fig_path, dpi=300);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi=300);
 
 
 
@@ -715,7 +764,8 @@ def plot_effect_boxplot(df_pred_effect, best_orientation, best_spacing, fig_path
 				figure_size=(6, 4))
 		)
 
-	p.save(filename = fig_path, width=6, height=4, units='in', dpi=300, verbose=False);
+	with replacing(fig_path) as tmp_path:
+		p.save(filename = tmp_path, width=6, height=4, units='in', dpi=300, verbose=False);
 
 
 
@@ -743,7 +793,8 @@ def plot_effect_zscores(df_z, input_motifs, fig_path):
 				figure_size=(6, 4))
 	)
 
-	p.save(filename = fig_path, width=6, height=4, units='in', dpi=300, verbose=False);
+	with replacing(fig_path) as tmp_path:
+		p.save(filename = tmp_path, width=6, height=4, units='in', dpi=300, verbose=False);
 
 
 
@@ -779,7 +830,9 @@ def plot_profiles_spacing(profile_preds_summarized, input_motifs, fig_path, spac
 	given -- a dict mapping each key in `input_motifs` to the spacing value at position 0 of
 	that key's swept spacing axis, i.e. what `test_spacing_per_fold` calls `spacing_offset` --
 	this instead centers the shown window on -5..+4 bp, since "the first ten positions" would
-	otherwise land entirely in the deep-overlap region for a sweep with a very negative offset.
+	otherwise land entirely in the deep-overlap region for a sweep with a very negative offset;
+	a sweep that starts above -5 bp shows its first ten spacings. Each column is titled with the
+	spacing it shows.
 
 	Two ways to set the y-axis top, in both cases shared by every panel in the figure so
 	spacings stay visually comparable:
@@ -811,8 +864,9 @@ def plot_profiles_spacing(profile_preds_summarized, input_motifs, fig_path, spac
 			col_idxs = list(col_labels)
 		else:
 			offset = spacing_offsets[key]
-			col_labels = list(range(-5, 5))
-			col_idxs = [min(max(label - offset, 0), n_spaces_key - 1) for label in col_labels]
+			first = max(-5, offset)
+			col_idxs = [min(label - offset, n_spaces_key - 1) for label in range(first, first + 10)]
+			col_labels = [offset + idx for idx in col_idxs]
 		cols_per_key[key] = (col_labels, col_idxs)
 
 	# one shared y-axis scale for the whole figure, taken over everything actually drawn:
@@ -905,7 +959,8 @@ def plot_profiles_spacing(profile_preds_summarized, input_motifs, fig_path, spac
 	# shared x-axis label
 	fig.text(0.5, 0.01, "Position relative to insertion (bp)", ha='center', fontsize=10)
 
-	plt.savefig(fig_path, dpi=300);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi=300);
 
 
 
@@ -987,7 +1042,8 @@ def plot_profiles_solo(solo_profile_preds_summarized, profile_preds_summarized, 
 	plt.ylabel("Avg. predicted profile")
 	plt.xlabel("Position relative to insertion (bp)")
 	plt.xticks(ticks = [0, 500, 1000], labels = [-500, 0, 500])
-	plt.savefig(fig_path, dpi=300, bbox_inches='tight');
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi=300, bbox_inches='tight');
 
 
 
@@ -1004,17 +1060,28 @@ def plot_effect_solo(solo_dfs, best_orientation, best_spacing, fig_path):
 	ax.errorbar(solo_dfs.key, solo_dfs.effect_mean, yerr=solo_dfs.effect_sd, fmt='none', ecolor='black', elinewidth=1, capsize=0)
 
 	ax.set_ylabel("Mean marginal effects (ln counts)")
-	ax.set_ylim([0, 3])
+	ax.set_ylim(effect_ylim(solo_dfs.effect_mean, solo_dfs.effect_mean - solo_dfs.effect_sd, solo_dfs.effect_mean + solo_dfs.effect_sd))
 	plt.title("Marginal effects in silico marginalizations of solo motifs", fontsize=12)
 
-	plt.savefig(fig_path, dpi=300);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi=300);
 
 
 
-def plot_effect_spacing_lines(spacing_df, solo_df, motif_name, fig_path, ymax = 1):
+def plot_effect_spacing_lines(spacing_df, solo_df, motif_name, fig_path, ymax = None):
+	"""
+	Plot the joint effects across spacings, one panel per orientation, with the solo effects and their sum as lines.
+	The y-axis covers every effect -/+ SD (and 0) in all panels; `ymax` fixes it to [0, ymax] instead.
+	"""
 
 	# plot this as a line plot
 	fig, axes = plt.subplots(4, 1, figsize=(13, 11))
+
+	if ymax is None:
+		effects_all = pd.concat([spacing_df[["effect_mean", "effect_sd"]], solo_df[["effect_mean", "effect_sd"]]])
+		ylim = effect_ylim(effects_all.effect_mean, effects_all.effect_mean - effects_all.effect_sd, effects_all.effect_mean + effects_all.effect_sd)
+	else:
+		ylim = [0, ymax]
 
 	color_pal = {"Joint": 'red',
 	"A + B": '#741fb5',
@@ -1047,7 +1114,7 @@ def plot_effect_spacing_lines(spacing_df, solo_df, motif_name, fig_path, ymax = 
 		axes[i].xaxis.set_minor_locator(ticker.AutoMinorLocator())
 		axes[i].tick_params(axis='x', which='both', length=2, direction='out', top=False, bottom=True)
 		axes[i].set_xlim([spacings.min(), spacings.max()])
-		axes[i].set_ylim([0, ymax])
+		axes[i].set_ylim(ylim)
 		# axes[i].legend()
 
 		for solo_key in ["A", "B", "A + B"]:
@@ -1066,7 +1133,8 @@ def plot_effect_spacing_lines(spacing_df, solo_df, motif_name, fig_path, ymax = 
 	# joint title
 	plt.suptitle(f"Mean effects for motif pairs during ISM: {motif_name}", fontsize=12)
 	plt.tight_layout()
-	plt.savefig(fig_path, dpi = 300);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi = 300);
 
 
 
@@ -1086,6 +1154,9 @@ def plot_mean_contributions(profile_preds_summarized, contributions_mean, coords
 	the plot title. `spacing_offset` is the spacing value at position 0 of the swept spacing axis (0 for
 	a sweep that starts at zero spacing, matching prior behavior); `best_spacing - spacing_offset` is the
 	position actually used to index into the swept predictions.
+
+	`coords`: start_A/end_A/start_B/end_B, the inserted motifs as 0-based [start, end) positions of the
+	2114 bp input, and the zoom window zoom_start/zoom_end.
 	"""
 
 	best_position = best_spacing - spacing_offset
@@ -1118,22 +1189,23 @@ def plot_mean_contributions(profile_preds_summarized, contributions_mean, coords
 	ax[0].set_xticks(ticks = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 999],
 					 labels = [-500, -400, -300, -200, -100, 0, +100, +200, +300, +400, +500])
 
-	# semi-transparent rectangle to indicate the zoom at the bottom
-	ax[0].axvspan(coords['start_A'] - SHIFT_REL_INPUT, coords['end_A'] - SHIFT_REL_INPUT, alpha=0.4, color='yellow')
-	ax[0].axvspan(coords['start_B'] - SHIFT_REL_INPUT, coords['end_B'] - SHIFT_REL_INPUT, alpha=0.4, color='yellow')
+	# semi-transparent rectangle to indicate the zoom at the bottom; the line plots draw base i at x = i,
+	# so the highlights span the half bases around the motifs' bases
+	ax[0].axvspan(coords['start_A'] - SHIFT_REL_INPUT - 0.5, coords['end_A'] - SHIFT_REL_INPUT - 0.5, alpha=0.4, color='yellow')
+	ax[0].axvspan(coords['start_B'] - SHIFT_REL_INPUT - 0.5, coords['end_B'] - SHIFT_REL_INPUT - 0.5, alpha=0.4, color='yellow')
 
 	# contribs
 	# plot the sum of contributions across nucleotides, per position
 	ax[1].plot(contributions_mean.sum(0)[ MIDPOINT - 500 : MIDPOINT + 500 ], linewidth=1, label = "contrib scores", color = "blue")
 	ax[1].set_ylabel("Contrib.")
 	ax[1].legend(fontsize = 8)
-	ax[1].axvspan(coords['start_A'] - SHIFT_REL_INPUT, coords['end_A'] - SHIFT_REL_INPUT, alpha=0.4, color='yellow')
-	ax[1].axvspan(coords['start_B'] - SHIFT_REL_INPUT, coords['end_B'] - SHIFT_REL_INPUT, alpha=0.4, color='yellow')
+	ax[1].axvspan(coords['start_A'] - SHIFT_REL_INPUT - 0.5, coords['end_A'] - SHIFT_REL_INPUT - 0.5, alpha=0.4, color='yellow')
+	ax[1].axvspan(coords['start_B'] - SHIFT_REL_INPUT - 0.5, coords['end_B'] - SHIFT_REL_INPUT - 0.5, alpha=0.4, color='yellow')
 	ax[1].set_xticks(ticks = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 999],
 				  	 labels = [-500, -400, -300, -200, -100, 0, +100, +200, +300, +400, +500])
 
 	tangermeme.plot.plot_logo(np.float64(contributions_mean), start = coords['zoom_start'], end = coords['zoom_end'], ax=ax[2])
-	# adjust coords by 0.5 to include whole nucleotides in the highlight
+	# the logo draws base i over [i, i + 0.95], so the highlights start and end at the motifs' bounds
 	ax[2].axvspan(coords['start_A'] - coords['zoom_start'], coords['end_A'] - coords['zoom_start'], alpha=0.3, color='yellow')
 	ax[2].axvspan(coords['start_B'] - coords['zoom_start'], coords['end_B'] - coords['zoom_start'], alpha=0.3, color='yellow')
 	ax[2].set_ylabel("Contrib.")
@@ -1146,7 +1218,8 @@ def plot_mean_contributions(profile_preds_summarized, contributions_mean, coords
 	plt.xlabel("Genomic position")
 	plt.tight_layout()
 
-	plt.savefig(fig_path, bbox_inches='tight', dpi = 100);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, bbox_inches='tight', dpi = 100);
 
 
 
@@ -1160,7 +1233,7 @@ def plot_contributions_heatmap(contribs_sum_mean_across_folds, coords, best_orie
 	plt.set_loglevel('WARNING') 
 	seaborn.heatmap(contribs_sum_mean_across_folds[:, coords['zoom_start']:coords['zoom_end']], cmap = "magma", ax = ax)
 
-	# highlight regions w/ motifs inserted with lines
+	# highlight regions w/ motifs inserted with lines (heatmap cell i spans [i, i + 1])
 	ax.axvline(x = coords['start_A'] - coords['zoom_start'], color = "black", lw = 1, ls = "--")
 	ax.axvline(x = coords['end_A'] - coords['zoom_start'], color = "black", lw = 1, ls = "--")
 	ax.axvline(x = coords['start_B'] - coords['zoom_start'], color = "black", lw = 1, ls = "--")
@@ -1176,7 +1249,8 @@ def plot_contributions_heatmap(contribs_sum_mean_across_folds, coords, best_orie
 
 	plt.title(f"Contributions for {best_orientation} @ {best_spacing} bp \n(mean across 5 folds per sequence)")
 	plt.tight_layout()
-	plt.savefig(fig_path, dpi = 300);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi = 300);
 
 
 
@@ -1205,4 +1279,5 @@ def plot_profile_heatmap_z(preds, coords, best_orientation, best_spacing, fig_pa
 	# remove ticks
 	plt.yticks([])
 	plt.title(f"Predicted profile for {best_orientation} @ {best_spacing} bp (z-score per sequence)")
-	plt.savefig(fig_path, dpi = 300);
+	with replacing(fig_path) as tmp_path:
+		plt.savefig(tmp_path, dpi = 300);

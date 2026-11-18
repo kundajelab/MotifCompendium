@@ -11,7 +11,8 @@ contributions, and the figures; pipeline_encode_composite.py reads results.tsv a
 
 Runs in a torch environment with bpnetlite and tangermeme (not MotifCompendium's). The ISM helpers are
 utils_composite_ism.py (HDMA's tangermeme_utils, copied). A SLURM array runs one model per task (--model-idx N);
-without --model-idx, every model of --run-metadata is run, one after the other.
+without --model-idx, every model of --run-metadata is run, one after the other (a model that fails, e.g. a missing
+model file, is logged and the next one run; the exit status is then 1).
 """
 import argparse
 import contextlib
@@ -59,8 +60,8 @@ from utils_composite_ism import MIDPOINT, CHAR_IGNORE
 from utils_composite_ism import BPNetWrapper, ChromBPNetWrapper, ZeroControlWrapper, reshape_folds
 from utils_composite_ism import summarize_across_folds, mean_across_sequences
 from utils_composite_ism import (
-    save_pred_dict_h5, save_array_h5, load_array_h5,
-    reduce_pred_dict, save_nested_h5, load_nested_h5,
+    save_pred_dict_h5, save_array_h5, load_array_h5, load_h5_attrs,
+    reduce_pred_dict, save_nested_h5, load_nested_h5, replacing,
 )
 from utils_composite_ism import (
     is_palindrome, calc_effect_Z_score, calc_effect_entropy,
@@ -93,19 +94,23 @@ def setup_parser():
     parser.add_argument("--genome-fa", type=str, required=True, help="Genome FASTA (hg38) of the background sequences.")
     parser.add_argument("--model-idx", type=int, nargs="*", default=None, help="Index(es) of the model(s) to process (for all relevant motifs), rows of --run-metadata. Default: every model.")
 
-    parser.add_argument("--n-spaces", type=int, default=201, help="Number of spaces to test for spacing experiments (default: 201, from 0 to 200).")
+    parser.add_argument("--n-spaces", type=int, default=201, help="Number of spacings swept per orientation (default: 201), consecutive from minus the largest overlap (--max-overlap-fraction): e.g. -5 to 195 bp for two 10 bp motifs.")
+    parser.add_argument("--max-overlap-fraction", type=float, default=MAX_OVERLAP_FRACTION, help=f"Largest overlap of the two motifs swept (negative spacings, the front of the second motif shaved off), as a fraction of the shorter motif's length: floor(fraction x min(len A, len B)) bp, and less than the second motif's length (default: {MAX_OVERLAP_FRACTION}; 0: no overlaps; a large value, e.g. 1000, sweeps down to one base of the second motif, as runs before this option).")
     parser.add_argument("--n-background-seqs", type=int, default=100, help="Number of background sequences to sample for ISM (default: 100).")
     parser.add_argument("--n-flips", type=int, default=N_FLIPS, help=f"Sign flips of the cooperativity test's null distribution (default: {N_FLIPS}; p-values down to 1 / (n_flips + 1)).")
 
     parser.add_argument("--seed", type=int, default=100, help="Random seed for reproducibility (default: 100).")
-    parser.add_argument("--overwrite-all", action="store_true", help="Overwrite existing output files.")
-    parser.add_argument("--skip-done", action="store_true", help="With --overwrite-all: still skip motifs whose .done exists, and recompute every step of the others instead of reusing their saved files (reruns of failed runs, whose partial files may be truncated, e.g. by a full disk).")
+    parser.add_argument("--overwrite-all", action="store_true", help="Overwrite existing output files (every step recomputed, the contributions included). Without it, a saved run (finished, or the saved steps of an unfinished one) is reused only if its config.tsv has this run's inputs (motif_name, ENCID, seqA, seqB, observed_spacing, n_spaces and the swept overlaps); else it is recomputed.")
+    parser.add_argument("--skip-done", action="store_true", help="With --overwrite-all: still skip motifs whose .done exists (with this run's inputs in config.tsv), and recompute every step of the others instead of reusing their saved files (reruns of failed runs, whose partial files may be truncated, e.g. by a full disk).")
     parser.add_argument("--save-all", action="store_true", help="Additionally save the full per-fold/per-sequence arrays (contribs.h5, predictions.h5, predictions_solo.h5). The mean-reduced files are always written; these are much larger and are not needed by anything downstream.")
 
     parser.add_argument("--skip-interpret", dest="run_interpret", action="store_false", help="Skip model interpretation step.")
-    parser.add_argument("--overwrite-interpret", action="store_true", help="Overwrite existing interpretation output files only.")
+    parser.add_argument("--overwrite-interpret", action="store_true", help="Overwrite existing interpretation output files only. They are also recomputed whenever the spacing ISM is, or when the saved ones were computed at another best orientation/spacing.")
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.max_overlap_fraction < 0:
+        parser.error("--max-overlap-fraction must be >= 0")
+    return args
 
 
 plt.rcParams['pdf.fonttype'] = 42
@@ -179,27 +184,71 @@ def load_background_seqs(negatives_bed_path, genome_fa, n_seqs, seed):
 
     return X.float()
 
-def spacing_offset_for(motifs):
+MAX_OVERLAP_FRACTION = 0.5  # --max-overlap-fraction
+
+
+def spacing_offset_for(motifs, max_overlap_fraction=MAX_OVERLAP_FRACTION):
     """
     The spacing value at position 0 of test_spacing_per_fold's swept spacing
-    axis for this motif pair: negative enough that motifs[1] can be shaved
-    all the way down to a single base (tangermeme's multisubstitute() shaves
-    the overlap off the front of motifs[1] for negative spacing).
+    axis for this motif pair: minus the largest overlap swept,
+    floor(max_overlap_fraction x the shorter motif's length) bp (default half
+    of it), and less than len(motifs[1]): tangermeme's multisubstitute() shaves
+    the overlap off the front of motifs[1] for negative spacing, so a deeper
+    overlap would compare the joint effect of A and a fragment of B with the
+    independent effects of A and all of B.
     """
-    return -(len(motifs[1]) - 1)
+    max_overlap = int(np.floor(max_overlap_fraction * min(len(motifs[0]), len(motifs[1])) + 1e-9))
+    return -min(max_overlap, len(motifs[1]) - 1)
 
-def test_spacing_per_fold(model_seq_pairs, motifs, key, n_spaces):
+
+def motif_coords(len1, len2, spacing, length=2 * MIDPOINT):
+    """
+    Where multisubstitute (start=None) puts the two motifs in a sequence of
+    `length`: the arrangement, len1 + spacing + len2 bp (a negative spacing
+    shaves that many bases off the front of motif 2), starts at
+    length // 2 - (len1 + len2 + spacing) // 2. Returns 0-based [start, end)
+    of motif 1 and of motif 2's full length (for a negative spacing it overlaps
+    the end of motif 1, whose bases are kept).
+    """
+    start_1 = length // 2 - (len1 + len2 + spacing) // 2
+    start_2 = start_1 + len1 + spacing
+    return {"start_A": start_1, "end_A": start_1 + len1, "start_B": start_2, "end_B": start_2 + len2}
+
+
+def saved_config_matches(path_config, config_df, input_motifs, max_overlap_fraction):
+    """
+    Whether the run saved in a directory, as its config.tsv records it, had this run's inputs (config_df): the same
+    motif_name, ENCID, seqA, seqB and observed_spacing, and the same spacing sweep: n_spaces and the swept overlaps of
+    each orientation (a config.tsv without max_overlap_fraction is from before that option: motif 2 shaved down to one
+    base). False when config.tsv is missing or cannot be read.
+    """
+    try:
+        saved = pd.read_csv(path_config, sep="\t", dtype=str, keep_default_na=False).iloc[0]
+        new = config_df.iloc[0]
+        if any(saved[col] != str(new[col]) for col in ("motif_name", "ENCID", "seqA", "seqB")):
+            return False
+        spacings = pd.to_numeric(pd.Series([saved["observed_spacing"], new["observed_spacing"]], dtype=object), errors="coerce")
+        if not (spacings.isna().all() or spacings.iloc[0] == spacings.iloc[1]) or int(saved["n_spaces"]) != int(new["n_spaces"]):
+            return False
+        if "max_overlap_fraction" in saved.index:
+            saved_offsets = [spacing_offset_for(motifs, float(saved["max_overlap_fraction"])) for motifs in input_motifs.values()]
+        else:
+            saved_offsets = [-(len(motifs[1]) - 1) for motifs in input_motifs.values()]
+        return saved_offsets == [spacing_offset_for(motifs, max_overlap_fraction) for motifs in input_motifs.values()]
+    except (FileNotFoundError, pd.errors.EmptyDataError, pd.errors.ParserError, KeyError, IndexError, ValueError):
+        return False
+
+def test_spacing_per_fold(model_seq_pairs, motifs, key, n_spaces, spacing_offset):
     """
     Run the spacing experiment for one motif pair and save the outputs as a
     dataframe. Unlike the HDMA version, each fold uses its own held-out
     (model, background sequences) pair instead of a background shared across folds.
 
-    Spacings are swept from spacing_offset_for(motifs) through
-    spacing_offset_for(motifs) + n_spaces - 1: still n_spaces total values /
+    Spacings are swept from spacing_offset for this pair (spacing_offset_for)
+    through spacing_offset + n_spaces - 1: still n_spaces total values /
     n_spaces-1 bp of range, just shifted so the negative end covers motifs[1]
     overlapping the back of motifs[0] rather than always starting at 0 bp.
     """
-    spacing_offset = spacing_offset_for(motifs)
     spacings = torch.arange(spacing_offset, spacing_offset + n_spaces)
 
     y_before_list, y_after_list = [], []
@@ -241,8 +290,9 @@ class ProCapNetWrapper(torch.nn.Module):
     positions (bpnetlite _mixture_loss flattens the strands before the
     log-softmax), so the profile is softmaxed jointly over (strand, position) and
     scaled by the one predicted total count, matching count_scaled_profile in
-    ayhe/procap-atlas src/modeling/profile.py. BPNetWrapper's per-strand softmax
-    would give each strand the full predicted total.
+    ayhe/procap-atlas src/modeling/profile.py (a per-strand softmax would give
+    each strand the full predicted total). BPNetWrapper does the same for the
+    TF ChIP BPNets, behind their ZeroControlWrapper.
     """
 
     def __init__(self, model):
@@ -302,6 +352,15 @@ def load_model_seq_pairs(encid_metadata_j, n_background_seqs, seed, genome_fa):
 
         model_seq_pairs.append((model_wrapper_k, seqs_k))
 
+    # the folds' predictions are stacked (reshape_folds), so every fold keeps as many
+    # sequences as the fold with the fewest N-free ones
+    n_seqs = min(len(seqs_k) for _, seqs_k in model_seq_pairs)
+    if n_seqs == 0:
+        raise ValueError("A fold has no N-free background sequences")
+    if any(len(seqs_k) > n_seqs for _, seqs_k in model_seq_pairs):
+        ism_logger.warning(f"The folds have {[len(seqs_k) for _, seqs_k in model_seq_pairs]} N-free background sequences: {n_seqs} of each are used")
+        model_seq_pairs = [(model_k, seqs_k[:n_seqs]) for model_k, seqs_k in model_seq_pairs]
+
     return model_seq_pairs
 
 
@@ -321,6 +380,12 @@ def fold_summarize_profiles(reduced):
             if isinstance(values, dict) and "profile_seqmean" in values:
                 values["profile_foldmean"], values["profile_foldsd"] = summarize_across_folds(values.pop("profile_seqmean"))
     return reduced
+
+def write_tsv(df, path):
+    """Write df as a TSV to a temporary file renamed over path (replacing): a hard-linked path is not rewritten in place."""
+    with replacing(path) as tmp:
+        df.to_csv(tmp, sep="\t", index=False)
+
 
 @contextlib.contextmanager
 def rasterized_plot_data(zorder=2.5, dpi=150):
@@ -419,12 +484,8 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
         ism_logger.addHandler(ism_ch2)
 
         try:
-            if (args.skip_done or not args.overwrite_all) and os.path.exists(os.path.join(out_dir, ".done")):
-                ism_logger.info(f"{name_i} ({encid_j}) already done, skipping")
-                ism_logger.removeHandler(ism_ch2)
-                continue
-
-            ism_logger.info(f"{name_i} ({encid_j}): seqA={seqA}, seqB={seqB}, observed spacing={observed_spacing}")
+            path_done = os.path.join(out_dir, ".done")
+            path_config = os.path.join(out_dir, "config.tsv")
 
             # mean-reduced files are always written and are what everything
             # downstream reads; the full per-fold/per-sequence arrays are only
@@ -440,6 +501,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
 
             path_spacing_df = os.path.join(out_dir, "summarized_effects_per_spacing.tsv")
             path_solo_df = os.path.join(out_dir, "summarized_effects_solo.tsv")
+            path_results_df = os.path.join(out_dir, "results.tsv")
 
             config_df = pd.DataFrame({
                 "motif_name": [name_i],
@@ -448,22 +510,63 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 "seqA": [seqA],
                 "seqB": [seqB],
                 "observed_spacing": [observed_spacing],
+                "max_overlap_fraction": [args.max_overlap_fraction],
             })
             for key, motif in input_motifs.items():
                 config_df[key] = [f"{motif[0]}_{motif[1]}"]
 
+            # spacing_offset converts a true (possibly negative) spacing value into
+            # its position along the swept spacing axis, for indexing into predictions
+            spacing_offsets = {key: spacing_offset_for(motifs, args.max_overlap_fraction) for key, motifs in input_motifs.items()}
+
+            # A saved run (finished, or the saved files of an unfinished one) is reused only if its config.tsv has
+            # this run's inputs; else its outputs are removed (only this directory's links) and every step recomputed
+            same_inputs = saved_config_matches(path_config, config_df, input_motifs, args.max_overlap_fraction)
+            saved_outputs = [
+                path_done, path_spacing_mean_hdf5, path_spacing_df, path_solo_mean_hdf5, path_solo_df,
+                path_contribs_mean_hdf5, path_contribs_mean_motif_hdf5, path_results_df, os.path.join(out_dir, "Z_scores.tsv"),
+                path_spacing_hdf5, path_solo_hdf5, path_contribs_all_hdf5,
+            ]
+            if not same_inputs and any(os.path.exists(path) for path in saved_outputs):
+                ism_logger.info(f"{name_i} ({encid_j}): the saved run has other inputs or no readable config.tsv, recomputing every step")
+                for path in saved_outputs:
+                    if os.path.exists(path):
+                        os.remove(path)
+            elif (args.skip_done or not args.overwrite_all) and os.path.exists(path_done):
+                ism_logger.info(f"{name_i} ({encid_j}) already done, skipping")
+                ism_logger.removeHandler(ism_ch2)
+                continue
+            overwrite = args.overwrite_all or not same_inputs
+
+            # a rerun over a finished run (--overwrite-all) drops its .done first: a rerun stopped midway is not done
+            if os.path.exists(path_done):
+                os.remove(path_done)
+
+            # config.tsv records the inputs of the files saved from here on
+            write_tsv(config_df, path_config)
+
+            ism_logger.info(f"{name_i} ({encid_j}): seqA={seqA}, seqB={seqB}, observed spacing={observed_spacing}")
+
             # Spacing ISM ----------------------------------------------------
-            if not args.overwrite_all and os.path.exists(path_spacing_mean_hdf5):
+            spacing_recomputed = overwrite or not (os.path.exists(path_spacing_mean_hdf5) and os.path.exists(path_spacing_df))
+            if not spacing_recomputed:
+                spacing_dfs = pd.read_csv(path_spacing_df, sep="\t")
+                saved_spacings = {key: spacing_dfs.loc[spacing_dfs.key == key, "spacing"].tolist() for key in input_motifs}
+                if saved_spacings != {key: list(range(offset, offset + args.n_spaces)) for key, offset in spacing_offsets.items()}:
+                    # config.tsv said the same sweep, but the saved arrays index other spacings
+                    ism_logger.info("\tThe saved spacing ISM swept other spacings (--n-spaces, --max-overlap-fraction), rerunning it")
+                    spacing_recomputed = True
+
+            if not spacing_recomputed:
                 ism_logger.info("\tLoading precomputed spacing ISM...")
                 spacing_reduced = fold_summarize_profiles(load_nested_h5(path_spacing_mean_hdf5))
-                spacing_dfs = pd.read_csv(path_spacing_df, sep="\t")
                 spacing_preds = None
             else:
                 ism_logger.info("\tRunning spacing ISM...")
                 spacing_dfs, spacing_preds = [], {}
                 for key, motifs in input_motifs.items():
                     ism_logger.info(f"\t\t{key}")
-                    y_before, y_after, df = test_spacing_per_fold(model_seq_pairs, motifs, key, n_spaces=args.n_spaces)
+                    y_before, y_after, df = test_spacing_per_fold(model_seq_pairs, motifs, key, n_spaces=args.n_spaces, spacing_offset=spacing_offsets[key])
                     spacing_preds[key] = {"y_before": y_before, "y_after": y_after}
                     spacing_dfs.append(df)
 
@@ -491,9 +594,6 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             best_spacing = int(max_row.spacing)
             best_orientation = max_row.key
 
-            # spacing_offset converts a true (possibly negative) spacing value into
-            # its position along the swept spacing axis, for indexing into predictions
-            spacing_offsets = {key: spacing_offset_for(motifs) for key, motifs in input_motifs.items()}
             best_spacing_offset = spacing_offsets[best_orientation]
             best_position = best_spacing - best_spacing_offset
 
@@ -509,14 +609,14 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 }
 
                 save_nested_h5(path_spacing_mean_hdf5, spacing_reduced)
-                spacing_dfs.to_csv(path_spacing_df, sep="\t", index=False)
+                write_tsv(spacing_dfs, path_spacing_df)
                 if args.save_all:
                     save_pred_dict_h5(path_spacing_hdf5, spacing_preds)
 
             # Solo motif ISM ---------------------------------------------------
             input_motifs_solo = {"A": seqA, "B": seqB}
 
-            if not args.overwrite_all and os.path.exists(path_solo_mean_hdf5):
+            if not overwrite and os.path.exists(path_solo_mean_hdf5) and os.path.exists(path_solo_df):
                 ism_logger.info("\tLoading precomputed solo ISM...")
                 solo_reduced = fold_summarize_profiles(load_nested_h5(path_solo_mean_hdf5))
                 solo_dfs = pd.read_csv(path_solo_df, sep="\t")
@@ -556,15 +656,15 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                             "effect_sd": y_effect_sd.squeeze().tolist(),
                         }))
 
-                # combine independent effects of A and B: sum for profile,
-                # log-additive for counts (multiplicative model)
+                # combine independent effects of A and B on the same background (A's and B's
+                # y_before are the same predictions): changes added to the background, in
+                # counts for the profile, in log counts for the counts (multiplicative model)
                 y_before_profile_mult = solo_preds['A']['y_before'][0]
-                y_after_profile_mult = solo_preds['A']['y_after'][0] + solo_preds['B']['y_after'][0]
+                y_after_profile_mult = solo_preds['A']['y_after'][0] + solo_preds['B']['y_after'][0] - solo_preds['A']['y_before'][0]
 
-                y_before_counts_mult = solo_preds['A']['y_before'][1] + solo_preds['B']['y_before'][1]
-                y_after_counts_mult = solo_preds['A']['y_after'][1] + solo_preds['B']['y_after'][1]
+                y_before_counts_mult = solo_preds['A']['y_before'][1]
+                y_after_counts_mult = solo_preds['A']['y_after'][1] + solo_preds['B']['y_after'][1] - solo_preds['A']['y_before'][1]
 
-                y_before_counts_mean, y_before_counts_sd = summarize_across_folds(mean_across_sequences(y_before_counts_mult))
                 y_after_counts_mean, y_after_counts_sd = summarize_across_folds(mean_across_sequences(y_after_counts_mult))
 
                 solo_preds['A + B'] = {
@@ -587,7 +687,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 solo_reduced = fold_summarize_profiles(reduce_pred_dict(solo_preds))
 
                 save_nested_h5(path_solo_mean_hdf5, solo_reduced)
-                solo_dfs.to_csv(path_solo_df, sep="\t", index=False)
+                write_tsv(solo_dfs, path_solo_df)
                 if args.save_all:
                     save_pred_dict_h5(path_solo_hdf5, solo_preds)
 
@@ -603,7 +703,18 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
 
             # DeepLIFT/SHAP contributions at the best spacing/orientation -----
             if args.run_interpret:
-                if not args.overwrite_interpret and os.path.exists(path_contribs_mean_hdf5):
+                # recomputed with every step (--overwrite-all) and whenever the spacing ISM, which picks the
+                # arrangement, was rerun here. A saved file records its arrangement; files without it (before
+                # the attributes) are kept, as their spacing ISM was not rerun either
+                best_attrs = {"best_orientation": best_orientation, "best_spacing": best_spacing}
+                interpret_recomputed = overwrite or args.overwrite_interpret or spacing_recomputed or not os.path.exists(path_contribs_mean_hdf5)
+                if not interpret_recomputed:
+                    saved_attrs = load_h5_attrs(path_contribs_mean_hdf5)
+                    if "best_orientation" in saved_attrs and (str(saved_attrs["best_orientation"]), int(saved_attrs["best_spacing"])) != (best_orientation, best_spacing):
+                        ism_logger.info(f"\tThe saved deep lift shap values are at {saved_attrs['best_orientation']} {saved_attrs['best_spacing']} bp, rerunning them")
+                        interpret_recomputed = True
+
+                if not interpret_recomputed:
                     ism_logger.info("\tLoading precomputed deep lift shap values...")
                     contribs_mean = load_array_h5(path_contribs_mean_hdf5).float()
                 else:
@@ -619,9 +730,9 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                     # folds first, and the per-sequence heatmap needs the sequences
                     contribs_mean = contributions.mean(dim=0)
 
-                    save_array_h5(path_contribs_mean_hdf5, contribs_mean, dtype=np.float16)
+                    save_array_h5(path_contribs_mean_hdf5, contribs_mean, dtype=np.float16, attrs=best_attrs)
                     if args.save_all:
-                        save_array_h5(path_contribs_all_hdf5, contributions, dtype=np.float16)
+                        save_array_h5(path_contribs_all_hdf5, contributions, dtype=np.float16, attrs=best_attrs)
 
                     del contributions_list, contributions
                     torch.cuda.empty_cache()
@@ -650,7 +761,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             S = calc_effect_entropy(effects)
 
             df_z = pd.DataFrame({"orientation": spacing_dfs.key, "spacing": spacing_dfs.spacing, "Z": Z})
-            df_z.to_csv(os.path.join(out_dir, "Z_scores.tsv"), sep="\t", index=False)
+            write_tsv(df_z, os.path.join(out_dir, "Z_scores.tsv"))
 
             # Joint-vs-independent effect comparisons, matching HDMA's 04c-plot_cooperativity_results.Rmd
             # ("hard" vs "soft" syntax classification is done downstream from these two quantities).
@@ -681,8 +792,8 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 # NOTE: seq1/seq2 are ordered per the best arrangement, which may not equal seqA/seqB
                 "seq1": input_motifs[best_orientation][0],
                 "seq2": input_motifs[best_orientation][1],
-                "seqA_palindrome": is_palindrome(input_motifs[best_orientation][0]),
-                "seqB_palindrome": is_palindrome(input_motifs[best_orientation][1]),
+                "seq1_palindrome": is_palindrome(input_motifs[best_orientation][0]),
+                "seq2_palindrome": is_palindrome(input_motifs[best_orientation][1]),
                 "best_orientation": best_orientation,
                 "best_spacing": best_spacing,
                 "best_seq": (
@@ -703,12 +814,10 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             results_dict["dist_centers"] = len(input_motifs[best_orientation][0]) / 2 + best_spacing + len(input_motifs[best_orientation][1]) / 2
 
             ism_logger.info(results_dict)
-            results = pd.DataFrame(results_dict)
+            results = pd.DataFrame([results_dict])  # one row (every value is a scalar)
 
             # save outputs -----------------------------------------------------
-            if not os.path.exists(os.path.join(out_dir, "config.tsv")):
-                config_df.to_csv(os.path.join(out_dir, "config.tsv"), sep="\t", index=False)
-            results.to_csv(os.path.join(out_dir, "results.tsv"), sep="\t", index=False)
+            write_tsv(results, path_results_df)
 
             # plots --------------------------------------------------------------
             ism_logger.info("\tBeginning plotting...")
@@ -739,19 +848,13 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             with rasterized_plot_data():
                 plot_profiles_solo(solo_profile_preds_summarized, profile_preds_summarized, best_orientation, best_spacing, fig_path=os.path.join(out_dir, "profiles_solo.pdf"), spacing_offset=best_spacing_offset, y_max_sig_figs=1)
 
-            # windows for highlighting the two motifs, relative to the midpoint of the 2114 bp input window
+            # windows for highlighting the two motifs, 0-based [start, end) in the 2114 bp input window, where
+            # multisubstitute put them (motif 2's full length: for a negative spacing it overlaps motif 1)
             coords = {
                 "zoom_start": MIDPOINT - 50,
                 "zoom_end": MIDPOINT + 50,
+                **motif_coords(len(input_motifs[best_orientation][0]), len(input_motifs[best_orientation][1]), best_spacing),
             }
-            if best_spacing % 2 == 0:
-                coords["end_A"] = MIDPOINT - best_spacing / 2 - 0.5
-                coords["start_B"] = MIDPOINT + best_spacing / 2 - 0.5
-            else:
-                coords["end_A"] = MIDPOINT - best_spacing // 2 + 0.5
-                coords["start_B"] = MIDPOINT + best_spacing // 2 + 1.5
-            coords["start_A"] = coords["end_A"] - len(input_motifs[best_orientation][0])
-            coords["end_B"] = coords["start_B"] + len(input_motifs[best_orientation][1])
 
             if args.run_interpret:
                 # the contribution matrix actually drawn as the logo (third row) of
@@ -766,7 +869,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                         "best_spacing": best_spacing,
                         "seqA": input_motifs[best_orientation][0],
                         "seqB": input_motifs[best_orientation][1],
-                        # inserted-motif bounds, relative to the start of this matrix
+                        # inserted-motif bounds, 0-based [start, end) relative to the start of this matrix
                         "start_A": coords['start_A'] - coords['zoom_start'],
                         "end_A": coords['end_A'] - coords['zoom_start'],
                         "start_B": coords['start_B'] - coords['zoom_start'],
@@ -798,7 +901,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
 
             plt.close("all")
 
-            open(os.path.join(out_dir, ".done"), 'a').close()
+            open(path_done, 'a').close()
             ism_logger.info(f"\tDone with {name_i} in {encid_j}.")
             ism_logger.removeHandler(ism_ch2)
 
@@ -837,8 +940,20 @@ if __name__ == "__main__":
     encid_metadata_df = pd.read_csv(args.model_metadata, sep="\t", header=0)
 
     model_idxs = args.model_idx if args.model_idx else range(len(mc_encode_composite_metadata_model_df))
+    failed_model_idxs = []
     for model_idx in model_idxs:
-        run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc_encode_composite_metadata_model_df,
-                                encid_metadata_df, genome_fa)
+        # one model that cannot be run (e.g. a missing or corrupt model file) does not stop the others
+        try:
+            run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc_encode_composite_metadata_model_df,
+                                    encid_metadata_df, genome_fa)
+        except Exception:
+            ism_logger.exception(f"Error processing model index {model_idx}, continuing with the next model")
+            failed_model_idxs.append(model_idx)
+        finally:
+            torch.cuda.empty_cache()
+            gc.collect()
 
     print(f"Completed ISM cooperativity: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    if failed_model_idxs:
+        ism_logger.error(f"{len(failed_model_idxs)} of {len(model_idxs)} models failed (model indexes {failed_model_idxs}), see the errors above")
+        sys.exit(1)
