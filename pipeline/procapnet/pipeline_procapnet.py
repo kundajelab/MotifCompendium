@@ -1038,6 +1038,8 @@ def run_procap_sequential(args):
         if args.time:
             start_time = time.time()
         mc = MotifCompendium.load(args.input_mc, safe=args.safe)
+        if "avgdist_summit" in mc.columns():  # v1's summit-distance column (a compendium built by build_from_modisco)
+            mc.rename_columns({"avgdist_summit": MetadataCols.avgdist_summit_col})
         if args.verbose:
             logging.info(
                 f"Completed loading MotifCompendium object:\n"

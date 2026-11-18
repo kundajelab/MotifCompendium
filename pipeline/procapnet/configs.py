@@ -795,4 +795,5 @@ class MotifCompendiumArgs:
     # Metadata columns that a user-supplied --metadata file may not define (reserved for internal use)
     reserved_metadata_columns: List[str] = field(default_factory=lambda: [
         "name", "num_seqlets", "posneg", "avg_dist_from_summit",
+        "avg_contrib",  # v1point1: added by build_from_modisco
     ])
