@@ -14,7 +14,7 @@ atlas pipelines' per-head motif compendia (their FiNeMo and peaks paths, per exp
   3. Summarize the hits per crosscluster (counts per peak type, distances to the TSS and the peak
      summit, figures) into the filtered and removed ENCODE compendia: .mc, HTML and metadata TSV.
 
-Moved from pipeline_encode.py, unchanged.
+Moved from pipeline_encode.py.
 """
 import os
 import sys
@@ -282,6 +282,49 @@ def _summarize_hits_file(hits_tsv_annotated, shard_path=None, cluster_codes=None
     return peak_type_counts, dist_values, shard
 
 
+def check_motif_index_current(motif_index_df, cpaths, mc_level):
+    """
+    The encodecluster level's motif index (the propagate's: pipeline_encode.export_encodecluster_constituents()) must be
+    of the current C5 (mc_level; its membership, cpaths): each motif's encodecluster that of its crosscluster in the
+    membership, and every encodecluster a C5 one: an earlier C5's names ({prename}_{counter}) can name other clusters
+    now (the composite stage removes the index when it writes a C5; the propagate writes it). Raises ValueError if not.
+    """
+    name_col, crosscluster_name_col = MetadataCols.name_col, VisualizeArgs.crosscluster_name_col
+    encodecluster_name_col = VisualizeArgs.encodecluster_name_col
+    membership = pd.read_csv(cpaths.metadata_encodecluster_membership_path, sep="\t", keep_default_na=False, na_values=[""])
+    in_level = membership[VisualizeArgs.encodecluster_cluster_col].notna()
+    encodecluster_by_crosscluster = dict(zip(membership.loc[in_level, name_col].astype(str),
+                                             membership.loc[in_level, encodecluster_name_col].astype(str)))
+    pairs = motif_index_df[[crosscluster_name_col, encodecluster_name_col]].drop_duplicates()
+    expected = pairs[crosscluster_name_col].map(lambda name: encodecluster_by_crosscluster.get(str(name)) if pd.notna(name) else None)
+    got = pairs[encodecluster_name_col]
+    differ = ~((expected.isna() & got.isna()) | (expected.astype(str) == got.astype(str))).to_numpy()
+    level_names = set(mc_level[name_col].astype(str))
+    not_in_level = got.notna().to_numpy() & ~got.astype(str).isin(level_names).to_numpy()
+    membership_names = set(membership.loc[in_level, encodecluster_name_col].astype(str))
+    if differ.any() or not_in_level.any() or membership_names != level_names:
+        examples = pairs.loc[differ | not_in_level].head(3).to_dict("records")
+        raise ValueError(
+            f"{cpaths.metadata_encodecluster_motif_index_path} is not of the current encodecluster level "
+            f"({cpaths.mc_encodecluster_filtered_path}): {int(differ.sum())} crossclusters with another encodecluster than in "
+            f"the membership, {int(not_in_level.sum())} encodeclusters not in C5"
+            + ("" if membership_names == level_names else ", the membership's encodeclusters are not C5's")
+            + f", e.g. {examples}. Update the levels below C5 first (run_pipeline_encode_propagate.sh: "
+            "pipeline_encode_composite.py --update-constituents only).")
+
+
+def drop_hits_columns(mc_level):
+    """The hits columns and figures this stage adds (n_hits_*, the distances, the overlap; their figures), dropped."""
+    hits_cols = [col for col in mc_level.columns() if col.startswith("n_hits_") or col in (
+        "mean_distToTSS", "median_distToTSS", "mean_distToPeakSummit", "median_distToPeakSummit",
+        HitsCols.distToTSS_values_col, HitsCols.hits_overlap_median_col)]
+    mc_level.metadata.drop(columns=hits_cols, inplace=True)
+    hits_images = [image for image in (HitsCols.region_type_barplot_col, HitsCols.distToTSS_boxplot_col,
+                                       HitsCols.hits_overlap_barplot_col) if image in mc_level.images()]
+    if hits_images:
+        mc_level.delete_images(hits_images)
+
+
 def run_encode_hits(args):
     """ENCODE: index and annotate the FiNeMo hits with the final crossclusters"""
 
@@ -337,6 +380,11 @@ def run_encode_hits(args):
                         if paths.mc_level_removed_path and os.path.exists(paths.mc_level_removed_path) else None)
     level_mcs = [mc_level for mc_level in (mc_level_filtered, mc_level_removed) if mc_level is not None]
     mc_motif_index = pd.read_csv(paths.metadata_motif_index_path, sep="\t", keep_default_na=False, na_values=[""])
+    if level == "encodecluster":
+        check_motif_index_current(mc_motif_index, cpaths, mc_level_filtered)
+    # The hits columns and figures of an earlier run of this stage: replaced below (or none, without hits)
+    for mc_level_i in level_mcs:
+        drop_hits_columns(mc_level_i)
 
     # FiNeMo and peaks paths, per experiment and head: the per-head motif compendia (metadata only), for the hits
     # indexing and annotation below
@@ -422,9 +470,12 @@ def run_encode_hits(args):
     hits_bed_name[mask] = simple_name[mask]
     hits_bed_cluster[mask] = level_name[mask]
 
-    # Flagged: Simple name = filter flag type (CpG, tandem-repeats, high-GC/AT, low-complexity, unvalidated)
+    # Flagged: Simple name = filter flag type (CpG, tandem-repeats, high-GC/AT, low-complexity, unvalidated); their
+    # cluster: the level's removed one (e.g. unvalidated_352: the crossclusters' removed compendium, summarized below),
+    # else (the encodecluster level: none) the flag type
     hits_bed_name[flagged] = simple_name[flagged]
-    hits_bed_cluster[flagged] = simple_name[flagged]
+    hits_bed_cluster[flagged] = (level_name[flagged].fillna(simple_name[flagged]) if paths.mc_level_removed_path
+                                 else simple_name[flagged])
     hits_index_df["hits_bed_name"] = hits_bed_name.fillna(simple_name).fillna(HITS_NAME_UNKNOWN)
     hits_index_df["hits_bed_cluster"] = hits_bed_cluster.fillna(level_name).fillna(simple_name).fillna(HITS_NAME_NONE)
     hits_index_df["flagged"] = flagged
@@ -712,6 +763,7 @@ def run_encode_hits(args):
     os.makedirs(paths.hits_annotated_dir, exist_ok=True)
     n_workers = max(1, min(8, args.max_cpus, len(os.sched_getaffinity(0))))  # At most --max-cpus, as the indexing
     mp_context = multiprocessing.get_context("fork")
+    hits_annotated_this_run = set()  # Written or (--resume) reused by this run: the ones summarized below
 
     with ProcessPoolExecutor(max_workers=n_workers, initializer=_hits_worker_init, initargs=(args.hg38,), mp_context=mp_context) as executor:
         futures = {}
@@ -745,6 +797,7 @@ def run_encode_hits(args):
             hits_tsv_annotated = os.path.join(paths.hits_annotated_dir, f"{i}.hits.annotated.tsv.gz")
             if resume and os.path.exists(hits_tsv_annotated):  # --resume: annotated by an earlier run
                 n_resumed["annotated"] += 1
+                hits_annotated_this_run.add(hits_tsv_annotated)
                 continue
 
             future = executor.submit(_hits_worker_run, hits_tsv, peaks_bed, hits_tsv_annotated)
@@ -754,6 +807,7 @@ def run_encode_hits(args):
             i = futures[future]
             try:
                 n_hits = future.result()
+                hits_annotated_this_run.add(os.path.join(paths.hits_annotated_dir, f"{i}.hits.annotated.tsv.gz"))
                 if args.verbose:
                     logging.info(f"[{n_done}/{len(futures)}] {i}: {n_hits} hits")
             except Exception as e:  # Reported whether or not --verbose: the experiment's hits are left out
@@ -768,11 +822,16 @@ def run_encode_hits(args):
     # parallelized across annotated files
     from collections import defaultdict
 
+    # The experiments annotated by this run (an earlier run's file of an experiment skipped or failed now: left out)
     hits_tsv_annotated_paths = [
         os.path.join(paths.hits_annotated_dir, f"{i}.hits.annotated.tsv.gz")
         for i in metadata_hits_df.index
     ]
-    hits_tsv_annotated_paths = [p for p in hits_tsv_annotated_paths if os.path.exists(p)]
+    hits_annotated_stale = [p for p in hits_tsv_annotated_paths if p not in hits_annotated_this_run and os.path.exists(p)]
+    if hits_annotated_stale:
+        logging.warning(f"{len(hits_annotated_stale)} annotated hits files of an earlier run, of experiments not annotated "
+                        f"by this one (skipped or failed above), left out of the summary: e.g. {hits_annotated_stale[:3]}")
+    hits_tsv_annotated_paths = [p for p in hits_tsv_annotated_paths if p in hits_annotated_this_run]
 
     peak_type_counts_total = None
     dist_tss_by_cluster = defaultdict(list)
