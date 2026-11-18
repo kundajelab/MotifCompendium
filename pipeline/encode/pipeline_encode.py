@@ -1768,7 +1768,7 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
             os.makedirs(os.path.dirname(modisco_path), exist_ok=True)
             mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
             try:
-                utils_analysis.export_compendium_modisco(mc=mc_export, name_col=modisco_name_col, save_loc=modisco_path)
+                export.export_modisco(mc=mc_export, name_col=modisco_name_col, save_loc=modisco_path)
             finally:
                 mc_export.delete_columns(modisco_name_col)
             if args.verbose:
