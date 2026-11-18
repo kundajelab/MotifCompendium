@@ -282,6 +282,9 @@ def setup_parser():
                         help="ENCODE composite ISM stage: background sequences per fold.")
     parser.add_argument("--ism-overwrite-all", action="store_true",
                         help="ENCODE composite ISM stage: recompute (motif, model) runs already done.")
+    parser.add_argument("--ism-max-overlap-fraction", type=float, default=None,
+                        help="ENCODE composite ISM stage: the deepest overlap of the two motifs tested, as a fraction of "
+                             "the shorter one (default: the ISM script's, 0.5).")
 
     # Compute
     parser.add_argument("-g", "--use-gpu", action="store_true", help="Use GPU for processing.")
@@ -497,6 +500,8 @@ if __name__ == "__main__":
                 command += ["--model-idx", *map(str, args.ism_model_idx)]
             if args.ism_overwrite_all:
                 command += ["--overwrite-all"]
+            if args.ism_max_overlap_fraction is not None:
+                command += ["--max-overlap-fraction", str(args.ism_max_overlap_fraction)]
             logging.info("Running: " + " ".join(command))
             subprocess.run(command, check=True)
 
