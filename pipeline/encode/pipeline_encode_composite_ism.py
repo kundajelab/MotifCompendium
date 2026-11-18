@@ -39,8 +39,6 @@ from tangermeme.ersatz import multisubstitute, substitute
 from tangermeme.predict import predict
 from tangermeme.space import space
 
-from scipy.stats import wilcoxon
-
 import matplotlib.figure
 import matplotlib.pyplot as plt
 
@@ -72,6 +70,10 @@ from utils_composite_ism import (
     plot_effect_boxplot,
 )
 
+# The cooperativity test (selection-adjusted Wilcoxon), shared with pipeline_encode_composite_ism_pvalues.py
+utils_ism_stats = _load_sibling("utils_ism_stats", "utils_ism_stats.py")
+from utils_ism_stats import P_VALUE_METHOD, N_FLIPS, excess_matrix, wilcoxon_selection_adjusted
+
 # Column names: the ENCODE configs (configs.py)
 configs = _load_sibling("configs_encode", "configs.py")
 name_col = configs.Encode_MetadataCols.name_col
@@ -93,6 +95,7 @@ def setup_parser():
 
     parser.add_argument("--n-spaces", type=int, default=201, help="Number of spaces to test for spacing experiments (default: 201, from 0 to 200).")
     parser.add_argument("--n-background-seqs", type=int, default=100, help="Number of background sequences to sample for ISM (default: 100).")
+    parser.add_argument("--n-flips", type=int, default=N_FLIPS, help=f"Sign flips of the cooperativity test's null distribution (default: {N_FLIPS}; p-values down to 1 / (n_flips + 1)).")
 
     parser.add_argument("--seed", type=int, default=100, help="Random seed for reproducibility (default: 100).")
     parser.add_argument("--overwrite-all", action="store_true", help="Overwrite existing output files.")
@@ -665,7 +668,13 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             else:
                 joint_vs_ind_med_distance = np.nan
 
-            # Wilcoxon signed-rank test: H1 = joint effect > sum of independent effects
+            # Wilcoxon signed-rank test, H1: joint effect > sum of the independent effects, at the best arrangement.
+            # That arrangement is the largest of all tested ones on these same backgrounds, so the null distribution
+            # comes from sign flips of whole backgrounds that repeat the choice (utils_ism_stats.py); the textbook
+            # one assumes the arrangement fixed in advance and gives too small p-values (joint_vs_sum_p_value_naive)
+            excess, excess_columns = excess_matrix(spacing_reduced, solo_reduced, list(input_motifs.keys()))
+            cooperativity_test = wilcoxon_selection_adjusted(
+                excess, excess_columns.index((best_orientation, best_position)), n_flips=args.n_flips)
             results_dict = {
                 "motif_name": name_i,
                 "ENCID": encid_j,
@@ -684,7 +693,10 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 "joint_effect": max_row.effect_mean,
                 "joint_vs_ind_max": joint_vs_ind_max,
                 "joint_vs_ind_med_distance": joint_vs_ind_med_distance,
-                "joint_vs_sum_p_value": wilcoxon(y_effect_joint, y_effect_mult, alternative="greater").pvalue,
+                "joint_vs_sum_p_value": cooperativity_test["p_value"],
+                "joint_vs_sum_p_value_naive": cooperativity_test["p_value_naive"],
+                "joint_vs_sum_p_value_method": P_VALUE_METHOD,
+                "joint_vs_sum_n_flips": cooperativity_test["n_flips"],
                 "max_Z": Z.max(),
                 "entropy": S,
             }
