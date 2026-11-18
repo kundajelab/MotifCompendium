@@ -694,6 +694,7 @@ def run_encode_composite(args):
         CompositeArgs.ism_effect_medium_col: [],
     }
 
+    unadjusted_runs = []  # ISM runs whose p-value predates the selection-adjusted test
     for i, row in mc_encode_composite_metadata_model_explode_df.iterrows():
         name_i = row[MetadataCols.name_col]
         id_i = row[MetadataCols.id_col]
@@ -713,6 +714,8 @@ def run_encode_composite(args):
 
             ## Results
             results_df = pd.read_csv(results_path_i, sep="\t").iloc[0]
+            if "joint_vs_sum_p_value_method" not in results_df.index:
+                unadjusted_runs.append(os.path.dirname(results_path_i))
             best_spacing = int(results_df["best_spacing"])
             seqA = results_df["seq1"]
             seqB = results_df["seq2"]
@@ -749,6 +752,15 @@ def run_encode_composite(args):
             ism_scores[CompositeArgs.ism_p_value_col].append(p_value)
             ism_scores[CompositeArgs.ism_effect_max_col].append(effect_max)
             ism_scores[CompositeArgs.ism_effect_medium_col].append(effect_medium)
+
+    # The cooperativity p-values must all be the selection-adjusted ones (utils_ism_stats.py)
+    if unadjusted_runs:
+        raise RuntimeError(
+            f"{len(unadjusted_runs)} ISM runs have the earlier Wilcoxon p-value, not adjusted for the choice of the best "
+            f"arrangement (no joint_vs_sum_p_value_method in results.tsv), e.g. {unadjusted_runs[0]}. Recompute them "
+            f"from their saved predictions first: python pipeline/encode/pipeline_encode_composite_ism_pvalues.py "
+            f"--ism-dir {os.path.dirname(os.path.dirname(unadjusted_runs[0]))}"
+        )
 
     # Pad motifs, footprints to same length
     max_motif_len = max(m.shape[1] for m in contrib_motifs)
