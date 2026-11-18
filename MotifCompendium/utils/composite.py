@@ -5,7 +5,6 @@ import warnings
 from types import SimpleNamespace
 
 import numpy as np
-import cupy as cp
 import pandas as pd
 
 import matplotlib.pyplot as plt
@@ -14,6 +13,23 @@ import logomaker
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
+
+try:  # GPU is optional: without CuPy or a GPU, NumPy runs the same code on the CPU
+    import cupy as cp
+    if cp.cuda.runtime.getDeviceCount() < 1:
+        raise RuntimeError("no CUDA device")
+except (ImportError, RuntimeError):  # (CUDARuntimeError is a RuntimeError)
+    cp = np
+
+
+def _to_numpy(x):
+    """x as a NumPy array (copied from the GPU when CuPy is in use)."""
+    return np.asarray(x) if cp is np else cp.asnumpy(x)
+
+
+def _device_id():
+    """The current GPU (prepared candidates are cached per device), or -1 on the CPU."""
+    return -1 if cp is np else cp.cuda.Device().id
 
 
 def _warn_deprecated(old, new):
@@ -243,7 +259,7 @@ def run_modified_bellman_ford_composite(
     J_c = int(cand_len.max())
     target_sim = target_norm if label_unsigned else utils_motif.motif_4_to_8(target_norm)  # Signed: 8 channels
     windows_sim = _unroll_motif(np.pad(target_sim, ((0, J_c - 1), (0, 0))), J_c, np)  # (L+2M-2, J_c, D'): Window l
-    dots = (_padded_candidates(candidates) @ cp.asarray(windows_sim.reshape(num_starts, -1)).T).get()  # (C, S)
+    dots = _to_numpy(_padded_candidates(candidates) @ cp.asarray(windows_sim.reshape(num_starts, -1)).T)  # (C, S)
     cum = np.concatenate([[0.0], np.cumsum((target_norm * target_norm).sum(axis=1))])  # Energy before each position
     win_end = np.arange(num_starts)[None, :] + cand_len[:, None]  # (C, S): End of each window
     valid = win_end <= num_starts
@@ -417,7 +433,7 @@ def _subunit_candidates(subunit_motif_stack, subunit_motif_trim, ic_scale, label
     '''
     stack = np.array(subunit_motif_stack)  # A copy: the cache holds views of it
     key = (hashlib.blake2b(np.ascontiguousarray(stack).tobytes(), digest_size=16).digest(), stack.shape, stack.dtype.str,
-           repr(subunit_motif_trim), bool(ic_scale), bool(label_unsigned), bool(allow_reverse_comp), cp.cuda.Device().id)
+           repr(subunit_motif_trim), bool(ic_scale), bool(label_unsigned), bool(allow_reverse_comp), _device_id())
     if key in _CANDIDATE_CACHE:
         _CANDIDATE_CACHE[key] = _CANDIDATE_CACHE.pop(key)  # The most recent last
         return _CANDIDATE_CACHE[key]
@@ -1481,7 +1497,7 @@ def compute_aligned_similarity(x, y):
     y_normalized = y/cp.where(y_norms == 0, 1, y_norms)
     x_2d = x_normalized.reshape(N, L*K)
     y_2d = y_normalized.reshape(M, L*K)
-    result = (x_2d @ y_2d.T).get()  # (N, M) numpy array
+    result = _to_numpy(x_2d @ y_2d.T)  # (N, M) numpy array
     assert result.shape == (N, M), f"Expected ({N}, {M}), got {result.shape}"
     return result
 
