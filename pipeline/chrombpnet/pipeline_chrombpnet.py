@@ -95,18 +95,18 @@ def setup_parser():
         parser.add_argument(f"--{head}-input-mc", type=str, default=None, help=f"{head} head: path to the input MotifCompendium object.")
         parser.add_argument(f"--{head}-modisco-h5s", nargs="+", type=str, default=None, help=f"{head} head: path(s) to the input TF-MoDISco (lite) H5 file(s).")
         parser.add_argument(f"--{head}-input-names", nargs="+", type=str, default=None, help=f"{head} head: nickname(s) of the input TF-MoDISco (lite) H5 file(s).")
-        parser.add_argument(f"--{head}-metadata", type=str, default=None, help=f"{head} head: path to the metadata file, per input file or motif: CSV, TSV format.")
+        parser.add_argument(f"--{head}-metadata", type=str, default=None, help=f"{head} head: path to the metadata file, per input file or motif (keyed by its first column: input names, or motif names): CSV, TSV format.")
         parser.add_argument(f"--{head}-finemo-paths", type=str, default=None, help=f"{head} head: path to the FiNeMo paths file (TSV, no header: input name, FiNeMo hits file), for the number of hits per motif (counted in the hits file) and its filter (1_minhits). If not provided, the filter is skipped.")
         parser.add_argument(f"--{head}-peaks-paths", type=str, default=None, help=f"{head} head: path to the peaks paths file (TSV, no header: input name, peaks BED), recorded per motif (peaks_path) for the ENCODE hits annotation.")
     parser.add_argument("-sh", "--input-subpatterns", action="store_true", help="Use subpatterns (instead of main patterns) when loading input TF-MoDISco (lite) H5 file(s).")
 
     # Reference databases
-    parser.add_argument("--ref-qc", type=str, required=True, help="Path to the ENCODE QC reference PFM MotifCompendium object (.mc).")
-    parser.add_argument("--ref-direct", type=str, default=None, help="Path to the direct reference MotifCompendium object (.mc). Required for the combine stage.")
-    parser.add_argument("--ref-clustered-hr-metadata", type=str, required=True, help="Path to the metadata TSV for the human-readable clustered reference.")
+    parser.add_argument("--ref-qc", type=str, default=None, help="Path to the ENCODE QC reference PFM MotifCompendium object (.mc). Required, except with --update-constituents only.")
+    parser.add_argument("--ref-direct", type=str, default=None, help="Path to the direct reference MotifCompendium object (.mc). Optional: not read by any stage (kept for CLI parity).")
+    parser.add_argument("--ref-clustered-hr-metadata", type=str, default=None, help="Path to the metadata TSV for the human-readable clustered reference. Required, except with --update-constituents only.")
 
     # Metadata
-    parser.add_argument("--column-desc-tsv", type=str, required=True, help="Path to the TSV describing HTML summary table column names.")
+    parser.add_argument("--column-desc-tsv", type=str, default=None, help="Path to the TSV describing HTML summary table column names. Required, except with --update-constituents only.")
 
     # Compute
     parser.add_argument("-g", "--use-gpu", action="store_true", help="Use GPU for processing.")
@@ -120,7 +120,13 @@ def setup_parser():
     parser.add_argument("-t", "--time", action="store_true", help="Print time taken for each step.")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print verbose output.")
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    # Read by every stage, not by --update-constituents only
+    if args.update_constituents != "only":
+        missing = [f"--{name.replace('_', '-')}" for name in ("ref_qc", "ref_clustered_hr_metadata", "column_desc_tsv") if getattr(args, name) is None]
+        if missing:
+            parser.error(f"the following arguments are required: {', '.join(missing)}")
+    return args
 
 
 #### DEFAULT OPTIONS ------------------------------------------------------------
@@ -244,142 +250,141 @@ def assign_direct_composite(
     indirect_reference_motifs_raw = indirect_reference_motifs
 
     # Initial: IC-scale (only once)
-    if utils_config.get_ic_scale():
-        ic_scale = True
+    ic_scale = utils_config.get_ic_scale()
+    if ic_scale:
         my_motifs = utils_motif.ic_scale(my_motifs)
         direct_reference_motifs = utils_motif.ic_scale(direct_reference_motifs)
         indirect_reference_motifs = utils_motif.ic_scale(indirect_reference_motifs)
-        utils_config.set_ic_scale(False)  # Turn off IC scale for rest of function
-    else:
-        ic_scale = False
+        utils_config.set_ic_scale(False)  # Turn off IC scale for rest of function (restored below, also on an error)
 
-    # Initial: L2 normalize motifs (comparable scales)
-    my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
-    my_motifs = np.divide(my_motifs, my_motifs_norm, where=my_motifs_norm!=0)
+    try:
+        # Initial: L2 normalize motifs (comparable scales)
+        my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
+        my_motifs = np.divide(my_motifs, my_motifs_norm, where=my_motifs_norm!=0)
     
-    direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2), keepdims=True)
-    direct_reference_motifs = np.divide(direct_reference_motifs, direct_reference_motifs_norm,
-              where=direct_reference_motifs_norm!=0)
+        direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2), keepdims=True)
+        direct_reference_motifs = np.divide(direct_reference_motifs, direct_reference_motifs_norm,
+                  where=direct_reference_motifs_norm!=0)
     
-    indirect_reference_motifs_norm = np.linalg.norm(indirect_reference_motifs, axis=(1, 2), keepdims=True)
-    indirect_reference_motifs = np.divide(indirect_reference_motifs, indirect_reference_motifs_norm,
-              where=indirect_reference_motifs_norm!=0)
+        indirect_reference_motifs_norm = np.linalg.norm(indirect_reference_motifs, axis=(1, 2), keepdims=True)
+        indirect_reference_motifs = np.divide(indirect_reference_motifs, indirect_reference_motifs_norm,
+                  where=indirect_reference_motifs_norm!=0)
 
-    # Combine direct + indirect reference
-    reference_motifs = np.concatenate(
-        [direct_reference_motifs, indirect_reference_motifs], axis=0
-    )  # (M_1 + M_2, L, 4)
-    reference_motifs_raw = np.concatenate(
-        [direct_reference_motifs_raw, indirect_reference_motifs_raw], axis=0
-    )  # (M_1 + M_2, L, 4)
-    reference_metadata_name_list = (
-        direct_reference_mc.metadata[MetadataCols.name_col].tolist() + indirect_reference_mc.metadata[MetadataCols.name_col].tolist()
-    )
+        # Combine direct + indirect reference
+        reference_motifs = np.concatenate(
+            [direct_reference_motifs, indirect_reference_motifs], axis=0
+        )  # (M_1 + M_2, L, 4)
+        reference_motifs_raw = np.concatenate(
+            [direct_reference_motifs_raw, indirect_reference_motifs_raw], axis=0
+        )  # (M_1 + M_2, L, 4)
+        reference_metadata_name_list = (
+            direct_reference_mc.metadata[MetadataCols.name_col].tolist() + indirect_reference_mc.metadata[MetadataCols.name_col].tolist()
+        )
 
-    # Find best match, per iteration
-    match_scores = []
-    match_labels = []
-    match_motifs = []
-    match_idxs = []
-    match_mask = np.ones((my_motifs.shape[0],), dtype=bool)  # (N,)
+        # Find best match, per iteration
+        match_scores = []
+        match_labels = []
+        match_motifs = []
+        match_idxs = []
+        match_mask = np.ones((my_motifs.shape[0],), dtype=bool)  # (N,)
 
-    ## Direct match:
-    # Compute similarity
-    sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
-        [my_motifs, direct_reference_motifs], [(0, 1)]
-    )[0]
+        ## Direct match:
+        # Compute similarity
+        sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
+            [my_motifs, direct_reference_motifs], [(0, 1)]
+        )[0]
 
-    # Scale
-    my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
-    direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2))[np.newaxis, :]
-    sim = sim * (my_motifs_norm * direct_reference_motifs_norm)  # unscale L2 norm
+        # Scale
+        my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
+        direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2))[np.newaxis, :]
+        sim = sim * (my_motifs_norm * direct_reference_motifs_norm)  # unscale L2 norm
     
-    # Identify matches, Scale score by i
-    match_score = np.max(sim, axis=1) * np.sqrt(1)  # (N,)
-    match_idx = np.argmax(sim, axis=1)  # (N,)
-    alignment_rc = alignment_rc[
-        np.arange(alignment_rc.shape[0]), match_idx
-    ]  # (N,)
-    alignment_h = alignment_h[
-        np.arange(alignment_h.shape[0]), match_idx
-    ]  # (N,)
-    match_motif = direct_reference_motifs_raw[match_idx]
-    # Remove matches below threshold
-    match_mask = match_mask & (match_score >= min_score)  # (N,)
-    match_score[~match_mask] = 0
-    match_idx[~match_mask] = -1
-    match_motif[~match_mask] = 0
-    # Subtract best match
-    my_motifs = utils_motif.remove_motif_component(
-        my_motifs,
-        match_motif,
-        alignment_rc,
-        alignment_h,
-    )
-    # Remove motifs with no match
-    my_motifs[~match_mask] = 0
-    # Save match information
-    match_label = [direct_reference_mc.metadata[MetadataCols.name_col].tolist()[x] if x >= 0 else None for x in match_idx]
-    match_motifs.append(match_motif)
-    match_scores.append(match_score)
-    match_labels.append(match_label)
-    match_idxs.append(match_idx)
+        # Identify matches, Scale score by i
+        match_score = np.max(sim, axis=1) * np.sqrt(1)  # (N,)
+        match_idx = np.argmax(sim, axis=1)  # (N,)
+        alignment_rc = alignment_rc[
+            np.arange(alignment_rc.shape[0]), match_idx
+        ]  # (N,)
+        alignment_h = alignment_h[
+            np.arange(alignment_h.shape[0]), match_idx
+        ]  # (N,)
+        match_motif = direct_reference_motifs_raw[match_idx]
+        # Remove matches below threshold
+        match_mask = match_mask & (match_score >= min_score)  # (N,)
+        match_score[~match_mask] = 0
+        match_idx[~match_mask] = -1
+        match_motif[~match_mask] = 0
+        # Subtract best match
+        my_motifs = utils_motif.remove_motif_component(
+            my_motifs,
+            match_motif,
+            alignment_rc,
+            alignment_h,
+        )
+        # Remove motifs with no match
+        my_motifs[~match_mask] = 0
+        # Save match information
+        match_label = [direct_reference_mc.metadata[MetadataCols.name_col].tolist()[x] if x >= 0 else None for x in match_idx]
+        match_motifs.append(match_motif)
+        match_scores.append(match_score)
+        match_labels.append(match_label)
+        match_idxs.append(match_idx)
 
-    ## Composite match:
-    for i in range(1, max_submotifs):
-        if len(my_motifs) > 0:
-            # Compute similarity
-            sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
-                [my_motifs, reference_motifs], [(0, 1)]
-            )[0]
-            # Unscale L2 norm
-            my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
-            reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2))[np.newaxis, :]
-            sim = sim * (
-                my_motifs_norm * reference_motifs_norm
-            )  # (N, M)
+        ## Composite match:
+        for i in range(1, max_submotifs):
+            if len(my_motifs) > 0:
+                # Compute similarity
+                sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
+                    [my_motifs, reference_motifs], [(0, 1)]
+                )[0]
+                # Unscale L2 norm
+                my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
+                reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2))[np.newaxis, :]
+                sim = sim * (
+                    my_motifs_norm * reference_motifs_norm
+                )  # (N, M)
             
-            # Identify matches, Scale score by i
-            match_score = np.max(sim, axis=1) * np.sqrt(i + 1)  # (N,)
-            match_idx = np.argmax(sim, axis=1)  # (N,)
-            alignment_rc = alignment_rc[
-                np.arange(alignment_rc.shape[0]), match_idx
-            ]  # (N,)
-            alignment_h = alignment_h[
-                np.arange(alignment_h.shape[0]), match_idx
-            ]  # (N,)
-            match_motif = reference_motifs_raw[match_idx]  # (N, L, 4)
+                # Identify matches, Scale score by i
+                match_score = np.max(sim, axis=1) * np.sqrt(i + 1)  # (N,)
+                match_idx = np.argmax(sim, axis=1)  # (N,)
+                alignment_rc = alignment_rc[
+                    np.arange(alignment_rc.shape[0]), match_idx
+                ]  # (N,)
+                alignment_h = alignment_h[
+                    np.arange(alignment_h.shape[0]), match_idx
+                ]  # (N,)
+                match_motif = reference_motifs_raw[match_idx]  # (N, L, 4)
             
-            # Remove matches below threshold
-            match_mask = match_mask & (match_score >= min_score)  # (N,)
-            match_score[~match_mask] = 0  # (N,)
-            match_idx[~match_mask] = -1  # (N,)
-            match_motif[~match_mask] = 0  # (N, L, 4)
+                # Remove matches below threshold
+                match_mask = match_mask & (match_score >= min_score)  # (N,)
+                match_score[~match_mask] = 0  # (N,)
+                match_idx[~match_mask] = -1  # (N,)
+                match_motif[~match_mask] = 0  # (N, L, 4)
     
-            # Subtract best match
-            if match_mask.any():
-                my_motifs = utils_motif.remove_motif_component(
-                    my_motifs,
-                    match_motif,
-                    alignment_rc,
-                    alignment_h,
-                )
-                # Remove motifs with no match
-                my_motifs[~match_mask] = 0
-                # Save match information
-                match_label = [reference_metadata_name_list[x] if x >= 0 else None for x in match_idx]
-                match_motifs.append(match_motif)
-                match_scores.append(match_score)
-                match_labels.append(match_label)
-                match_idxs.append(match_idx)
+                # Subtract best match
+                if match_mask.any():
+                    my_motifs = utils_motif.remove_motif_component(
+                        my_motifs,
+                        match_motif,
+                        alignment_rc,
+                        alignment_h,
+                    )
+                    # Remove motifs with no match
+                    my_motifs[~match_mask] = 0
+                    # Save match information
+                    match_label = [reference_metadata_name_list[x] if x >= 0 else None for x in match_idx]
+                    match_motifs.append(match_motif)
+                    match_scores.append(match_score)
+                    match_labels.append(match_label)
+                    match_idxs.append(match_idx)
+                else:
+                    break
             else:
                 break
-        else:
-            break
 
-    # Restore IC-scale setting
-    if ic_scale:
-        utils_config.set_ic_scale(True)
+    finally:
+        # Restore IC-scale setting
+        utils_config.set_ic_scale(ic_scale)
     
     # Save match information
     for i in range(len(match_scores)):
@@ -427,6 +432,45 @@ def aggregate_weighted_avg(mc: MotifCompendium, mc_cluster: MotifCompendium,
         weighted_avgs.append(weighted_avg)
     
     mc_cluster[new_col] = weighted_avgs
+
+
+def aggregate_sum_min_count(mc: MotifCompendium, mc_cluster: MotifCompendium,
+        cluster_col: str, agg_col: str, new_col: str, ) -> None:
+    """
+    Aggregate the MotifCompendium object by sum, NaN for a cluster none of whose members has a value
+    (cluster_averages' "sum" gives 0, e.g. num_hits of a cluster of the head without FiNeMo hits).
+
+    Args:
+        mc (MotifCompendium): The sub MotifCompendium object.
+        mc_cluster (MotifCompendium): The cluster averaged MotifCompendium object.
+        cluster_col (str): The column name of clusterings.
+        agg_col (str): The column name to aggregate.
+        new_col (str): The column name to save the new sum.
+
+    Returns:
+        None
+    """
+    sums = pd.to_numeric(mc.metadata[agg_col], errors="coerce").groupby(mc.metadata[cluster_col]).sum(min_count=1)
+    cluster_sums = mc_cluster[ClusterArgs.source_cluster_col].map(sums)
+    mc_cluster[new_col] = cluster_sums.astype(int) if cluster_sums.notna().all() else cluster_sums
+
+
+def write_back_metadata(metadata: pd.DataFrame, updates: pd.DataFrame) -> pd.DataFrame:
+    """
+    Write the rows of updates into metadata (both indexed by unique ID): every column, None/NaN included
+    (DataFrame.update skips them, so a value cleared on a subset would survive). Columns new to metadata
+    are added; rows and columns are ordered as by combine_first.
+
+    Args:
+        metadata (pd.DataFrame): The metadata to update.
+        updates (pd.DataFrame): The updated rows (a subset of metadata's rows).
+
+    Returns:
+        pd.DataFrame: The updated metadata.
+    """
+    metadata = metadata.combine_first(updates)
+    metadata.loc[updates.index, updates.columns] = updates
+    return metadata
 
 # %%
 
@@ -511,6 +555,26 @@ def apply_filter_threshold(
         mc.metadata.loc[filter_result, flag_type_col] = flag_type
 
 
+def clear_unflagged_flag_type(
+    mc: MotifCompendium,
+    filter_flag_col: str,
+    filter_flag_type_col: str,
+) -> None:
+    """
+    Clear the flag type of the rows whose flag ends False (an override filter can clear the flag of a row
+    that a filter gave a flag type), so that only flagged rows have one.
+
+    Args:
+        mc (MotifCompendium): The MotifCompendium object.
+        filter_flag_col (str): The column name of the filter flag.
+        filter_flag_type_col (str): The column name of the filter flag type.
+    Returns:
+        None
+    """
+    if filter_flag_type_col in mc.columns():
+        mc.metadata.loc[~mc[filter_flag_col].astype(bool), filter_flag_type_col] = None
+
+
 def apply_filter_initial(
     mc: MotifCompendium,
     motif_filter_args: configs.MotifFilterArgs | configs.AtlasFilterArgs,
@@ -543,6 +607,9 @@ def apply_filter_initial(
                 override=hard_filter_args.override,
                 flag_type=hard_filter_args.flag_type,
             )
+
+    # Flag type: flagged rows only
+    clear_unflagged_flag_type(mc, filter_flag_col, filter_flag_type_col)
 
 def apply_filter_motifs(
     mc: MotifCompendium,
@@ -608,6 +675,9 @@ def apply_filter_motifs(
                 flag_type=hard_filter_args.flag_type,
             )
 
+    # Flag type: flagged rows only
+    clear_unflagged_flag_type(mc, filter_flag_col, filter_flag_type_col)
+
 def apply_filter_clusters(
     mc: MotifCompendium,
     motif_filter_args: configs.MotifFilterArgs | configs.AtlasFilterArgs,
@@ -671,6 +741,9 @@ def apply_filter_clusters(
                 override=hard_filter_args.override,
                 flag_type=hard_filter_args.flag_type,
             )
+
+    # Flag type: flagged rows only
+    clear_unflagged_flag_type(mc, filter_flag_col, filter_flag_type_col)
 
 
 def add_num_hits(
@@ -1112,14 +1185,16 @@ def run_chrom_sequential(args):
                     logging.warning(f"{col}: ',' inside {mask_comma.sum()} value(s) replaced by '-', e.g. {metadata_df.loc[mask_comma, col].iloc[0]}")
                     metadata_df[col] = metadata_df[col].str.replace(r"\s*,[\s-]*", "-", regex=True)
 
-        # Merge metadata
+        # Merge metadata: per motif if its key column (the first) holds motif names, else per model
         n_motifs_premerge = len(mc)
-        if len(metadata_df) == len(mc):
+        metadata_key_col = metadata_df.columns[0]
+        motif_names = mc.metadata[MetadataCols.name_col].astype(str)
+        if motif_names.is_unique and metadata_df[metadata_key_col].astype(str).isin(set(motif_names)).all():
             # Metadata per motif
             mc.metadata = mc.metadata.merge(
                 metadata_df,
-                left_index=True,
-                right_index=True,
+                left_on=MetadataCols.name_col,
+                right_on=metadata_key_col,
                 how="left",
                 suffixes=("", "_drop"),
             )
@@ -1183,6 +1258,29 @@ def run_chrom_sequential(args):
         if args.verbose:
             logging.info(f"Metadata columns: {mc.columns()}")
 
+    # Guard: every motif needs its experiment ID (group_total_contrib_score is summed per ID) and its cell type
+    # (the clustering boundary). A model missing from the metadata file leaves both NaN, which would silently
+    # corrupt the contribution ratios and pool the motif into a NaN cell-type group.
+    for required_col in (MetadataCols.id_col, CellTypeCols.celltype_col):
+        if required_col not in mc.metadata.columns:
+            logging.critical(f"Motif metadata has no '{required_col}' column (missing or mis-keyed --metadata?).")
+            raise ValueError(f"Motif metadata has no '{required_col}' column.")
+        mask_missing = mc.metadata[required_col].isna()
+        if mask_missing.any():
+            missing_models = sorted(mc.metadata.loc[mask_missing, MetadataCols.model_col].astype(str).unique()) if MetadataCols.model_col in mc.metadata.columns else []
+            logging.critical(
+                f"{int(mask_missing.sum())} / {len(mc.metadata)} motifs have no '{required_col}' value "
+                f"(models: {', '.join(missing_models[:20])}{' ...' if len(missing_models) > 20 else ''})."
+            )
+            raise ValueError(f"{int(mask_missing.sum())} motifs have no '{required_col}' value.")
+
+    # Guard: the metadata head must be this run's head (counts / profile metadata files are otherwise identical)
+    if MetadataCols.head_col in mc.metadata.columns:
+        metadata_heads = set(mc.metadata[MetadataCols.head_col].astype(str).unique())
+        if metadata_heads != {head_type}:
+            logging.critical(f"Metadata '{MetadataCols.head_col}' is {sorted(metadata_heads)}, but --head-type is '{head_type}'.")
+            raise ValueError(f"Metadata head {sorted(metadata_heads)} does not match --head-type '{head_type}'.")
+
     # FiNeMo hits: Number of hits per motif, if a FiNeMo paths file is provided
     add_num_hits(
         mc=mc,
@@ -1221,8 +1319,8 @@ def run_chrom_sequential(args):
 
     # ### Calculate metrics
     logging.info("Calculating motif metrics and filter metrics...")
-    # Calculate contribution score
-    mc[MetadataCols.avgcontrib_score_col] = mc.motifs.sum(axis=(1,2))
+    # Calculate contribution score: sum of the absolute CWM entries
+    mc[MetadataCols.avgcontrib_score_col] = np.abs(mc.motifs).sum(axis=(1,2))
     mc[MetadataCols.total_contrib_score_col] = mc[MetadataCols.num_seqlets_col] * mc[MetadataCols.avgcontrib_score_col]
     mc[MetadataCols.group_total_contrib_score_col] = mc.metadata.groupby(MetadataCols.id_col)[MetadataCols.total_contrib_score_col].transform('sum')
     mc[MetadataCols.total_contrib_score_ratio_col] = mc[MetadataCols.total_contrib_score_col] / mc[MetadataCols.group_total_contrib_score_col]
@@ -1290,8 +1388,7 @@ def run_chrom_sequential(args):
         filter_flag_type_col=FilterArgs.filter_flag_type_col,
     )
 
-    # Removed
-    mc_removed = mc[mc[FilterArgs.filter_flag_col]]
+    # Removed: stay in mc, with their flag and flag type
     mc_qc = mc[~mc[FilterArgs.filter_flag_col]]
 
     # ### Annotate: Motifs
@@ -1361,7 +1458,7 @@ def run_chrom_sequential(args):
     mc_qc[ReferenceMatchCols.ref_name_col] = mc_qc.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Unmatched rounds: ""
         axis=1
     )
 
@@ -1375,12 +1472,8 @@ def run_chrom_sequential(args):
         filter_flag_type_col=FilterArgs.filter_flag_type_col,
     )
 
-    # Removed, Filtered
-    mc_removed = mc[mc[MetadataCols.name_col].isin(
-        set(mc_qc[mc_qc[FilterArgs.filter_flag_col]][MetadataCols.name_col])
-        | set(mc_removed[MetadataCols.name_col])
-    )]
-    mc_removed[FilterArgs.filter_flag_col] = True
+    # Removed (by these filters, with their annotations and flag type; the initial removals are in mc), Filtered
+    mc_removed = mc_qc[mc_qc[FilterArgs.filter_flag_col]]
     mc_filtered = mc_qc[~mc_qc[FilterArgs.filter_flag_col]]
 
     # Annotate
@@ -1526,6 +1619,16 @@ def run_chrom_sequential(args):
             new_col=agg_col_new,
             weight_col=ClusterArgs.average_weight_col,
         )
+    # Number of hits: NaN for a cluster none of whose members has hits (e.g. of a head without FiNeMo hits)
+    for (agg_col_old, agg, agg_col_new) in aggregations_cluster:
+        if agg_col_old == MetadataCols.num_hits_col and agg == "sum":
+            aggregate_sum_min_count(
+                mc=mc_filtered,
+                mc_cluster=mc_cluster,
+                cluster_col=cluster_cluster_col,
+                agg_col=agg_col_old,
+                new_col=agg_col_new,
+            )
 
     # Merge ClusterArgs.aggregations
     merge_aggregations_cluster = []
@@ -1607,12 +1710,13 @@ def run_chrom_sequential(args):
         mc_cluster_images_updated.update(mc_cluster_i_new_images)
 
     # Apply updates: Metadata, Images
-    mc_cluster_metadata_updates_df = pd.concat(mc_cluster_metadata_updates)
-    mc_cluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_cluster.metadata = mc_cluster.metadata.combine_first(mc_cluster_metadata_updates_df)
-    mc_cluster.metadata.update(mc_cluster_metadata_updates_df)
-    mc_cluster.metadata.reset_index(inplace=True)
-    del mc_cluster_metadata_updates_df, mc_cluster_metadata_updates
+    if mc_cluster_metadata_updates:  # None without rows (pd.concat([]) raises)
+        mc_cluster_metadata_updates_df = pd.concat(mc_cluster_metadata_updates)
+        mc_cluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_cluster.metadata = write_back_metadata(mc_cluster.metadata, mc_cluster_metadata_updates_df)
+        mc_cluster.metadata.reset_index(inplace=True)
+        del mc_cluster_metadata_updates_df
+    del mc_cluster_metadata_updates
 
     for image_col in mc_cluster_images_updated.columns:
         mc_cluster.set_images(
@@ -1692,7 +1796,7 @@ def run_chrom_sequential(args):
     mc_cluster[ReferenceMatchCols.ref_name_col] = mc_cluster.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Unmatched rounds: ""
         axis=1
     )
 
@@ -1740,7 +1844,7 @@ def run_chrom_sequential(args):
         np.where(
             mask_indirect,
             mc_cluster_filtered[LabelCols.label_core_col],
-            ""
+            MetadataCols.name_unknown  # No annotation: unvalidated
         )
         + np.where(
             mask_indirect & mask_composite & mask_has_composite,
@@ -1827,12 +1931,13 @@ def run_chrom_sequential(args):
         mc_cluster_filtered_images_updated.update(mc_cluster_filtered_i_new_images)
 
     # Apply updates: Metadata, Images
-    mc_cluster_filtered_metadata_updates_df = pd.concat(mc_cluster_filtered_metadata_updates)
-    mc_cluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_cluster_filtered.metadata = mc_cluster_filtered.metadata.combine_first(mc_cluster_filtered_metadata_updates_df)
-    mc_cluster_filtered.metadata.update(mc_cluster_filtered_metadata_updates_df)
-    mc_cluster_filtered.metadata.reset_index(inplace=True)
-    del mc_cluster_filtered_metadata_updates_df, mc_cluster_filtered_metadata_updates
+    if mc_cluster_filtered_metadata_updates:  # None without rows (pd.concat([]) raises)
+        mc_cluster_filtered_metadata_updates_df = pd.concat(mc_cluster_filtered_metadata_updates)
+        mc_cluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_cluster_filtered.metadata = write_back_metadata(mc_cluster_filtered.metadata, mc_cluster_filtered_metadata_updates_df)
+        mc_cluster_filtered.metadata.reset_index(inplace=True)
+        del mc_cluster_filtered_metadata_updates_df
+    del mc_cluster_filtered_metadata_updates
 
     for image_col in mc_cluster_filtered_images_updated.columns:
         mc_cluster_filtered.set_images(
@@ -1980,6 +2085,16 @@ def run_chrom_sequential(args):
             new_col=agg_col_new,
             weight_col=ClusterArgs.average_weight_col,
         )
+    # Number of hits: NaN for a cluster none of whose members has hits (e.g. of a head without FiNeMo hits)
+    for (agg_col_old, agg, agg_col_new) in aggregations_contribcluster:
+        if agg_col_old == MetadataCols.num_hits_col and agg == "sum":
+            aggregate_sum_min_count(
+                mc=mc_cluster_filtered,
+                mc_cluster=mc_contribcluster,
+                cluster_col=contribcluster_cluster_col,
+                agg_col=agg_col_old,
+                new_col=agg_col_new,
+            )
 
     # Merge ClusterArgs.aggregations
     merge_aggregations_contribcluster = []
@@ -2063,12 +2178,13 @@ def run_chrom_sequential(args):
         mc_contribcluster_images_updated.update(mc_contribcluster_i_new_images)
 
     # Apply updates: Metadata, Images
-    mc_contribcluster_metadata_updates_df = pd.concat(mc_contribcluster_metadata_updates)
-    mc_contribcluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_contribcluster.metadata = mc_contribcluster.metadata.combine_first(mc_contribcluster_metadata_updates_df)
-    mc_contribcluster.metadata.update(mc_contribcluster_metadata_updates_df)
-    mc_contribcluster.metadata.reset_index(inplace=True)
-    del mc_contribcluster_metadata_updates_df, mc_contribcluster_metadata_updates
+    if mc_contribcluster_metadata_updates:  # None without rows (pd.concat([]) raises)
+        mc_contribcluster_metadata_updates_df = pd.concat(mc_contribcluster_metadata_updates)
+        mc_contribcluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_contribcluster.metadata = write_back_metadata(mc_contribcluster.metadata, mc_contribcluster_metadata_updates_df)
+        mc_contribcluster.metadata.reset_index(inplace=True)
+        del mc_contribcluster_metadata_updates_df
+    del mc_contribcluster_metadata_updates
 
     for image_col in mc_contribcluster_images_updated.columns:
         mc_contribcluster.set_images(
@@ -2147,7 +2263,7 @@ def run_chrom_sequential(args):
     mc_contribcluster[ReferenceMatchCols.ref_name_col] = mc_contribcluster.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Unmatched rounds: ""
         axis=1
     )
 
@@ -2530,12 +2646,13 @@ def run_chrom_sequential(args):
         mc_contribcluster_filtered_images_updated.update(mc_contribcluster_filtered_i_new_images)
 
     # Apply updates: Metadata, Images
-    mc_contribcluster_filtered_metadata_updates_df = pd.concat(mc_contribcluster_filtered_metadata_updates)
-    mc_contribcluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_contribcluster_filtered.metadata = mc_contribcluster_filtered.metadata.combine_first(mc_contribcluster_filtered_metadata_updates_df)
-    mc_contribcluster_filtered.metadata.update(mc_contribcluster_filtered_metadata_updates_df)
-    mc_contribcluster_filtered.metadata.reset_index(inplace=True)
-    del mc_contribcluster_filtered_metadata_updates_df, mc_contribcluster_filtered_metadata_updates
+    if mc_contribcluster_filtered_metadata_updates:  # None without rows (pd.concat([]) raises)
+        mc_contribcluster_filtered_metadata_updates_df = pd.concat(mc_contribcluster_filtered_metadata_updates)
+        mc_contribcluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_contribcluster_filtered.metadata = write_back_metadata(mc_contribcluster_filtered.metadata, mc_contribcluster_filtered_metadata_updates_df)
+        mc_contribcluster_filtered.metadata.reset_index(inplace=True)
+        del mc_contribcluster_filtered_metadata_updates_df
+    del mc_contribcluster_filtered_metadata_updates
 
     for image_col in mc_contribcluster_filtered_images_updated.columns:
         mc_contribcluster_filtered.set_images(
@@ -2558,8 +2675,7 @@ def run_chrom_sequential(args):
     # Build updates: Metadata, Images
     for mc_contribcluster_i in mc_contribclusters:
         # Metadata
-        mc_contribcluster.metadata = mc_contribcluster.metadata.combine_first(mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_contribcluster.metadata.update(mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_contribcluster.metadata = write_back_metadata(mc_contribcluster.metadata, mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col))
         # Images
         new_image_cols = [image_col for image_col in mc_contribcluster_i.images() if image_col not in mc_contribcluster_images_existing]
         mc_contribcluster_i_new_images = pd.DataFrame({
@@ -2590,7 +2706,7 @@ def run_chrom_sequential(args):
 
 
     # Rename: {readable_name}_{counter}
-    mc_contribcluster.metadata[MetadataCols.counter_col] = mc_contribcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    mc_contribcluster.metadata[MetadataCols.counter_col] = mc_contribcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().reindex(mc_contribcluster.metadata.index, fill_value=0)  # int, also with a NaN prename
     mc_contribcluster.metadata[MetadataCols.name_new_col] = mc_contribcluster.metadata[MetadataCols.prename_col] + "_" + mc_contribcluster.metadata[MetadataCols.counter_col].astype(str)
     mc_contribcluster.metadata[MetadataCols.name_col] = mc_contribcluster.metadata[MetadataCols.name_new_col]
     mc_contribcluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -2613,8 +2729,7 @@ def run_chrom_sequential(args):
     # Build updates: Metadata, Images
     for mc_cluster_i in mc_clusters:
         # Metadata
-        mc_cluster.metadata = mc_cluster.metadata.combine_first(mc_cluster_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_cluster.metadata.update(mc_cluster_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_cluster.metadata = write_back_metadata(mc_cluster.metadata, mc_cluster_i.metadata.set_index(MetadataCols.unique_id_col))
         # Images
         new_image_cols = [image_col for image_col in mc_cluster_i.images() if image_col not in mc_cluster_images_existing]
         mc_cluster_i_new_images = pd.DataFrame({
@@ -2639,7 +2754,7 @@ def run_chrom_sequential(args):
 
 
     # Rename: {readable_name}_{counter}
-    mc_cluster.metadata[MetadataCols.counter_col] = mc_cluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    mc_cluster.metadata[MetadataCols.counter_col] = mc_cluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().reindex(mc_cluster.metadata.index, fill_value=0)  # int, also with a NaN prename
     mc_cluster.metadata[MetadataCols.name_new_col] = mc_cluster.metadata[MetadataCols.prename_col] + "_" + mc_cluster.metadata[MetadataCols.counter_col].astype(str)
     mc_cluster.metadata[MetadataCols.name_col] = mc_cluster.metadata[MetadataCols.name_new_col]
     mc_cluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -2663,8 +2778,7 @@ def run_chrom_sequential(args):
     # Update original MotifCompendium metadata
     mc.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
     for mc_i in mcs:
-        mc.metadata = mc.metadata.combine_first(mc_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc.metadata.update(mc_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc.metadata = write_back_metadata(mc.metadata, mc_i.metadata.set_index(MetadataCols.unique_id_col))
     mc.metadata.reset_index(inplace=True)
 
     # Delete all images: To save memory
@@ -3178,14 +3292,40 @@ def update_constituents(args, mc_contribcluster_combined, contribcluster2modelcl
 
     mc_counts = MotifCompendium.load(mc_counts_path, safe=args.safe)
     mc_profile = MotifCompendium.load(mc_profile_path, safe=args.safe)
-    # Update Contribclusters
-    for mc_contribcluster_i in [mc_contribcluster_counts, mc_contribcluster_profile]:
+    # Update Contribclusters, by MCID. MCIDs number each head's contribclusters by position, so a per-head rerun after
+    # the combine would match other contribclusters: their names must agree
+    mc_contribcluster_combined_metadata = mc_contribcluster_combined.metadata.set_index(MetadataCols.unique_id_col)
+    n_matched = 0
+    for mc_contribcluster_i, mc_contribcluster_i_path in [
+        (mc_contribcluster_counts, mc_contribcluster_counts_path),
+        (mc_contribcluster_profile, mc_contribcluster_profile_path),
+    ]:
         for metadata_col in mc_contribcluster_combined.columns():
             if metadata_col not in mc_contribcluster_i.columns():
                 mc_contribcluster_i.metadata[metadata_col] = None
         mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-        mc_contribcluster_i.metadata.update(mc_contribcluster_combined.metadata.set_index(MetadataCols.unique_id_col))
+        shared_ids = mc_contribcluster_combined_metadata.index.intersection(mc_contribcluster_i.metadata.index)
+        mismatched_ids = shared_ids[(
+            mc_contribcluster_combined_metadata.loc[shared_ids, MetadataCols.name_col]
+            != mc_contribcluster_i.metadata.loc[shared_ids, MetadataCols.name_col]
+        ).to_numpy()]
+        if len(mismatched_ids):
+            logging.critical(f"{len(mismatched_ids)} contribclusters of {mc_contribcluster_i_path} have another name in the combine's outputs.")
+            raise ValueError(
+                f"{len(mismatched_ids)} contribclusters of {mc_contribcluster_i_path} have another name in the combine's outputs "
+                f"(e.g. {mismatched_ids[0]}: '{mc_contribcluster_i.metadata.loc[mismatched_ids[0], MetadataCols.name_col]}', combined: "
+                f"'{mc_contribcluster_combined_metadata.loc[mismatched_ids[0], MetadataCols.name_col]}'): rerun the combine stage after the per-head stages."
+            )
+        # Every column of the matched rows (DataFrame.update skips None/NaN)
+        mc_contribcluster_i.metadata.loc[shared_ids, mc_contribcluster_combined_metadata.columns] = mc_contribcluster_combined_metadata.loc[shared_ids]
+        n_matched += len(shared_ids)
         mc_contribcluster_i.metadata.reset_index(inplace=True)
+    if n_matched != len(mc_contribcluster_combined_metadata):
+        raise ValueError(
+            f"{len(mc_contribcluster_combined_metadata) - n_matched} of the combine's {len(mc_contribcluster_combined_metadata)} contribclusters "
+            "are not in the per-head contribclusters: rerun the combine stage after the per-head stages."
+        )
+    del mc_contribcluster_combined_metadata
     # Map: Contribcluster to Atlas-cluster: Name, Simple name
     mc_contribcluster_counts[VisualizeArgs.modelcluster_name_col] = mc_contribcluster_counts[modelcluster_cluster_col].map(contribcluster2modelcluster_name_map)
     mc_contribcluster_counts[MetadataCols.simple_name_col] = mc_contribcluster_counts[modelcluster_cluster_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_counts[MetadataCols.simple_name_col])
@@ -3612,6 +3752,16 @@ def run_chrom_combine(args):
             new_col=agg_col_new,
             weight_col=ClusterArgs.average_weight_col,
         )
+    # Number of hits: NaN for a cluster none of whose members has hits (e.g. of a head without FiNeMo hits)
+    for (agg_col_old, agg, agg_col_new) in aggregations_modelcluster:
+        if agg_col_old == MetadataCols.num_hits_col and agg == "sum":
+            aggregate_sum_min_count(
+                mc=mc_contribcluster_combined,
+                mc_cluster=mc_chromatlas,
+                cluster_col=modelcluster_cluster_col,
+                agg_col=agg_col_old,
+                new_col=agg_col_new,
+            )
     # Merge aggregations
     merge_aggregations_modelcluster = []
     for i, aggregate in enumerate(ClusterArgs.merge_aggregations):
@@ -3693,12 +3843,13 @@ def run_chrom_combine(args):
         mc_chromatlas_images_updated = mc_chromatlas_images_updated.combine_first(mc_chromatlas_i_new_images)
         mc_chromatlas_images_updated.update(mc_chromatlas_i_new_images)
     # Apply updates: Metadata, Images
-    mc_chromatlas_metadata_updates_df = pd.concat(mc_chromatlas_metadata_updates)
-    mc_chromatlas.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_chromatlas.metadata = mc_chromatlas.metadata.combine_first(mc_chromatlas_metadata_updates_df)
-    mc_chromatlas.metadata.update(mc_chromatlas_metadata_updates_df)
-    mc_chromatlas.metadata.reset_index(inplace=True)
-    del mc_chromatlas_metadata_updates, mc_chromatlas_metadata_updates_df
+    if mc_chromatlas_metadata_updates:  # None without rows (pd.concat([]) raises)
+        mc_chromatlas_metadata_updates_df = pd.concat(mc_chromatlas_metadata_updates)
+        mc_chromatlas.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_chromatlas.metadata = write_back_metadata(mc_chromatlas.metadata, mc_chromatlas_metadata_updates_df)
+        mc_chromatlas.metadata.reset_index(inplace=True)
+        del mc_chromatlas_metadata_updates_df
+    del mc_chromatlas_metadata_updates
 
     for image_col in mc_chromatlas_images_updated.columns:
         mc_chromatlas.set_images(
@@ -3783,7 +3934,7 @@ def run_chrom_combine(args):
     mc_chromatlas[ReferenceMatchCols.ref_name_col] = mc_chromatlas.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Unmatched rounds: ""
         axis=1
     )
 
@@ -4153,12 +4304,13 @@ def run_chrom_combine(args):
         mc_chromatlas_filtered_images_updated = mc_chromatlas_filtered_images_updated.combine_first(mc_chromatlas_filtered_i_new_images)
         mc_chromatlas_filtered_images_updated.update(mc_chromatlas_filtered_i_new_images)
     # Apply updates: Metadata, Images
-    mc_chromatlas_filtered_metadata_updates_df = pd.concat(mc_chromatlas_filtered_metadata_updates)
-    mc_chromatlas_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_chromatlas_filtered.metadata = mc_chromatlas_filtered.metadata.combine_first(mc_chromatlas_filtered_metadata_updates_df)
-    mc_chromatlas_filtered.metadata.update(mc_chromatlas_filtered_metadata_updates_df)
-    mc_chromatlas_filtered.metadata.reset_index(inplace=True)
-    del mc_chromatlas_filtered_metadata_updates, mc_chromatlas_filtered_metadata_updates_df
+    if mc_chromatlas_filtered_metadata_updates:  # None without rows (pd.concat([]) raises)
+        mc_chromatlas_filtered_metadata_updates_df = pd.concat(mc_chromatlas_filtered_metadata_updates)
+        mc_chromatlas_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_chromatlas_filtered.metadata = write_back_metadata(mc_chromatlas_filtered.metadata, mc_chromatlas_filtered_metadata_updates_df)
+        mc_chromatlas_filtered.metadata.reset_index(inplace=True)
+        del mc_chromatlas_filtered_metadata_updates_df
+    del mc_chromatlas_filtered_metadata_updates
 
     for image_col in mc_chromatlas_filtered_images_updated.columns:
         mc_chromatlas_filtered.set_images(
@@ -4182,8 +4334,7 @@ def run_chrom_combine(args):
     # Build updates: Metadata, Images
     for mc_chromatlas_i in mc_chromatlases:
         # Metadata
-        mc_chromatlas.metadata = mc_chromatlas.metadata.combine_first(mc_chromatlas_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_chromatlas.metadata.update(mc_chromatlas_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_chromatlas.metadata = write_back_metadata(mc_chromatlas.metadata, mc_chromatlas_i.metadata.set_index(MetadataCols.unique_id_col))
         # Images
         new_image_cols = [image_col for image_col in mc_chromatlas_i.images() if image_col not in mc_chromatlas_images_existing]
         mc_chromatlas_i_new_images = pd.DataFrame({
@@ -4235,7 +4386,7 @@ def run_chrom_combine(args):
     mc_chromatlas.metadata.loc[mask_indirect, LabelCols.label_conf_col] = LabelCols.label_confs[2]
     mc_chromatlas.metadata.loc[~mask_indirect, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
     ## Rename: {readable_name}_{counter}
-    mc_chromatlas.metadata[MetadataCols.counter_col] = mc_chromatlas.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    mc_chromatlas.metadata[MetadataCols.counter_col] = mc_chromatlas.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().reindex(mc_chromatlas.metadata.index, fill_value=0)  # int, also with a NaN prename
     mc_chromatlas.metadata[MetadataCols.name_new_col] = mc_chromatlas.metadata[MetadataCols.prename_col] + "_" + mc_chromatlas.metadata[MetadataCols.counter_col].astype(str)
     mc_chromatlas.metadata[MetadataCols.name_col] = mc_chromatlas.metadata[MetadataCols.name_new_col]
     mc_chromatlas.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -4277,7 +4428,7 @@ def run_chrom_combine(args):
     if args.save_all:
         mc_chromatlas_removed.summary_table_html(
             html_out=html_modelcluster_removed_path,
-            columns=[col for col in html_columns_modelcluster if col in mc_chromatlas_removed.columns()],
+            columns=[col for col in html_columns_modelcluster if col in (mc_chromatlas_removed.columns() + mc_chromatlas_removed.images())],
             logo_trimming=VisualizeArgs.html_logo_trim,
             editable=True,
             column_desc_dict=html_column_desc_dict_modelcluster,
@@ -4563,9 +4714,6 @@ if __name__ == "__main__":
 
     # Stages requested, kept in pipeline order
     selected = [s for s in STAGE_ORDER if s in set(args.stages)]
-
-    if "combine" in selected and args.ref_direct is None and args.update_constituents != "only":
-        raise ValueError("Stage 'combine' requires --ref-direct.")
 
     os.makedirs(args.output_dir, exist_ok=True)
     DIRS = stage_dirs(args.output_dir)
