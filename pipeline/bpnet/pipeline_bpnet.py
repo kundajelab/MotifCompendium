@@ -115,8 +115,8 @@ def setup_parser():
 
     # Metadata
     parser.add_argument("--column-desc-tsv", type=str, required=True, help="Path to the TSV describing HTML summary table column names.")
-    parser.add_argument("--tf-class", type=str, default=None, help="Path to the Transcription Factor Class file (TSV format).")
-    parser.add_argument("--human-tf", type=str, default=None, help="Path to the Human Transcription Factor file (CSV format).")
+    parser.add_argument("--tf-class", type=str, default=None, help="Path to the Transcription Factor Class file (TSV format). Required by every stage (not by --update-constituents only).")
+    parser.add_argument("--human-tf", type=str, default=None, help="Path to the Human Transcription Factor file (CSV format). Required by every stage (not by --update-constituents only).")
 
     # Compute
     parser.add_argument("-g", "--use-gpu", action="store_true", help="Use GPU for processing.")
@@ -263,7 +263,35 @@ def assign_direct_composite(
         utils_config.set_ic_scaled_similarity(False)  # Turn off IC scale for rest of function
     else:
         ic_scale = False
+    try:
+        match_scores, match_labels, match_motifs = _assign_direct_composite_matches(
+            my_motifs, direct_reference_motifs, indirect_reference_motifs,
+            direct_reference_motifs_raw, indirect_reference_motifs_raw,
+            direct_reference_mc, indirect_reference_mc, min_score, max_submotifs,
+        )
+    finally:
+        # Restore IC-scale setting (also if matching raises)
+        if ic_scale:
+            utils_config.set_ic_scaled_similarity(True)
 
+    # Save match information
+    for i in range(len(match_scores)):
+        target_mc.metadata[f"{save_col_prefix}_score{i}"] = match_scores[i]  # Save scores
+        target_mc.metadata[f"{save_col_prefix}_name{i}"] = match_labels[i]  # Save labels
+        # Save logos, matches only
+        if save_images:
+            # Generate forward logos if not provided
+            target_mc.add_logos(
+                match_motifs[i], f"{save_col_prefix}_logo{i}", logo_plotting_kws={"ic_scale": False, "trim": logo_trimming}
+            )
+
+
+def _assign_direct_composite_matches(
+    my_motifs, direct_reference_motifs, indirect_reference_motifs,
+    direct_reference_motifs_raw, indirect_reference_motifs_raw,
+    direct_reference_mc, indirect_reference_mc, min_score, max_submotifs,
+):
+    """assign_direct_composite(): the matches, per round (scores, labels, motifs), of IC-scaled motifs"""
     # Initial: L2 normalize motifs (comparable scales)
     my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
     my_motifs = np.divide(my_motifs, my_motifs_norm, where=my_motifs_norm!=0)
@@ -388,20 +416,7 @@ def assign_direct_composite(
         else:
             break
 
-    # Restore IC-scale setting
-    if ic_scale:
-        utils_config.set_ic_scaled_similarity(True)
-    
-    # Save match information
-    for i in range(len(match_scores)):
-        target_mc.metadata[f"{save_col_prefix}_score{i}"] = match_scores[i]  # Save scores
-        target_mc.metadata[f"{save_col_prefix}_name{i}"] = match_labels[i]  # Save labels
-        # Save logos, matches only
-        if save_images:
-            # Generate forward logos if not provided
-            target_mc.add_logos(
-                match_motifs[i], f"{save_col_prefix}_logo{i}", logo_plotting_kws={"ic_scale": False, "trim": logo_trimming}
-            )
+    return match_scores, match_labels, match_motifs
 
 
 def aggregate_weighted_avg(mc: MotifCompendium, mc_cluster: MotifCompendium, 
@@ -650,6 +665,16 @@ def apply_filter_motifs(
                 flag_type=hard_filter_args.flag_type,
             )
 
+    # Flag type: only of flagged rows (not of rows whose flag an override cleared)
+    clear_flag_type(mc, filter_flag_col, filter_flag_type_col)
+
+
+def clear_flag_type(mc: MotifCompendium, filter_flag_col: str, filter_flag_type_col: str) -> None:
+    """flag_type None where the flag is False"""
+    if filter_flag_type_col in mc.columns():
+        mc.metadata.loc[~mc[filter_flag_col].astype(bool).to_numpy(), filter_flag_type_col] = None
+
+
 def apply_filter_clusters(
     mc: MotifCompendium,
     motif_filter_args: configs.MotifFilterArgs | configs.AtlasFilterArgs,
@@ -744,6 +769,9 @@ def apply_filter_clusters(
                 override=hard_filter_args.override,
                 flag_type=hard_filter_args.flag_type,
             )
+
+    # Flag type: only of flagged rows (not of rows whose flag an override cleared)
+    clear_flag_type(mc, filter_flag_col, filter_flag_type_col)
 
 
 def add_num_hits(
@@ -896,6 +924,179 @@ def combine_references(mcs, names, safe):
             mc_ref.metadata.insert(loc, source_col, values)
 
 
+def replace_rows(metadata: pd.DataFrame, updates: pd.DataFrame, sort_columns: bool = True) -> pd.DataFrame:
+    """
+    metadata with the rows of updates written back (both indexed by the unique ID): every column of an updated row is
+    assigned, None/NaN included (DataFrame.combine_first + update skip NaN). Columns only in metadata keep their
+    values; columns only in updates are added. The row order of metadata is kept; the columns are ordered as
+    combine_first orders them (sort_columns), else as in metadata, then the added ones.
+    """
+    if updates.index.duplicated().any():
+        raise ValueError(f"Rows to write back more than once: {', '.join(map(str, updates.index[updates.index.duplicated()][:5]))}")
+    missing = ~updates.index.isin(metadata.index)
+    if missing.any():
+        raise ValueError(f"Rows to write back that are not in the metadata: {', '.join(map(str, updates.index[missing][:5]))}")
+    new_cols = [col for col in updates.columns if col not in metadata.columns]
+    columns = metadata.columns.union(updates.columns) if sort_columns else list(metadata.columns) + new_cols
+    kept_cols = [col for col in metadata.columns if col not in updates.columns]
+    if kept_cols:
+        updates = updates.join(metadata.loc[updates.index, kept_cols])
+    rest = metadata[~metadata.index.isin(updates.index)]
+    parts = [part for part in (rest, updates) if len(part) > 0]
+    merged = pd.concat(parts) if parts else metadata
+    return merged.reindex(index=metadata.index, columns=columns)
+
+
+def split_label(label, names) -> list:
+    """
+    The names in a label: split at "," and "::", then at "-" into known names (longest first), so that a hyphenated
+    name stays whole (NKX3-1) and a combined label splits into its names (JUN-FOS: JUN, FOS).
+    """
+    if not isinstance(label, str) or not label:
+        return []
+    label_names = []
+    for part in re.split(r",|::", label):
+        tokens = part.split("-")
+        i = 0
+        while i < len(tokens):
+            j = len(tokens)
+            while j > i + 1 and "-".join(tokens[i:j]) not in names:
+                j -= 1
+            if "-".join(tokens[i:j]):
+                label_names.append("-".join(tokens[i:j]))
+            i = j
+    return label_names
+
+
+def select_label_references(mc_ref: MotifCompendium.MotifCompendium, names: list, readable_names: list = ()):
+    """The references of a label's names (by TF or family); if none, of its readable names (e.g. a B-NZ / B-Z TF,
+    which has no references of its own: its family's)."""
+    for names_i in (names, readable_names):
+        mask = (mc_ref[TFAnnotationCols.ref_tf_col].isin(names_i) | mc_ref[TFAnnotationCols.ref_family_col].isin(names_i))
+        if mask.any():
+            break
+    return mc_ref[mask]
+
+
+def reference_label_names(mc_refs) -> set:
+    """Every TF and family name of the references: the names labels are split into (split_label)"""
+    return {
+        str(name)
+        for mc_ref in mc_refs
+        for col in (TFAnnotationCols.ref_tf_col, TFAnnotationCols.ref_family_col)
+        for name in mc_ref[col].dropna()
+    }
+
+
+#### TF ANNOTATIONS --------------------------------------------------------
+## Family: Known TF families (prefixes)
+_FAMILIES = [
+    'ARID', 'ARNT', 'BCL', 'BHLH', 'CEBP', 'CREB', 'CDX', 'DMRT', 'ESRR', 'ELS', 'ETS', 'ETL', 'ETV', 'E2F',
+    'FOS', 'FOX', 'GABP', 'GATA', 'GFI', 'HMG', 'HNF', 'HOX',
+    'JUN', 'KIAA', 'MAF', 'MAX', 'MEF', 'NFAT', 'NFE', 'NFI', 'NFY', 'NANOG', 'NR', 'NRF', 'NEURO', 'NKX',
+    'PAX', 'PHO', 'POU', 'PPAR', 'PRDM', 'REL', 'ROR', 'RXR',
+    'SP', 'SPI', 'STAT', 'TCF', 'CTCF', 'TFAP', 'TFCP', 'TSC22', 'TBX',
+    'YY', 'ZBTB', 'ZFP', 'ZNF', 'ZSCAN',
+]
+
+
+def annotate_family(metadata_df, tf_col):
+    # Family: Remove number at end
+    metadata_df[TFAnnotationCols.family_col] = metadata_df[tf_col].apply(
+        lambda x: x[:-3] if (len(x) > 3 and x[-3:].isdigit()) else (x[:-2] if x[-2:].isdigit() else (x[:-1] if x[-1:].isdigit() else x))
+    )
+
+    # Family: If matched with known family
+    for family in _FAMILIES:
+        metadata_df.loc[metadata_df[tf_col].str.upper().str.startswith(family), TFAnnotationCols.family_col] = family
+
+    # Remove TFAnnotationCols.ref_tf_col from family name
+    # metadata_df[TFAnnotationCols.family_col] = metadata_df[TFAnnotationCols.family_col].apply(lambda x: x[2:] if x.startswith(TFAnnotationCols.ref_tf_col) else x)
+
+    # MX = MAX
+    metadata_df.loc[metadata_df[tf_col].str.contains("MX"), TFAnnotationCols.family_col] = "MAX"
+
+
+def require_tf_annotation_args(args):
+    """--tf-class and --human-tf: required by the counts, profile and combine stages (not by --update-constituents only)"""
+    missing = [flag for flag, value in (("--tf-class", args.tf_class), ("--human-tf", args.human_tf)) if not value]
+    if missing:
+        raise ValueError(f"{' and '.join(missing)}: required by the counts, profile and combine stages (TF annotations)")
+
+
+def load_tfclass(tfclass_path):
+    """
+    TFClass (family name, family ID) per TF name, upper case: each row's TF Name and the names in its Genus Name (e.g.
+    "ERALPHA (ESR1, NR3A1)", "DEC1/BHLHE40"), also as TFClass spells them otherwise (HNF4alpha: HNF4A; cFos: FOS).
+    Human rows first, then the other organisms (e.g. GATA2, MAFG), each in file order: the first row of a name wins.
+    """
+    tfclass_df = pd.read_csv(tfclass_path, sep="\t")
+    mask_human = (tfclass_df['Organism'] == 'Homo_sapiens').to_numpy()
+    tfclass_lookup = {}
+    for tfclass_rows in (tfclass_df[mask_human], tfclass_df[~mask_human]):
+        for tf_name, genus_name, family_name, family_id in zip(
+            tfclass_rows['TF Name'], tfclass_rows['Genus Name'], tfclass_rows['Family Name'], tfclass_rows['Family ID']
+        ):
+            for name in (tf_name, genus_name):
+                if not isinstance(name, str):
+                    continue
+                for alias in re.split(r"[\s(),/;]+", name):
+                    if not alias:
+                        continue
+                    aliases = [alias, re.sub(r"(alpha|beta|gamma|delta|epsilon)(\d*)$", lambda m: m.group(1)[0] + m.group(2), alias, flags=re.IGNORECASE)]
+                    if re.match(r"c[A-Z]", alias):  # cFos, cJun, cMYC
+                        aliases.append(alias[1:])
+                    for alias_i in aliases:
+                        tfclass_lookup.setdefault(alias_i.upper(), (family_name, family_id))
+    # A human TFClass name "<X>1" is also X's, when X ends with a letter and is no TFClass name itself (ADNP1: ADNP;
+    # not ZNF121: ZNF12)
+    for tf_name, family_name, family_id in zip(
+        tfclass_df.loc[mask_human, 'TF Name'], tfclass_df.loc[mask_human, 'Family Name'], tfclass_df.loc[mask_human, 'Family ID']
+    ):
+        if isinstance(tf_name, str) and re.fullmatch(r"[A-Za-z0-9]*[A-Za-z]1", tf_name):
+            tfclass_lookup.setdefault(tf_name[:-1].upper(), (family_name, family_id))
+    return tfclass_lookup
+
+
+def match_tfclass(target, tfclass_lookup):
+    """TFClass (family name, family ID) of a TF: by whole name, case-insensitive; else without a leading "TF" / "T"
+    (TP53: p53, TFAP2B: AP2beta)"""
+    if not isinstance(target, str):
+        return (None, None)
+    target = target.strip().upper()
+    for name in (target, target[2:] if target.startswith("TF") else target[1:] if target.startswith("T") else None):
+        if name and name in tfclass_lookup:
+            return tfclass_lookup[name]
+    return (None, None)
+
+
+def annotate_tfclass(metadata_df, tf_col, tfclass_lookup):
+    # Annotate family type and ID
+    tfclass_matches = metadata_df[tf_col].apply(lambda tf: match_tfclass(tf, tfclass_lookup))
+    metadata_df[TFAnnotationCols.tfclass_family_name_col] = tfclass_matches.map(lambda match: match[0])
+    metadata_df[TFAnnotationCols.tfclass_family_id_col] = tfclass_matches.map(lambda match: match[1])
+
+    # Clean tfclass_family_name_col
+    metadata_df[TFAnnotationCols.tfclass_family_name_col] = metadata_df[TFAnnotationCols.tfclass_family_name_col].str.split().str.join('-')
+
+
+def annotate_humantf(metadata_df, tf_col, humantf_df):
+    # Annotate DBD
+    dbd_map = humantf_df.set_index('HGNC symbol')['DBD'].to_dict()
+    metadata_df[TFAnnotationCols.humantf_dbd_col] = metadata_df[tf_col].map(dbd_map)
+
+    # Clean DBD
+    metadata_df[TFAnnotationCols.humantf_dbd_col] = metadata_df[TFAnnotationCols.humantf_dbd_col].str.replace(';', '').str.replace(' ', '-')
+
+
+def annotate_references(mc_refs, tfclass_lookup, humantf_df):
+    """The references, by their TF, as the motifs: TFClass, Human TF, family (the pipeline's own: e.g. NKX2-1: NKX)"""
+    for mc_ref in mc_refs:
+        annotate_tfclass(mc_ref.metadata, TFAnnotationCols.ref_tf_col, tfclass_lookup)
+        annotate_humantf(mc_ref.metadata, TFAnnotationCols.ref_tf_col, humantf_df)
+        annotate_family(mc_ref.metadata, TFAnnotationCols.ref_tf_col)
+
+
 #### STAGE BODIES -----------------------------------------------------------
 
 def run_tf_sequential(args):
@@ -922,6 +1123,7 @@ def run_tf_sequential(args):
     )
     logging.info(f'Run started: {time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())}')
     logging.info(f"Writing run log to: {log_path}")
+    require_tf_annotation_args(args)
 
     # Set compute options
     if args.verbose:
@@ -1212,13 +1414,20 @@ def run_tf_sequential(args):
                     logging.warning(f"{col}: ',' inside {mask_comma.sum()} value(s) replaced by '-', e.g. {metadata_df.loc[mask_comma, col].iloc[0]}")
                     metadata_df[col] = metadata_df[col].str.replace(r"\s*,[\s-]*", "-", regex=True)
 
-        # Merge metadata
-        if len(metadata_df) == len(mc):
+        # Merge metadata: by its first column, the motifs' names (per motif) or else the models' (per model)
+        metadata_key_col = metadata_df.columns[0]
+        if metadata_df[metadata_key_col].duplicated().any():
+            logging.error(f"Metadata file: {metadata_key_col} values listed more than once: {args.metadata}")
+            raise ValueError(f"Metadata file: {metadata_key_col} values listed more than once: {args.metadata}")
+        if (
+            mc.metadata[MetadataCols.name_col].is_unique
+            and metadata_df[metadata_key_col].astype(str).isin(mc.metadata[MetadataCols.name_col]).all()
+        ):
             # Metadata per motif
             mc.metadata = mc.metadata.merge(
                 metadata_df,
-                left_index=True,
-                right_index=True,
+                left_on=MetadataCols.name_col,
+                right_on=metadata_key_col,
                 how="left",
                 suffixes=("", "_drop"),
             )
@@ -1274,98 +1483,18 @@ def run_tf_sequential(args):
 
     #### PREPROCESS -----------------------------------------------------------------
     ## Family: Annotate TF families
-    _FAMILIES = [
-        'ARID', 'ARNT', 'BCL', 'BHLH', 'CEBP', 'CREB', 'CDX', 'DMRT', 'ESRR', 'ELS', 'ETS', 'ETL', 'ETV', 'E2F', 
-        'FOS', 'FOX', 'GABP', 'GATA', 'GFI', 'HMG', 'HNF', 'HOX',
-        'JUN', 'KIAA', 'MAF', 'MAX', 'MEF', 'NFAT', 'NFE', 'NFI', 'NFY', 'NANOG', 'NR', 'NRF', 'NEURO', 'NKX',
-        'PAX', 'PHO', 'POU', 'PPAR', 'PRDM', 'REL', 'ROR', 'RXR', 
-        'SP', 'SPI', 'STAT', 'TCF', 'CTCF', 'TFAP', 'TFCP', 'TSC22', 'TBX',
-        'YY', 'ZBTB', 'ZFP', 'ZNF', 'ZSCAN',
-    ]
-
-    def annotate_family(metadata_df, tf_col=MetadataCols.tf_col):
-        # Family: Remove number at end
-        metadata_df[TFAnnotationCols.family_col] = metadata_df[tf_col].apply(
-            lambda x: x[:-3] if (len(x) > 3 and x[-3:].isdigit()) else (x[:-2] if x[-2:].isdigit() else (x[:-1] if x[-1:].isdigit() else x))
-        )
-
-        # Family: If matched with known family
-        for family in _FAMILIES:
-            metadata_df.loc[metadata_df[tf_col].str.upper().str.startswith(family), TFAnnotationCols.family_col] = family
-
-        # Remove TFAnnotationCols.ref_tf_col from family name
-        # metadata_df[TFAnnotationCols.family_col] = metadata_df[TFAnnotationCols.family_col].apply(lambda x: x[2:] if x.startswith(TFAnnotationCols.ref_tf_col) else x)
-
-        # MX = MAX
-        metadata_df.loc[metadata_df[tf_col].str.contains("MX"), TFAnnotationCols.family_col] = "MAX"
-
-
-    # TF: Annotate
     logging.info("Annotating TF families...")
-    annotate_family(mc.metadata)
+    annotate_family(mc.metadata, MetadataCols.tf_col)
 
     ## TF Class
-    if args.tf_class:
-        # Load TF Class
-        tfclass_df = pd.read_csv(args.tf_class, sep="\t")
-        hs_df = tfclass_df[tfclass_df['Organism'] == 'Homo_sapiens']
-
-        def match_family(target):
-            matches = tfclass_df[tfclass_df['Genus Name'].str.contains(str(target), case=False, na=False) | tfclass_df['TF Name'].str.contains(str(target), case=False, na=False)]
-            if matches.empty:
-                if target.startswith("TF"):
-                    target = target[2:]
-                    matches = tfclass_df[tfclass_df['Genus Name'].str.contains(str(target), case=False, na=False) | tfclass_df['TF Name'].str.contains(str(target), case=False, na=False)]
-                elif target.startswith("T"):
-                    target = target[1:]
-                    matches = tfclass_df[tfclass_df['Genus Name'].str.contains(str(target), case=False, na=False) | tfclass_df['TF Name'].str.contains(str(target), case=False, na=False)]
-
-            if not matches.empty:
-                return matches.iloc[0]['Family Name']
-            return None
-
-        def match_family_id(target):
-            matches = tfclass_df[tfclass_df['Genus Name'].str.contains(str(target), case=False, na=False) | tfclass_df['TF Name'].str.contains(str(target), case=False, na=False)]
-            if matches.empty:
-                if target.startswith("TF"):
-                    target = target[2:]
-                    matches = tfclass_df[tfclass_df['Genus Name'].str.contains(str(target), case=False, na=False) | tfclass_df['TF Name'].str.contains(str(target), case=False, na=False)]
-                elif target.startswith("T"):
-                    target = target[1:]
-                    matches = tfclass_df[tfclass_df['Genus Name'].str.contains(str(target), case=False, na=False) | tfclass_df['TF Name'].str.contains(str(target), case=False, na=False)]
-
-            if not matches.empty:
-                return matches.iloc[0]['Family ID']
-            return None
-        
-        def annotate_tfclass(metadata_df, tf_col):
-            # Annotate family type and ID
-            metadata_df[TFAnnotationCols.tfclass_family_name_col] = metadata_df[tf_col].apply(match_family)
-            metadata_df[TFAnnotationCols.tfclass_family_id_col] = metadata_df[tf_col].apply(match_family_id)
-            
-            # Clean tfclass_family_name_col
-            metadata_df[TFAnnotationCols.tfclass_family_name_col] = metadata_df[TFAnnotationCols.tfclass_family_name_col].str.split().str.join('-')
-
-        # TF Class: Annotate family
-        logging.info("Annotating from: TF Class...")
-        annotate_tfclass(mc.metadata, MetadataCols.tf_col)
+    tfclass_lookup = load_tfclass(args.tf_class)
+    logging.info("Annotating from: TF Class...")
+    annotate_tfclass(mc.metadata, MetadataCols.tf_col, tfclass_lookup)
 
     ## Human Transcription Factor
-    if args.human_tf:
-        # Load Human TF CSV
-        humantf_df = pd.read_csv(args.human_tf)
-
-        def annotate_humantf(metadata_df, tf_col):
-            # Annotate DBD
-            dbd_map = humantf_df.set_index('HGNC symbol')['DBD'].to_dict()
-            metadata_df[TFAnnotationCols.humantf_dbd_col] = metadata_df[tf_col].map(dbd_map)
-
-            # Clean DBD
-            metadata_df[TFAnnotationCols.humantf_dbd_col] = metadata_df[TFAnnotationCols.humantf_dbd_col].str.replace(';', '').str.replace(' ', '-')
-        
-        # Human TF: Annotate
-        logging.info("Annotating from: Human Transcription Factor...")
-        annotate_humantf(mc.metadata, MetadataCols.tf_col)
+    humantf_df = pd.read_csv(args.human_tf)
+    logging.info("Annotating from: Human Transcription Factor...")
+    annotate_humantf(mc.metadata, MetadataCols.tf_col, humantf_df)
 
 
     # Rename motifs: Original TF-Modisco motif name
@@ -1407,8 +1536,8 @@ def run_tf_sequential(args):
 
     # ### Calculate metrics
     logging.info("Calculating motif metrics and filter metrics...")
-    # Calculate contribution score
-    mc[MetadataCols.avgcontrib_score_col] = mc.motifs.sum(axis=(1,2))
+    # Calculate contribution score: absolute CWM entries
+    mc[MetadataCols.avgcontrib_score_col] = np.abs(mc.motifs).sum(axis=(1, 2))
     mc[MetadataCols.total_contrib_score_col] = mc[MetadataCols.num_seqlets_col] * mc[MetadataCols.avgcontrib_score_col]
     mc[MetadataCols.group_total_contrib_score_col] = mc.metadata.groupby(MetadataCols.id_col)[MetadataCols.total_contrib_score_col].transform('sum')
     mc[MetadataCols.total_contrib_score_ratio_col] = mc[MetadataCols.total_contrib_score_col] / mc[MetadataCols.group_total_contrib_score_col]
@@ -1442,9 +1571,9 @@ def run_tf_sequential(args):
     #     - (For TFs without/no match with Direct ALPHA)
     #     - Non-ZNFs: Matched with annotated paralog's *in vivo* or *in vitro* PFM (non-ZNFs)
     #     - ZNFs: Matched with ZNF B1H via Modified Bellman-Ford
-    # - (3) **Direct GAMMA**: Top total contrib score
+    # - (3) **Direct GAMMA**: Top average contrib score
     #     - (For TFs without/no match with Direct ALPHA, BETA)
-    #     - Top k=1 total contrib score (= num_seqlets x avg_contrib)
+    #     - Top k=1 average contrib score (BellmanFordArgs.gamma_col: avg_contrib_score)
     # - (4) **Indirect**: Others
     #     - Remaining motifs, annotated by human-readable
     # - (5) **Removed**: Filtered out
@@ -1504,16 +1633,15 @@ def run_tf_sequential(args):
             safe=args.safe,
         )
 
-    # # TF: Annotate
-    mc_refs = [mc_ref_qc, mc_ref_invitro]
-    for mc_ref_i in mc_refs:
-        annotate_tfclass(mc_ref_i.metadata, tf_col=TFAnnotationCols.ref_tf_col)
-        annotate_humantf(mc_ref_i.metadata, tf_col=TFAnnotationCols.ref_tf_col)
-        annotate_family(mc_ref_i.metadata, tf_col=TFAnnotationCols.ref_tf_col)
+    # # TF: Annotate (every reference, as the motifs)
+    annotate_references([mc_ref_qc, mc_ref_invitro, mc_ref_direct], tfclass_lookup, humantf_df)
 
     # Remove multimers
     mc_ref_qc = mc_ref_qc[~mc_ref_qc[MetadataCols.name_col].str.contains('::')]
     mc_ref_direct = mc_ref_direct[~mc_ref_direct[MetadataCols.name_col].str.contains('::')]
+
+    # Label names: the references' TFs and families (labels are split into them)
+    ref_label_names = reference_label_names([mc_ref_qc, mc_ref_direct])
 
     # IC scale
     mc_ref_qc.motifs = utils_motif.ic_scale(mc_ref_qc.motifs)
@@ -1563,9 +1691,9 @@ def run_tf_sequential(args):
     #     - Threshold: 0.7
     #     - If none, top 1 between 0.5 - 0.6
     # 
-    # **(3) Direct GAMMA: Top total contrib score**
+    # **(3) Direct GAMMA: Top average contrib score**
     # - (Otherwise)
-    # - Top k=1 total contrib score (= num_seqlets x avg_contrib)
+    # - Top k=1 average contrib score (BellmanFordArgs.gamma_col: avg_contrib_score)
 
     # #### (5-1) Removed
     # - Initial remove: Pos/neg inverted, truncated
@@ -1659,7 +1787,7 @@ def run_tf_sequential(args):
     mc_qc[ReferenceMatchCols.ref_name_col] = mc_qc.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -1689,6 +1817,7 @@ def run_tf_sequential(args):
     mc_qc.metadata[BellmanFordArgs.mbf_orient_col] = None
     mc_qc.metadata[BellmanFordArgs.mbf_align_col] = None
     mc_qc.metadata[BellmanFordArgs.mbf_action_col] = None
+    mc_qc.metadata[BellmanFordArgs.mbf_name_col] = None
     aligned_motifs = np.zeros((mc_qc.motifs.shape[0], mc_qc.motifs.shape[1] + 2 * (BellmanFordArgs.finger_length - 1), mc_qc.motifs.shape[2]))
 
     # Per TF
@@ -1752,6 +1881,7 @@ def run_tf_sequential(args):
 
     # #### (1,2,3) Direct motifs: ALPHA, BETA (non-ZNF), BETA (ZNF), GAMMA
     ## [Direct] Label motifs
+    tfs_b1h = set(mc_b1h[TFAnnotationCols.ref_tf_col])  # Direct BETA (ZNF): TFs with a B1H motif
     mc_metadata_updates = []
     for i, tf in enumerate(mc_qc[MetadataCols.tf_col].unique()):
         # Slice: MotifCompendium
@@ -1830,8 +1960,7 @@ def run_tf_sequential(args):
 
                 # Assign true monomer + hetero-multimer back to original mc_i
                 mc_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-                mc_i.metadata = mc_i.metadata.combine_first(mc_i_monomer.metadata.set_index(MetadataCols.unique_id_col))
-                mc_i.metadata.update(mc_i_monomer.metadata.set_index(MetadataCols.unique_id_col))
+                mc_i.metadata = replace_rows(mc_i.metadata, mc_i_monomer.metadata.set_index(MetadataCols.unique_id_col))
                 mc_i.metadata.reset_index(inplace=True)
 
             ## Direct: Type, name, readable name
@@ -1839,7 +1968,7 @@ def run_tf_sequential(args):
             mc_i[ReferenceMatchCols.direct_ref_name_col] = mc_i.metadata[
                 [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
             ].agg(
-                lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+                lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
                 axis=1
             )
 
@@ -1955,8 +2084,7 @@ def run_tf_sequential(args):
 
                 # Assign true monomer + hetero-multimer back to original mc_i
                 mc_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-                mc_i.metadata = mc_i.metadata.combine_first(mc_i_monomer.metadata.set_index(MetadataCols.unique_id_col))
-                mc_i.metadata.update(mc_i_monomer.metadata.set_index(MetadataCols.unique_id_col))
+                mc_i.metadata = replace_rows(mc_i.metadata, mc_i_monomer.metadata.set_index(MetadataCols.unique_id_col))
                 mc_i.metadata.reset_index(inplace=True)
 
             ## Direct: Type, name, readable name
@@ -1964,7 +2092,7 @@ def run_tf_sequential(args):
             mc_i[ReferenceMatchCols.direct_ref_name_col] = mc_i.metadata[
                 [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
             ].agg(
-                lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+                lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
                 axis=1
             )
 
@@ -2026,7 +2154,7 @@ def run_tf_sequential(args):
             mc_i = mc_i[mc_i[DirectTypeArgs.direct_type_col] != DirectTypeArgs.direct_types[1]]
         
         ## [Direct BETA: ZNF] Select by Modified Bellman-Ford
-        elif (len(mc_direct_alpha_i) == 0) and (mc_i[MetadataCols.znf_col] == 'znf').all() and (mc_i[BellmanFordArgs.mbf_score_col].notna()).any() and len(mc_i) > 0:
+        elif (len(mc_direct_alpha_i) == 0) and (mc_i[MetadataCols.znf_col] == 'znf').all() and (tf in tfs_b1h) and len(mc_i) > 0:  # TF with a B1H motif
             ## Check BETA: ZNF
             logging.info(f"  Direct Beta ref (ZNF)")
             check_beta_zf = True
@@ -2077,7 +2205,7 @@ def run_tf_sequential(args):
             # Continue with unannotated motifs
             mc_i = mc_i[~mc_i[MetadataCols.name_col].isin(mc_direct_beta_zf_i[MetadataCols.name_col])]
         
-        ## [Direct GAMMA] Top total contrib
+        ## [Direct GAMMA] Top average contrib (BellmanFordArgs.gamma_col)
         if not check_alpha and not check_beta_nzf and not check_beta_zf and len(mc_i) > 0:
             # Check GAMMA
             check_gamma = True
@@ -2091,7 +2219,7 @@ def run_tf_sequential(args):
 
             # If GAMMA exists (any non-annotated motifs)
             if len(mc_gamma_i) > 0:
-                # Sort by total contrib
+                # Sort by average contrib
                 mc_gamma_i.sort(
                     by=BellmanFordArgs.gamma_col,
                     ascending=False,
@@ -2130,22 +2258,23 @@ def run_tf_sequential(args):
         # Update original MotifCompendium metadata
         mc_metadata_updates.append(mc_i.metadata.set_index(MetadataCols.unique_id_col))
 
-    # Update: Metadata
-    mc_metadata_updates_df = pd.concat(mc_metadata_updates)
-    mc_metadata_updates_df = mc_metadata_updates_df[
-        ~mc_metadata_updates_df.index.duplicated(keep='last')
-    ]
-    mc_qc.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_qc.metadata = mc_qc.metadata.combine_first(mc_metadata_updates_df)
-    mc_qc.metadata.update(mc_metadata_updates_df)
-    mc_qc.metadata.reset_index(inplace=True)
-    del mc_metadata_updates_df, mc_metadata_updates
+    # Update: Metadata (none if the initial filters removed every motif: pd.concat([]) raises)
+    if mc_metadata_updates:
+        mc_metadata_updates_df = pd.concat(mc_metadata_updates)
+        mc_metadata_updates_df = mc_metadata_updates_df[
+            ~mc_metadata_updates_df.index.duplicated(keep='last')
+        ]
+        mc_qc.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+        mc_qc.metadata = replace_rows(mc_qc.metadata, mc_metadata_updates_df)
+        mc_qc.metadata.reset_index(inplace=True)
+        del mc_metadata_updates_df
+    del mc_metadata_updates
 
     # Concatenate all unique annotations
     mc_qc[ReferenceMatchCols.direct_ref_name_col] = mc_qc.metadata[
         [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -2161,12 +2290,12 @@ def run_tf_sequential(args):
 
     # Update metadata: Original MotifCompendium mc (up to mc_qc)
     mc.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc.metadata = mc.metadata.combine_first(mc_qc.metadata.set_index(MetadataCols.unique_id_col))
-    mc.metadata.update(mc_qc.metadata.set_index(MetadataCols.unique_id_col))
+    mc.metadata = replace_rows(mc.metadata, mc_qc.metadata.set_index(MetadataCols.unique_id_col))
     mc.metadata.reset_index(inplace=True)
 
 
     # Removed: mc = mc_qc + mc_removed = (mc_filtered + mc_removed) + mc_removed = mc_filtered + (mc_removed + mc_removed)
+    # (from mc, after mc_qc's write-back: removed motifs keep their flag_type and annotations)
     mc_removed = mc[mc[MetadataCols.name_col].isin(
         set(mc_qc[mc_qc[FilterArgs.filter_flag_col]][MetadataCols.name_col])
         | set(mc_removed[MetadataCols.name_col])
@@ -2509,8 +2638,8 @@ def run_tf_sequential(args):
 
     # Update
     mc_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_filtered.metadata.update(mc_direct.metadata.set_index(MetadataCols.unique_id_col))
-    mc_filtered.metadata.update(mc_nondirect.metadata.set_index(MetadataCols.unique_id_col))
+    mc_filtered.metadata = replace_rows(mc_filtered.metadata, mc_direct.metadata.set_index(MetadataCols.unique_id_col), sort_columns=False)
+    mc_filtered.metadata = replace_rows(mc_filtered.metadata, mc_nondirect.metadata.set_index(MetadataCols.unique_id_col), sort_columns=False)
     mc_filtered.metadata.reset_index(inplace=True)
 
 
@@ -2676,8 +2805,7 @@ def run_tf_sequential(args):
     # Apply updates: Metadata, Images
     mc_cluster_metadata_updates_df = pd.concat(mc_cluster_metadata_updates)
     mc_cluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_cluster.metadata = mc_cluster.metadata.combine_first(mc_cluster_metadata_updates_df)
-    mc_cluster.metadata.update(mc_cluster_metadata_updates_df)
+    mc_cluster.metadata = replace_rows(mc_cluster.metadata, mc_cluster_metadata_updates_df)
     mc_cluster.metadata.reset_index(inplace=True)
     del mc_cluster_metadata_updates_df, mc_cluster_metadata_updates
 
@@ -2769,7 +2897,7 @@ def run_tf_sequential(args):
     mc_cluster[ReferenceMatchCols.ref_name_col] = mc_cluster.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -2930,8 +3058,7 @@ def run_tf_sequential(args):
                 # Apply update: Metadata, Images
                 mc_cluster_direct_alpha_i_metadata_updates_df = pd.concat(mc_cluster_direct_alpha_i_metadata_updates)
                 mc_cluster_direct_alpha_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-                mc_cluster_direct_alpha_i.metadata = mc_cluster_direct_alpha_i.metadata.combine_first(mc_cluster_direct_alpha_i_metadata_updates_df)
-                mc_cluster_direct_alpha_i.metadata.update(mc_cluster_direct_alpha_i_metadata_updates_df)
+                mc_cluster_direct_alpha_i.metadata = replace_rows(mc_cluster_direct_alpha_i.metadata, mc_cluster_direct_alpha_i_metadata_updates_df)
                 mc_cluster_direct_alpha_i.metadata.reset_index(inplace=True)
                 del mc_cluster_direct_alpha_i_metadata_updates_df, mc_cluster_direct_alpha_i_metadata_updates
 
@@ -2955,7 +3082,7 @@ def run_tf_sequential(args):
                 mc_cluster_direct_alpha_i.metadata[f"{ReferenceMatchCols.direct_ref_readable_col}_name{submotif_i}"]
                     for submotif_i in range(1, MotifMatchArgs.max_submotifs)
                 ], axis=1
-            ).where(mask_subunit_df.iloc[:, 1:].fillna(False).astype(bool))
+            ).where(mask_subunit_df.iloc[:, 1:].fillna(False).astype(bool).to_numpy())  # By position (columns differ)
             
             mc_cluster_direct_alpha_i.metadata = mc_cluster_direct_alpha_i.metadata.assign(**{
                 MetadataCols.num_subunit_col:                    num_subunit,
@@ -3013,8 +3140,7 @@ def run_tf_sequential(args):
     if mc_cluster_direct_alpha_metadata_updates:  # None without direct alpha clusters (pd.concat([]) raises)
         mc_cluster_direct_alpha_metadata_updates_df = pd.concat(mc_cluster_direct_alpha_metadata_updates)
         mc_cluster_direct_alpha.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-        mc_cluster_direct_alpha.metadata = mc_cluster_direct_alpha.metadata.combine_first(mc_cluster_direct_alpha_metadata_updates_df)
-        mc_cluster_direct_alpha.metadata.update(mc_cluster_direct_alpha_metadata_updates_df)
+        mc_cluster_direct_alpha.metadata = replace_rows(mc_cluster_direct_alpha.metadata, mc_cluster_direct_alpha_metadata_updates_df)
         mc_cluster_direct_alpha.metadata.reset_index(inplace=True)
         del mc_cluster_direct_alpha_metadata_updates_df
     del mc_cluster_direct_alpha_metadata_updates
@@ -3032,7 +3158,7 @@ def run_tf_sequential(args):
     mc_cluster_direct_alpha[ReferenceMatchCols.direct_ref_name_col] = mc_cluster_direct_alpha.metadata.reindex(columns=  # absent without clusters
         [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ).agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -3171,8 +3297,7 @@ def run_tf_sequential(args):
                 # Apply update: Metadata, Images
                 mc_cluster_direct_beta_nzf_i_metadata_updates_df = pd.concat(mc_cluster_direct_beta_nzf_i_metadata_updates)
                 mc_cluster_direct_beta_nzf_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-                mc_cluster_direct_beta_nzf_i.metadata = mc_cluster_direct_beta_nzf_i.metadata.combine_first(mc_cluster_direct_beta_nzf_i_metadata_updates_df)
-                mc_cluster_direct_beta_nzf_i.metadata.update(mc_cluster_direct_beta_nzf_i_metadata_updates_df)
+                mc_cluster_direct_beta_nzf_i.metadata = replace_rows(mc_cluster_direct_beta_nzf_i.metadata, mc_cluster_direct_beta_nzf_i_metadata_updates_df)
                 mc_cluster_direct_beta_nzf_i.metadata.reset_index(inplace=True)
                 del mc_cluster_direct_beta_nzf_i_metadata_updates_df, mc_cluster_direct_beta_nzf_i_metadata_updates
 
@@ -3196,7 +3321,7 @@ def run_tf_sequential(args):
                 mc_cluster_direct_beta_nzf_i.metadata[f"{ReferenceMatchCols.direct_ref_readable_col}_name{submotif_i}"]
                     for submotif_i in range(1, MotifMatchArgs.max_submotifs)
                 ], axis=1
-            ).where(mask_subunit_df.iloc[:, 1:].fillna(False).astype(bool))
+            ).where(mask_subunit_df.iloc[:, 1:].fillna(False).astype(bool).to_numpy())  # By position (columns differ)
             
             mc_cluster_direct_beta_nzf_i.metadata = mc_cluster_direct_beta_nzf_i.metadata.assign(**{
                 MetadataCols.num_subunit_col:                    num_subunit,
@@ -3233,8 +3358,7 @@ def run_tf_sequential(args):
     if mc_cluster_direct_beta_nzf_metadata_updates:  # None without direct beta (non-ZNF) clusters (pd.concat([]) raises)
         mc_cluster_direct_beta_nzf_metadata_updates_df = pd.concat(mc_cluster_direct_beta_nzf_metadata_updates)
         mc_cluster_direct_beta_nzf.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-        mc_cluster_direct_beta_nzf.metadata = mc_cluster_direct_beta_nzf.metadata.combine_first(mc_cluster_direct_beta_nzf_metadata_updates_df)
-        mc_cluster_direct_beta_nzf.metadata.update(mc_cluster_direct_beta_nzf_metadata_updates_df)
+        mc_cluster_direct_beta_nzf.metadata = replace_rows(mc_cluster_direct_beta_nzf.metadata, mc_cluster_direct_beta_nzf_metadata_updates_df)
         mc_cluster_direct_beta_nzf.metadata.reset_index(inplace=True)
         del mc_cluster_direct_beta_nzf_metadata_updates_df
     del mc_cluster_direct_beta_nzf_metadata_updates
@@ -3251,7 +3375,7 @@ def run_tf_sequential(args):
     mc_cluster_direct_beta_nzf[ReferenceMatchCols.direct_ref_name_col] = mc_cluster_direct_beta_nzf.metadata.reindex(columns=  # absent without clusters
         [f'{ReferenceMatchCols.direct_ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ).agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -3287,6 +3411,7 @@ def run_tf_sequential(args):
         mc_cluster_direct_beta_zf.motifs.shape[2]
     ))
 
+    mbf_best_scores = {}  # Per cluster: the best B1H motif's score (a TF's B1H motifs are each aligned)
     for i, row_b1h in mc_b1h_select.metadata.iterrows():
         tf_i = row_b1h[TFAnnotationCols.ref_tf_col]
         logging.info(f"Processing: {tf_i}")
@@ -3329,8 +3454,11 @@ def run_tf_sequential(args):
                     ((0, aligned_motifs.shape[1] - cwm_ij.shape[0]), (0, 0)),
                     mode='constant')
 
-                # Record, in original MotifCompendium
+                # Record, in original MotifCompendium: the best B1H motif only
                 org_idx = (mc_cluster_direct_beta_zf.metadata[MetadataCols.name_col] == name_cwm).idxmax()
+                if org_idx in mbf_best_scores and not mbf_score > mbf_best_scores[org_idx]:
+                    continue
+                mbf_best_scores[org_idx] = mbf_score
                 mc_cluster_direct_beta_zf.metadata.loc[org_idx, BellmanFordArgs.mbf_score_col] = mbf_score
                 mc_cluster_direct_beta_zf.metadata.loc[org_idx, BellmanFordArgs.mbf_sim_col] = sim_score
                 mc_cluster_direct_beta_zf.metadata.loc[org_idx, BellmanFordArgs.mbf_align_col] = "\n".join("".join(str(mbf_align_pos)) for mbf_align_pos in [mbf_align_b1h, mbf_align_cwm])
@@ -3375,11 +3503,10 @@ def run_tf_sequential(args):
         # DirectTypeArgs.direct_type_col:                  Can be X, U, removed
         DirectTypeArgs.tf_direct_col:                      None,
         DirectTypeArgs.family_direct_col:                  None,
-        MetadataCols.num_subunit_col:                    1,
+        # num_subunit, composite: by the centroid's reference match (above)
         MetadataCols.num_subunit_direct_col:             1,
-        MetadataCols.composite_col:                      False,
-        LabelCols.direct_label_core_col:              mc_cluster_nondirect[MetadataCols.tf_col],
-        LabelCols.direct_label_core_readable_col:     mc_cluster_nondirect[TFAnnotationCols.family_col],
+        LabelCols.direct_label_core_col:              None,  # Not direct: no direct label (not the TF's)
+        LabelCols.direct_label_core_readable_col:     None,
     }).copy()
 
     ## Indirect
@@ -3425,7 +3552,7 @@ def run_tf_sequential(args):
         
         # Boolean conditions    
         mask_composite = mc_cluster_direct_i[MetadataCols.composite_col]
-        mask_has_composite = mc_cluster_direct_i[LabelCols.label_flank_col].notna()
+        mask_has_composite = mc_cluster_direct_i[LabelCols.label_flank_col].fillna("").astype(str) != ""
         if direct_type_key in [DirectTypeArgs.direct_alpha_key, DirectTypeArgs.direct_beta_nzf_key]:  # Alpha, Beta non-ZNF:
             score_col = (mc_cluster_direct_i[ref_score_cols].fillna(0).max(axis=1) * 100).astype(int).astype(str)
         elif direct_type_key == DirectTypeArgs.direct_beta_zf_key:  # Beta ZNF:
@@ -3476,8 +3603,7 @@ def run_tf_sequential(args):
         # Direct: Type
         mc_cluster_direct_i = mc_cluster_direct_is[direct_type_key]
         # Metadata
-        mc_cluster_direct.metadata = mc_cluster_direct.metadata.combine_first(mc_cluster_direct_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_cluster_direct.metadata.update(mc_cluster_direct_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_cluster_direct.metadata = replace_rows(mc_cluster_direct.metadata, mc_cluster_direct_i.metadata.set_index(MetadataCols.unique_id_col))
         # Images
         new_image_cols = [image_col for image_col in mc_cluster_direct_i.images() if image_col not in mc_cluster_direct_images_existing]
         mc_cluster_direct_i_new_images = pd.DataFrame({
@@ -3538,7 +3664,7 @@ def run_tf_sequential(args):
 
     mask_indirect = mc_cluster_nondirect_filtered[LabelCols.label_core_col].notna()
     mask_composite = mc_cluster_nondirect_filtered[MetadataCols.composite_col]
-    mask_has_composite = mc_cluster_nondirect_filtered[LabelCols.label_flank_col].notna()
+    mask_has_composite = mc_cluster_nondirect_filtered[LabelCols.label_flank_col].fillna("").astype(str) != ""
 
     ## Assign readable label
     # Indirect
@@ -3546,7 +3672,7 @@ def run_tf_sequential(args):
         np.where(
             mask_indirect,
             mc_cluster_nondirect_filtered[LabelCols.label_core_col],
-            ""
+            MetadataCols.name_unknown
         )
         + np.where(
             mask_indirect & mask_composite & mask_has_composite,
@@ -3597,8 +3723,7 @@ def run_tf_sequential(args):
     # Build updates: Metadata, Images
     for mc_cluster_filtered_i in mc_cluster_filtereds:
         # Metadata
-        mc_cluster_filtered.metadata = mc_cluster_filtered.metadata.combine_first(mc_cluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_cluster_filtered.metadata.update(mc_cluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_cluster_filtered.metadata = replace_rows(mc_cluster_filtered.metadata, mc_cluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
         # Images
         new_image_cols = [image_col for image_col in mc_cluster_filtered_i.images() if image_col not in mc_cluster_filtered_images_existing]
         mc_cluster_filtered_i_new_images = pd.DataFrame({
@@ -3629,29 +3754,23 @@ def run_tf_sequential(args):
     for i, row in mc_cluster_filtered.metadata.iterrows():
         # MotifCompendium: Subset
         mc_cluster_filtered_i = mc_cluster_filtered[[i]]
-        label_core_i = row[LabelCols.label_core_col].split("-") if pd.notna(row[LabelCols.label_core_col]) else []
-        direct_label_core_i = row[LabelCols.direct_label_core_col].split("-") if pd.notna(row[LabelCols.direct_label_core_col]) else []
-        label_flank_i = row[LabelCols.label_flank_col].split("-") if pd.notna(row[LabelCols.label_flank_col]) else []
+        # Label names: split into the references' TF / family names (NKX3-1 whole; JUN-FOS: JUN, FOS)
+        label_core_i = split_label(row[LabelCols.label_core_col], ref_label_names)
+        label_core_readable_i = split_label(row[LabelCols.label_core_readable_col], ref_label_names)
+        direct_label_core_i = split_label(row[LabelCols.direct_label_core_col], ref_label_names)
+        direct_label_core_readable_i = split_label(row[LabelCols.direct_label_core_readable_col], ref_label_names)
+        label_flank_i = split_label(row[LabelCols.label_flank_col], ref_label_names)
         composite_i = row[MetadataCols.composite_col]
         max_submotifs_i = 2 if composite_i else 1
         direct_type_i = row[DirectTypeArgs.direct_type_col]
 
         ## [General] Reference annotations
-        # Reference: Subset
+        # Reference: Subset (by the label's TFs / families; else by its readable families)
         if direct_label_core_i:
-            mc_ref_core_i = mc_ref_direct[
-                (mc_ref_direct[TFAnnotationCols.ref_tf_col].isin(direct_label_core_i)) |
-                (mc_ref_direct[TFAnnotationCols.ref_family_col].isin(direct_label_core_i))
-            ]
+            mc_ref_core_i = select_label_references(mc_ref_direct, direct_label_core_i, direct_label_core_readable_i)
         else:
-            mc_ref_core_i = mc_ref_qc[
-                (mc_ref_qc[TFAnnotationCols.ref_tf_col].isin(label_core_i)) |
-                (mc_ref_qc[TFAnnotationCols.ref_family_col].isin(label_core_i))
-            ]
-        mc_ref_composite_i = mc_ref_qc[
-            (mc_ref_qc[TFAnnotationCols.ref_tf_col].isin(label_flank_i)) |
-            (mc_ref_qc[TFAnnotationCols.ref_family_col].isin(label_flank_i))
-        ]
+            mc_ref_core_i = select_label_references(mc_ref_qc, label_core_i, label_core_readable_i)
+        mc_ref_composite_i = select_label_references(mc_ref_qc, label_flank_i)
 
         # Annotate with name references
         if len(mc_ref_core_i) > 0:
@@ -3684,8 +3803,7 @@ def run_tf_sequential(args):
     # Apply updates: Metadata, Images
     mc_cluster_filtered_metadata_updates_df = pd.concat(mc_cluster_filtered_metadata_updates)
     mc_cluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_cluster_filtered.metadata = mc_cluster_filtered.metadata.combine_first(mc_cluster_filtered_metadata_updates_df)
-    mc_cluster_filtered.metadata.update(mc_cluster_filtered_metadata_updates_df)
+    mc_cluster_filtered.metadata = replace_rows(mc_cluster_filtered.metadata, mc_cluster_filtered_metadata_updates_df)
     mc_cluster_filtered.metadata.reset_index(inplace=True)
     del mc_cluster_filtered_metadata_updates_df, mc_cluster_filtered_metadata_updates
 
@@ -3955,8 +4073,7 @@ def run_tf_sequential(args):
     # Apply updates: Metadata, Images
     mc_contribcluster_metadata_updates_df = pd.concat(mc_contribcluster_metadata_updates)
     mc_contribcluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_contribcluster.metadata = mc_contribcluster.metadata.combine_first(mc_contribcluster_metadata_updates_df)
-    mc_contribcluster.metadata.update(mc_contribcluster_metadata_updates_df)
+    mc_contribcluster.metadata = replace_rows(mc_contribcluster.metadata, mc_contribcluster_metadata_updates_df)
     mc_contribcluster.metadata.reset_index(inplace=True)
     del mc_contribcluster_metadata_updates_df, mc_contribcluster_metadata_updates
 
@@ -4051,7 +4168,7 @@ def run_tf_sequential(args):
     mc_contribcluster[ReferenceMatchCols.ref_name_col] = mc_contribcluster.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -4084,17 +4201,15 @@ def run_tf_sequential(args):
     )
 
 
+    # Direct contribclusters are not removed: their flag is cleared, so that every split by the flag (here, and the
+    # exported filtered / removed compendia) is the same
+    mask_direct_contribcluster = mc_contribcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
+    mc_contribcluster.metadata.loc[mask_direct_contribcluster.to_numpy(), FilterArgs.filter_flag_col] = False
+    clear_flag_type(mc_contribcluster, FilterArgs.filter_flag_col, FilterArgs.filter_flag_type_col)
+
     # Remove flagged clusters
-    mc_contribcluster_removed = mc_contribcluster[
-        (mc_contribcluster[FilterArgs.filter_flag_col]) & (
-            ~mc_contribcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
-        )
-    ]
-    mc_contribcluster_filtered = mc_contribcluster[
-        ~((mc_contribcluster[FilterArgs.filter_flag_col]) & (
-            ~mc_contribcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
-        ))
-    ]
+    mc_contribcluster_removed = mc_contribcluster[mc_contribcluster[FilterArgs.filter_flag_col]]
+    mc_contribcluster_filtered = mc_contribcluster[~mc_contribcluster[FilterArgs.filter_flag_col]]
 
 
     ## Cluster: For sorting only
@@ -4529,29 +4644,23 @@ def run_tf_sequential(args):
     for i, row in mc_contribcluster_filtered.metadata.iterrows():
         # MotifCompendium: Subset
         mc_contribcluster_filtered_i = mc_contribcluster_filtered[[i]]
-        label_core_i = row[LabelCols.label_core_col].split("-") if pd.notna(row[LabelCols.label_core_col]) else []
-        direct_label_core_i = row[LabelCols.direct_label_core_col].split("-") if pd.notna(row[LabelCols.direct_label_core_col]) else []
-        label_flank_i = row[LabelCols.label_flank_col].split("-") if pd.notna(row[LabelCols.label_flank_col]) else []
+        # Label names: split into the references' TF / family names (NKX3-1 whole; JUN-FOS: JUN, FOS)
+        label_core_i = split_label(row[LabelCols.label_core_col], ref_label_names)
+        label_core_readable_i = split_label(row[LabelCols.label_core_readable_col], ref_label_names)
+        direct_label_core_i = split_label(row[LabelCols.direct_label_core_col], ref_label_names)
+        direct_label_core_readable_i = split_label(row[LabelCols.direct_label_core_readable_col], ref_label_names)
+        label_flank_i = split_label(row[LabelCols.label_flank_col], ref_label_names)
         composite_i = row[MetadataCols.composite_col]
         max_submotifs_i = 2 if composite_i else 1
         direct_type_i = row[DirectTypeArgs.direct_type_col]
 
         ## [General] Reference annotations
-        # Reference: Subset
+        # Reference: Subset (by the label's TFs / families; else by its readable families)
         if direct_label_core_i:
-            mc_ref_core_i = mc_ref_direct[
-                (mc_ref_direct[TFAnnotationCols.ref_tf_col].isin(direct_label_core_i)) |
-                (mc_ref_direct[TFAnnotationCols.ref_family_col].isin(direct_label_core_i))
-            ]
+            mc_ref_core_i = select_label_references(mc_ref_direct, direct_label_core_i, direct_label_core_readable_i)
         else:
-            mc_ref_core_i = mc_ref_qc[
-                (mc_ref_qc[TFAnnotationCols.ref_tf_col].isin(label_core_i)) |
-                (mc_ref_qc[TFAnnotationCols.ref_family_col].isin(label_core_i))
-            ]
-        mc_ref_composite_i = mc_ref_qc[
-            (mc_ref_qc[TFAnnotationCols.ref_tf_col].isin(label_flank_i)) |
-            (mc_ref_qc[TFAnnotationCols.ref_family_col].isin(label_flank_i))
-        ]
+            mc_ref_core_i = select_label_references(mc_ref_qc, label_core_i, label_core_readable_i)
+        mc_ref_composite_i = select_label_references(mc_ref_qc, label_flank_i)
 
         # Annotate with name references
         if len(mc_ref_core_i) > 0:
@@ -4584,8 +4693,7 @@ def run_tf_sequential(args):
     # Apply updates: Metadata, Images
     mc_contribcluster_filtered_metadata_updates_df = pd.concat(mc_contribcluster_filtered_metadata_updates)
     mc_contribcluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_contribcluster_filtered.metadata = mc_contribcluster_filtered.metadata.combine_first(mc_contribcluster_filtered_metadata_updates_df)
-    mc_contribcluster_filtered.metadata.update(mc_contribcluster_filtered_metadata_updates_df)
+    mc_contribcluster_filtered.metadata = replace_rows(mc_contribcluster_filtered.metadata, mc_contribcluster_filtered_metadata_updates_df)
     mc_contribcluster_filtered.metadata.reset_index(inplace=True)
     del mc_contribcluster_filtered_metadata_updates, mc_contribcluster_filtered_metadata_updates_df
 
@@ -4610,8 +4718,7 @@ def run_tf_sequential(args):
     # Build updates: Metadata, Images
     for mc_contribcluster_i in mc_contribclusters:
         # Metadata
-        mc_contribcluster.metadata = mc_contribcluster.metadata.combine_first(mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_contribcluster.metadata.update(mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_contribcluster.metadata = replace_rows(mc_contribcluster.metadata, mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col))
 
         # Images
         new_image_cols = [image_col for image_col in mc_contribcluster_i.images() if image_col not in mc_contribcluster_images_existing]
@@ -4678,7 +4785,8 @@ def run_tf_sequential(args):
 
 
     ## Rename: {readable_name}_{counter}
-    mc_contribcluster.metadata[MetadataCols.counter_col] = mc_contribcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    mc_contribcluster.metadata[MetadataCols.counter_col] = mc_contribcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
+    mc_contribcluster.metadata[MetadataCols.counter_col] = mc_contribcluster.metadata[MetadataCols.counter_col].fillna(0).astype(int)
     mc_contribcluster.metadata[MetadataCols.name_new_col] = mc_contribcluster.metadata[MetadataCols.prename_col] + "_" + mc_contribcluster.metadata[MetadataCols.counter_col].astype(str)
     mc_contribcluster.metadata[MetadataCols.name_col] = mc_contribcluster.metadata[MetadataCols.name_new_col]
     mc_contribcluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -4702,8 +4810,7 @@ def run_tf_sequential(args):
     # Build updates: Metadata, Images
     for mc_cluster_i in mc_clusters:
         # Metadata
-        mc_cluster.metadata = mc_cluster.metadata.combine_first(mc_cluster_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_cluster.metadata.update(mc_cluster_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_cluster.metadata = replace_rows(mc_cluster.metadata, mc_cluster_i.metadata.set_index(MetadataCols.unique_id_col))
 
         # Images
         new_image_cols = [image_col for image_col in mc_cluster_i.images() if image_col not in mc_cluster_images_existing]
@@ -4780,8 +4887,7 @@ def run_tf_sequential(args):
     # Update original MotifCompendium metadata
     mc.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
     for mc_i in mcs:
-        mc.metadata = mc.metadata.combine_first(mc_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc.metadata.update(mc_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc.metadata = replace_rows(mc.metadata, mc_i.metadata.set_index(MetadataCols.unique_id_col))
     mc.metadata.reset_index(inplace=True)
 
     # Delete all images: To save memory
@@ -5412,13 +5518,37 @@ def update_constituents(args, mc_contribcluster_combined, contribcluster2modelcl
         if 'head' not in mc_profile_i.columns():
             mc_profile_i['head'] = 'profile'
 
+    # Check: the combine's contribclusters are these heads' (by MCID, a position: a head rerun after the combine has others)
+    combined_metadata = mc_contribcluster_combined.metadata.set_index(MetadataCols.unique_id_col)
+    head_names = pd.concat([
+        mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col)[MetadataCols.name_col]
+        for mc_contribcluster_i in [mc_contribcluster_counts, mc_contribcluster_profile]
+    ])
+    mask_missing = ~combined_metadata.index.isin(head_names.index)
+    mask_shared = ~mask_missing
+    mask_renamed = combined_metadata.loc[mask_shared, MetadataCols.name_col].to_numpy() != head_names.loc[combined_metadata.index[mask_shared]].to_numpy()
+    if mask_missing.any() or mask_renamed.any():
+        examples = list(combined_metadata.index[mask_missing][:3]) + [
+            f"{mcid}: {name} (combine) vs. {head_names[mcid]} (head)"
+            for mcid, name in combined_metadata.loc[mask_shared, MetadataCols.name_col][mask_renamed][:3].items()
+        ]
+        raise ValueError(
+            f"The combine's contribclusters ({os.path.join(args.output_dir, 'mc')}) are not the heads' ({args.counts_dir}, "
+            f"{args.profile_dir}): {mask_missing.sum()} MCIDs missing, {mask_renamed.sum()} with another name, e.g. "
+            f"{'; '.join(map(str, examples))}. Rerun the combine stage."
+        )
+
     # Update Contribclusters
     for mc_contribcluster_i in [mc_contribcluster_counts, mc_contribcluster_profile]:
         for metadata_col in mc_contribcluster_combined.columns():
             if metadata_col not in mc_contribcluster_i.columns():
                 mc_contribcluster_i.metadata[metadata_col] = None
         mc_contribcluster_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-        mc_contribcluster_i.metadata.update(mc_contribcluster_combined.metadata.set_index(MetadataCols.unique_id_col))
+        mc_contribcluster_i.metadata = replace_rows(
+            mc_contribcluster_i.metadata,
+            combined_metadata[combined_metadata.index.isin(mc_contribcluster_i.metadata.index)],
+            sort_columns=False,
+        )
         mc_contribcluster_i.metadata.reset_index(inplace=True)
 
     ## Map: Contribcluster to Atlas-cluster: Name, Simple name
@@ -5522,6 +5652,7 @@ def run_tf_combine(args):
     )
     logging.info(f'Run started: {time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())}')
     logging.info(f"Writing run log to: {log_path}")
+    require_tf_annotation_args(args)
 
     # Set compute options
     if args.verbose:
@@ -5683,9 +5814,15 @@ def run_tf_combine(args):
             safe=args.safe,
         )
 
+    # TF: Annotate (every reference, as in the per-head stages)
+    annotate_references([mc_ref_qc, mc_ref_invitro, mc_ref_direct], load_tfclass(args.tf_class), pd.read_csv(args.human_tf))
+
     # Remove multimers
     mc_ref_qc = mc_ref_qc[~mc_ref_qc[MetadataCols.name_col].str.contains('::')]
     mc_ref_direct = mc_ref_direct[~mc_ref_direct[MetadataCols.name_col].str.contains('::')]
+
+    # Label names: the references' TFs and families (labels are split into them)
+    ref_label_names = reference_label_names([mc_ref_qc, mc_ref_direct])
 
     # IC scale
     mc_ref_qc.motifs = utils_motif.ic_scale(mc_ref_qc.motifs)
@@ -5815,6 +5952,15 @@ def run_tf_combine(args):
         compute_quality_stats=False,
         logo_plotting_kws={"ic_scale": False, "trim": False},
     )
+
+    # Number of hits: NaN, not 0, for a modelcluster none of whose contribclusters has its hits counted (a head without
+    # FiNeMo paths): the sum with min_count=1
+    if MetadataCols.num_hits_col in mc_tfatlas.columns():
+        has_hits = mc_contribcluster_combined[MetadataCols.num_hits_col].notna().groupby(
+            mc_contribcluster_combined[modelcluster_cluster_col].to_numpy()).any()
+        mask_no_hits = ~mc_tfatlas[ClusterArgs.source_cluster_col].map(has_hits).fillna(False).astype(bool).to_numpy()
+        if mask_no_hits.any():
+            mc_tfatlas.metadata.loc[mask_no_hits, MetadataCols.num_hits_col] = np.nan
 
     # Weighted aggregations
     weighted_aggregations_modelcluster = []
@@ -5947,8 +6093,7 @@ def run_tf_combine(args):
     # Apply updates: Metadata, Images
     mc_tfatlas_metadata_updates_df = pd.concat(mc_tfatlas_metadata_updates)
     mc_tfatlas.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_tfatlas.metadata = mc_tfatlas.metadata.combine_first(mc_tfatlas_metadata_updates_df)
-    mc_tfatlas.metadata.update(mc_tfatlas_metadata_updates_df)
+    mc_tfatlas.metadata = replace_rows(mc_tfatlas.metadata, mc_tfatlas_metadata_updates_df)
     mc_tfatlas.metadata.reset_index(inplace=True)
     del mc_tfatlas_metadata_updates, mc_tfatlas_metadata_updates_df
 
@@ -6045,7 +6190,7 @@ def run_tf_combine(args):
     mc_tfatlas[ReferenceMatchCols.ref_name_col] = mc_tfatlas.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
@@ -6069,13 +6214,15 @@ def run_tf_combine(args):
         filter_flag_type_col=FilterArgs.filter_flag_type_col,
     )
 
+    # Direct modelclusters are not removed: their flag is cleared, so that every split by the flag (here, and the
+    # exported filtered / removed compendia) is the same
+    mask_direct_modelcluster = mc_tfatlas[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
+    mc_tfatlas.metadata.loc[mask_direct_modelcluster.to_numpy(), FilterArgs.filter_flag_col] = False
+    clear_flag_type(mc_tfatlas, FilterArgs.filter_flag_col, FilterArgs.filter_flag_type_col)
+
     # Remove flagged clusters
-    mc_tfatlas_removed = mc_tfatlas[
-        (mc_tfatlas[FilterArgs.filter_flag_col]) & (~mc_tfatlas[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False))
-    ]
-    mc_tfatlas_filtered = mc_tfatlas[~(
-        (mc_tfatlas[FilterArgs.filter_flag_col]) & (~mc_tfatlas[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False))
-    )]
+    mc_tfatlas_removed = mc_tfatlas[mc_tfatlas[FilterArgs.filter_flag_col]]
+    mc_tfatlas_filtered = mc_tfatlas[~mc_tfatlas[FilterArgs.filter_flag_col]]
 
 
     # #### Clustering (for sorting only)
@@ -6499,29 +6646,23 @@ def run_tf_combine(args):
     for i, row in mc_tfatlas_filtered.metadata.iterrows():
         # MotifCompendium: Subset
         mc_tfatlas_filtered_i = mc_tfatlas_filtered[[i]]
-        label_core_i = row[LabelCols.label_core_col].split("-") if pd.notna(row[LabelCols.label_core_col]) else []
-        direct_label_core_i = row[LabelCols.direct_label_core_col].split("-") if pd.notna(row[LabelCols.direct_label_core_col]) else []
-        label_flank_i = row[LabelCols.label_flank_col].split("-") if pd.notna(row[LabelCols.label_flank_col]) else []
+        # Label names: split into the references' TF / family names (NKX3-1 whole; JUN-FOS: JUN, FOS)
+        label_core_i = split_label(row[LabelCols.label_core_col], ref_label_names)
+        label_core_readable_i = split_label(row[LabelCols.label_core_readable_col], ref_label_names)
+        direct_label_core_i = split_label(row[LabelCols.direct_label_core_col], ref_label_names)
+        direct_label_core_readable_i = split_label(row[LabelCols.direct_label_core_readable_col], ref_label_names)
+        label_flank_i = split_label(row[LabelCols.label_flank_col], ref_label_names)
         composite_i = row[MetadataCols.composite_col]
         max_submotifs_i = 2 if composite_i else 1
         direct_type_i = row[DirectTypeArgs.direct_type_col]
 
         ## [General] Reference annotations
-        # Reference: Subset
+        # Reference: Subset (by the label's TFs / families; else by its readable families)
         if direct_label_core_i:
-            mc_ref_core_i = mc_ref_direct[
-                (mc_ref_direct[TFAnnotationCols.ref_tf_col].isin(direct_label_core_i)) |
-                (mc_ref_direct[TFAnnotationCols.ref_family_col].isin(direct_label_core_i))
-            ]
+            mc_ref_core_i = select_label_references(mc_ref_direct, direct_label_core_i, direct_label_core_readable_i)
         else:
-            mc_ref_core_i = mc_ref_qc[
-                (mc_ref_qc[TFAnnotationCols.ref_tf_col].isin(label_core_i)) |
-                (mc_ref_qc[TFAnnotationCols.ref_family_col].isin(label_core_i))
-            ]
-        mc_ref_composite_i = mc_ref_qc[
-            (mc_ref_qc[TFAnnotationCols.ref_tf_col].isin(label_flank_i)) |
-            (mc_ref_qc[TFAnnotationCols.ref_family_col].isin(label_flank_i))
-        ]
+            mc_ref_core_i = select_label_references(mc_ref_qc, label_core_i, label_core_readable_i)
+        mc_ref_composite_i = select_label_references(mc_ref_qc, label_flank_i)
 
         # Annotate with name references
         if len(mc_ref_core_i) > 0:
@@ -6554,8 +6695,7 @@ def run_tf_combine(args):
     # Apply updates: Metadata, Images
     mc_tfatlas_filtered_metadata_updates_df = pd.concat(mc_tfatlas_filtered_metadata_updates)
     mc_tfatlas_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_tfatlas_filtered.metadata = mc_tfatlas_filtered.metadata.combine_first(mc_tfatlas_filtered_metadata_updates_df)
-    mc_tfatlas_filtered.metadata.update(mc_tfatlas_filtered_metadata_updates_df)
+    mc_tfatlas_filtered.metadata = replace_rows(mc_tfatlas_filtered.metadata, mc_tfatlas_filtered_metadata_updates_df)
     mc_tfatlas_filtered.metadata.reset_index(inplace=True)
     del mc_tfatlas_filtered_metadata_updates, mc_tfatlas_filtered_metadata_updates_df
 
@@ -6581,8 +6721,7 @@ def run_tf_combine(args):
     # Build updates: Metadata, Images
     for mc_tfatlas_i in mc_tfatlases:
         # Metadata
-        mc_tfatlas.metadata = mc_tfatlas.metadata.combine_first(mc_tfatlas_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_tfatlas.metadata.update(mc_tfatlas_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_tfatlas.metadata = replace_rows(mc_tfatlas.metadata, mc_tfatlas_i.metadata.set_index(MetadataCols.unique_id_col))
         # Images
         new_image_cols = [image_col for image_col in mc_tfatlas_i.images() if image_col not in mc_tfatlas_images_existing]
         mc_tfatlas_i_new_images = pd.DataFrame({
@@ -6621,7 +6760,8 @@ def run_tf_combine(args):
     )
 
     ## Rename: {readable_name}_{counter}
-    mc_tfatlas.metadata[MetadataCols.counter_col] = mc_tfatlas.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    mc_tfatlas.metadata[MetadataCols.counter_col] = mc_tfatlas.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
+    mc_tfatlas.metadata[MetadataCols.counter_col] = mc_tfatlas.metadata[MetadataCols.counter_col].fillna(0).astype(int)
     mc_tfatlas.metadata[MetadataCols.name_new_col] = mc_tfatlas.metadata[MetadataCols.prename_col] + "_" + mc_tfatlas.metadata[MetadataCols.counter_col].astype(str)
     mc_tfatlas.metadata[MetadataCols.name_col] = mc_tfatlas.metadata[MetadataCols.name_new_col]
     mc_tfatlas.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -6978,6 +7118,8 @@ if __name__ == "__main__":
         logging.info("BPNet pipeline: the update of the levels below the modelclusters only (--update-constituents only).")
         run_tf_constituents(stage_args(args, output_dir=DIRS["combine"], counts_dir=DIRS["counts"], profile_dir=DIRS["profile"]))
         sys.exit(0)
+    if selected:
+        require_tf_annotation_args(args)  # Before the first stage, not only at the combine
 
     logging.info("BPNet pipeline: run started.")
     logging.info(f"Output root: {args.output_dir}")
