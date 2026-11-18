@@ -1547,7 +1547,8 @@ def run_tf_sequential(args):
     #     - Non-ZNFs: Matched with annotated paralog's *in vivo* or *in vitro* PFM (non-ZNFs)
     #     - ZNFs: Matched with ZNF B1H via Modified Bellman-Ford
     # - (3) **Direct GAMMA**: Top average contrib score
-    #     - (For TFs without/no match with Direct ALPHA, BETA)
+    #     - (For TFs without Direct ALPHA or BETA references: none of their own, no paralog's (non-ZNF), no B1H motif
+    #       (ZNF); a TF with references gets none, also when none of its motifs matched them)
     #     - Top k=1 average contrib score (BellmanFordArgs.gamma_col: avg_contrib_score)
     # - (4) **Indirect**: Others
     #     - Remaining motifs, annotated by human-readable
@@ -1858,6 +1859,9 @@ def run_tf_sequential(args):
         mc_ref_alpha_i = mc_ref_direct[mc_ref_direct[TFAnnotationCols.ref_tf_col] == tf]
         mc_ref_beta_nzf_i = mc_ref_qc[mc_ref_qc[TFAnnotationCols.ref_family_col] == tf_family]
         mc_ref_beta_zf_i = mc_ref_qc[mc_ref_qc[TFAnnotationCols.ref_family_col] != tf_family]
+        # Direct ALPHA or BETA references (Gamma only without): its own; a paralog's (non-ZNF); a B1H motif (ZNF)
+        tf_is_znf = bool((mc_i[MetadataCols.znf_col] == 'znf').all())
+        has_direct_refs = len(mc_ref_alpha_i) > 0 or ((tf in tfs_b1h) if tf_is_znf else (len(mc_ref_beta_nzf_i) > 0))
         
         # Check history
         check_alpha = False
@@ -2168,8 +2172,8 @@ def run_tf_sequential(args):
             # Continue with unannotated motifs
             mc_i = mc_i[~mc_i[MetadataCols.name_col].isin(mc_direct_beta_zf_i[MetadataCols.name_col])]
         
-        ## [Direct GAMMA] Top average contrib (BellmanFordArgs.gamma_col)
-        if not check_alpha and not check_beta_nzf and not check_beta_zf and len(mc_i) > 0:
+        ## [Direct GAMMA] Top average contrib (BellmanFordArgs.gamma_col): only a TF without Direct ALPHA or BETA references
+        if not has_direct_refs and len(mc_i) > 0:
             # Check GAMMA
             check_gamma = True
             
