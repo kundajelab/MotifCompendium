@@ -120,8 +120,9 @@ def setup_parser():
                         help="(Optional) Filtered MotifCompendium object (.mc) from the prior QC-pass run.")
     parser.add_argument("--mc-qc-pass-lowq", type=str, default=None,
                         help="(Optional) Low-quality MotifCompendium object (.mc) from the prior QC-pass run.")
-    parser.add_argument("--metadata-edited", type=str, required=True,
-                        help="Manually edited filtered-metadata CSV.")
+    parser.add_argument("--metadata-edited", type=str, default=None,
+                        help="(Optional) Manually edited filtered-metadata CSV: this run's C4 metadata, curated (its rows "
+                             "are matched by MCID, num_seqlets and motif_string; a sheet of another run is refused).")
     parser.add_argument("--hg38-fasta", type=str, default=None,
                         help="Not used: the hits are annotated by pipeline_encode_hits.py (accepted for existing launchers).")
     parser.add_argument("--gencode-gtf", type=str, default=None,
@@ -274,133 +275,135 @@ def assign_direct_composite(
     else:
         ic_scale = False
 
-    # Initial: L2 normalize motifs (comparable scales)
-    my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
-    my_motifs = np.divide(my_motifs, my_motifs_norm, where=my_motifs_norm!=0)
+    # Restored in the finally below, also when a step raises
+    try:
+        # Initial: L2 normalize motifs (comparable scales)
+        my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2), keepdims=True)
+        my_motifs = np.divide(my_motifs, my_motifs_norm, where=my_motifs_norm!=0)
     
-    direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2), keepdims=True)
-    direct_reference_motifs = np.divide(direct_reference_motifs, direct_reference_motifs_norm,
-              where=direct_reference_motifs_norm!=0)
+        direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2), keepdims=True)
+        direct_reference_motifs = np.divide(direct_reference_motifs, direct_reference_motifs_norm,
+                  where=direct_reference_motifs_norm!=0)
     
-    indirect_reference_motifs_norm = np.linalg.norm(indirect_reference_motifs, axis=(1, 2), keepdims=True)
-    indirect_reference_motifs = np.divide(indirect_reference_motifs, indirect_reference_motifs_norm,
-              where=indirect_reference_motifs_norm!=0)
+        indirect_reference_motifs_norm = np.linalg.norm(indirect_reference_motifs, axis=(1, 2), keepdims=True)
+        indirect_reference_motifs = np.divide(indirect_reference_motifs, indirect_reference_motifs_norm,
+                  where=indirect_reference_motifs_norm!=0)
 
-    # Combine direct + indirect reference
-    reference_motifs = np.concatenate(
-        [direct_reference_motifs, indirect_reference_motifs], axis=0
-    )  # (M_1 + M_2, L, 4)
-    reference_motifs_raw = np.concatenate(
-        [direct_reference_motifs_raw, indirect_reference_motifs_raw], axis=0
-    )  # (M_1 + M_2, L, 4)
-    reference_metadata_name_list = (
-        direct_reference_mc.metadata[MetadataCols.name_col].tolist() + indirect_reference_mc.metadata[MetadataCols.name_col].tolist()
-    )
+        # Combine direct + indirect reference
+        reference_motifs = np.concatenate(
+            [direct_reference_motifs, indirect_reference_motifs], axis=0
+        )  # (M_1 + M_2, L, 4)
+        reference_motifs_raw = np.concatenate(
+            [direct_reference_motifs_raw, indirect_reference_motifs_raw], axis=0
+        )  # (M_1 + M_2, L, 4)
+        reference_metadata_name_list = (
+            direct_reference_mc.metadata[MetadataCols.name_col].tolist() + indirect_reference_mc.metadata[MetadataCols.name_col].tolist()
+        )
 
-    # Find best match, per iteration
-    match_scores = []
-    match_labels = []
-    match_motifs = []
-    match_idxs = []
-    match_mask = np.ones((my_motifs.shape[0],), dtype=bool)  # (N,)
+        # Find best match, per iteration
+        match_scores = []
+        match_labels = []
+        match_motifs = []
+        match_idxs = []
+        match_mask = np.ones((my_motifs.shape[0],), dtype=bool)  # (N,)
 
-    ## Direct match:
-    # Compute similarity
-    sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
-        [my_motifs, direct_reference_motifs], [(0, 1)]
-    )[0]
+        ## Direct match:
+        # Compute similarity
+        sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
+            [my_motifs, direct_reference_motifs], [(0, 1)]
+        )[0]
 
-    # Scale
-    my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
-    direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2))[np.newaxis, :]
-    sim = sim * (my_motifs_norm * direct_reference_motifs_norm)  # unscale L2 norm
+        # Scale
+        my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
+        direct_reference_motifs_norm = np.linalg.norm(direct_reference_motifs, axis=(1, 2))[np.newaxis, :]
+        sim = sim * (my_motifs_norm * direct_reference_motifs_norm)  # unscale L2 norm
     
-    # Identify matches, Scale score by i
-    match_score = np.max(sim, axis=1) * np.sqrt(1)  # (N,)
-    match_idx = np.argmax(sim, axis=1)  # (N,)
-    alignment_rc = alignment_rc[
-        np.arange(alignment_rc.shape[0]), match_idx
-    ]  # (N,)
-    alignment_h = alignment_h[
-        np.arange(alignment_h.shape[0]), match_idx
-    ]  # (N,)
-    match_motif = direct_reference_motifs_raw[match_idx]
-    # Remove matches below threshold
-    match_mask = match_mask & (match_score >= min_score)  # (N,)
-    match_score[~match_mask] = 0
-    match_idx[~match_mask] = -1
-    match_motif[~match_mask] = 0
-    # Subtract best match
-    my_motifs = utils_motif.remove_motif_component(
-        my_motifs,
-        match_motif,
-        alignment_rc,
-        alignment_h,
-    )
-    # Remove motifs with no match
-    my_motifs[~match_mask] = 0
-    # Save match information
-    match_label = [direct_reference_mc.metadata[MetadataCols.name_col].tolist()[x] if x >= 0 else None for x in match_idx]
-    match_motifs.append(match_motif)
-    match_scores.append(match_score)
-    match_labels.append(match_label)
-    match_idxs.append(match_idx)
+        # Identify matches, Scale score by i
+        match_score = np.max(sim, axis=1) * np.sqrt(1)  # (N,)
+        match_idx = np.argmax(sim, axis=1)  # (N,)
+        alignment_rc = alignment_rc[
+            np.arange(alignment_rc.shape[0]), match_idx
+        ]  # (N,)
+        alignment_h = alignment_h[
+            np.arange(alignment_h.shape[0]), match_idx
+        ]  # (N,)
+        match_motif = direct_reference_motifs_raw[match_idx]
+        # Remove matches below threshold
+        match_mask = match_mask & (match_score >= min_score)  # (N,)
+        match_score[~match_mask] = 0
+        match_idx[~match_mask] = -1
+        match_motif[~match_mask] = 0
+        # Subtract best match
+        my_motifs = utils_motif.remove_motif_component(
+            my_motifs,
+            match_motif,
+            alignment_rc,
+            alignment_h,
+        )
+        # Remove motifs with no match
+        my_motifs[~match_mask] = 0
+        # Save match information
+        match_label = [direct_reference_mc.metadata[MetadataCols.name_col].tolist()[x] if x >= 0 else None for x in match_idx]
+        match_motifs.append(match_motif)
+        match_scores.append(match_score)
+        match_labels.append(match_label)
+        match_idxs.append(match_idx)
 
-    ## Composite match:
-    for i in range(1, max_submotifs):
-        if len(my_motifs) > 0:
-            # Compute similarity
-            sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
-                [my_motifs, reference_motifs], [(0, 1)]
-            )[0]
-            # Unscale L2 norm
-            my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
-            reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2))[np.newaxis, :]
-            sim = sim * (
-                my_motifs_norm * reference_motifs_norm
-            )  # (N, M)
+        ## Composite match:
+        for i in range(1, max_submotifs):
+            if len(my_motifs) > 0:
+                # Compute similarity
+                sim, alignment_rc, alignment_h = utils_similarity.compute_similarities(
+                    [my_motifs, reference_motifs], [(0, 1)]
+                )[0]
+                # Unscale L2 norm
+                my_motifs_norm = np.linalg.norm(my_motifs, axis=(1, 2))[:, np.newaxis]
+                reference_motifs_norm = np.linalg.norm(reference_motifs, axis=(1, 2))[np.newaxis, :]
+                sim = sim * (
+                    my_motifs_norm * reference_motifs_norm
+                )  # (N, M)
             
-            # Identify matches, Scale score by i
-            match_score = np.max(sim, axis=1) * np.sqrt(i + 1)  # (N,)
-            match_idx = np.argmax(sim, axis=1)  # (N,)
-            alignment_rc = alignment_rc[
-                np.arange(alignment_rc.shape[0]), match_idx
-            ]  # (N,)
-            alignment_h = alignment_h[
-                np.arange(alignment_h.shape[0]), match_idx
-            ]  # (N,)
-            match_motif = reference_motifs_raw[match_idx]  # (N, L, 4)
+                # Identify matches, Scale score by i
+                match_score = np.max(sim, axis=1) * np.sqrt(i + 1)  # (N,)
+                match_idx = np.argmax(sim, axis=1)  # (N,)
+                alignment_rc = alignment_rc[
+                    np.arange(alignment_rc.shape[0]), match_idx
+                ]  # (N,)
+                alignment_h = alignment_h[
+                    np.arange(alignment_h.shape[0]), match_idx
+                ]  # (N,)
+                match_motif = reference_motifs_raw[match_idx]  # (N, L, 4)
             
-            # Remove matches below threshold
-            match_mask = match_mask & (match_score >= min_score)  # (N,)
-            match_score[~match_mask] = 0  # (N,)
-            match_idx[~match_mask] = -1  # (N,)
-            match_motif[~match_mask] = 0  # (N, L, 4)
+                # Remove matches below threshold
+                match_mask = match_mask & (match_score >= min_score)  # (N,)
+                match_score[~match_mask] = 0  # (N,)
+                match_idx[~match_mask] = -1  # (N,)
+                match_motif[~match_mask] = 0  # (N, L, 4)
     
-            # Subtract best match
-            if match_mask.any():
-                my_motifs = utils_motif.remove_motif_component(
-                    my_motifs,
-                    match_motif,
-                    alignment_rc,
-                    alignment_h,
-                )
-                # Remove motifs with no match
-                my_motifs[~match_mask] = 0
-                # Save match information
-                match_label = [reference_metadata_name_list[x] if x >= 0 else None for x in match_idx]
-                match_motifs.append(match_motif)
-                match_scores.append(match_score)
-                match_labels.append(match_label)
-                match_idxs.append(match_idx)
+                # Subtract best match
+                if match_mask.any():
+                    my_motifs = utils_motif.remove_motif_component(
+                        my_motifs,
+                        match_motif,
+                        alignment_rc,
+                        alignment_h,
+                    )
+                    # Remove motifs with no match
+                    my_motifs[~match_mask] = 0
+                    # Save match information
+                    match_label = [reference_metadata_name_list[x] if x >= 0 else None for x in match_idx]
+                    match_motifs.append(match_motif)
+                    match_scores.append(match_score)
+                    match_labels.append(match_label)
+                    match_idxs.append(match_idx)
+                else:
+                    break
             else:
                 break
-        else:
-            break
-
-    # Restore IC-scale setting
-    if ic_scale:
-        utils_config.set_ic_scaled_similarity(True)
+    finally:
+        # Restore IC-scale setting
+        if ic_scale:
+            utils_config.set_ic_scaled_similarity(True)
     
     # Save match information
     for i in range(len(match_scores)):
@@ -835,8 +838,8 @@ def default_composite_dir(output_dir):
 
 
 # Save MotifCompendium over a file that later stages load.  On this filesystem, h5py can exceptionally raise
-# EACCES while closing a very large file.  Write transactionally so a failed close cannot corrupt it; retaining the
-# previous file is safer than replacing it with an unverified partial one.
+# EACCES while closing a very large file.  Write transactionally so a failed close cannot corrupt it: the previous
+# file is left as it was and the save fails (the run stops: the TSV, MEME and HTML written next to it are new).
 def save_replace(mc, save_path):
     # MotifCompendium.save appends ``.mc`` when absent, so retain that
     # extension on the temporary path to make the replacement target
@@ -847,16 +850,15 @@ def save_replace(mc, save_path):
     try:
         mc.save(temp_path)
         os.replace(temp_path, save_path)
-    except RuntimeError as exc:
+    except Exception as exc:
         if os.path.exists(temp_path):
             os.remove(temp_path)
-        if "unable to close file" not in str(exc):
-            raise
-        logging.warning(
-            "h5py close reported EACCES while writing %s; retaining the "
-            "previous compendium and continuing.",
-            save_path,
-        )
+        if isinstance(exc, RuntimeError) and "unable to close file" in str(exc):
+            raise RuntimeError(
+                f"h5py could not close {temp_path} (EACCES): {save_path} is not updated (the previous compendium, if "
+                "any, is left as it was); rerun this stage"
+            ) from exc
+        raise
 
 
 #### COMPOSITES: FUNCTIONS ----------------------------------------------------
@@ -1084,6 +1086,63 @@ def write_back_rows(mc, mc_rows, rows, columns, image_names):
         for row, image in zip(rows, mc_rows.get_images(image_name)):
             images[row] = image
         mc.set_images(image_name, images)
+
+
+def assign_rows(metadata_df, rows_df):
+    """
+    rows_df's rows written over those of metadata_df with the same index (both indexed by the unique ID; rows_df's a
+    subset): every column of rows_df, None and NaN included (DataFrame.update() skips them); a column metadata_df lacks
+    is added (NaN on its other rows). The other columns and rows, the row order and the column order are kept.
+    Returns the new metadata_df.
+    """
+    rows = metadata_df.index.get_indexer(rows_df.index)
+    if (rows < 0).any():
+        raise ValueError(f"Rows not in the compendium: {rows_df.index[rows < 0].tolist()[:3]}")
+    metadata_df = metadata_df.copy()
+    for col in rows_df.columns:
+        values = rows_df[col].infer_objects()
+        if col not in metadata_df.columns:
+            metadata_df[col] = values.reindex(metadata_df.index)
+            continue
+        target = metadata_df[col].dtype
+        if target != values.dtype:
+            numeric = all(pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype)
+                          for dtype in (target, values.dtype))
+            if numeric and pd.api.types.is_integer_dtype(target) and values.notna().all() and (values % 1 == 0).all():
+                values = values.astype(target)  # Whole numbers: the column stays an int one
+            else:
+                metadata_df[col] = metadata_df[col].astype(np.result_type(target, values.dtype) if numeric else object)
+        metadata_df.iloc[rows, metadata_df.columns.get_loc(col)] = values.to_numpy()
+    return metadata_df
+
+
+def edited_sheet_error(metadata_edited, edited_ids, run_prefix, run_metadata_path):
+    """The error for a --metadata-edited sheet none of whose rows is one of this run's filtered crossclusters (its MCIDs:
+    edited_ids; this run's prefix: run_prefix)."""
+    sheet_prefixes = sorted(pd.Series(edited_ids, dtype=str).str.rsplit(".", n=1).str[0].unique())
+    return ValueError(
+        f"--metadata-edited {metadata_edited}: none of its {len(edited_ids)} rows is one of this run's filtered "
+        f"crossclusters (by MCID, num_seqlets and motif_string): the sheet is from another run (its MCIDs: "
+        f"{', '.join(prefix + '.*' for prefix in sheet_prefixes[:3])}; this run's: {run_prefix}.*). Re-export and "
+        f"curate this run's C4 metadata ({run_metadata_path}), or drop --metadata-edited."
+    )
+
+
+def combine_references(mcs, names, safe):
+    """MotifCompendium.combine(mcs, names) with each motif's reference name in source_compendium (as the TF atlas
+    pipeline's, v1point1): a source_compendium column of mcs (the in vitro reference has one) is left out of the combine
+    and restored in mcs afterwards (v1's combine() refuses it; next_version's replaced it with the names)."""
+    source_col = "source_compendium"
+    saved = []
+    for mc_ref in mcs:
+        if source_col in mc_ref.columns():
+            saved.append((mc_ref, mc_ref.columns().index(source_col), mc_ref[source_col].copy()))
+            mc_ref.delete_columns(source_col)
+    try:
+        return MotifCompendium.combine(mcs, names, safe=safe)
+    finally:
+        for mc_ref, loc, values in saved:
+            mc_ref.metadata.insert(loc, source_col, values)
 
 
 def annotate_family(metadata_df, tf_col, family_col):
@@ -1449,14 +1508,13 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
     )
 
 
-def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, html_column_desc_dict):
+def recompile_crosscluster_metadata(args, mc_crosscluster):
     """
-    Write the ENCODE compendium out: mc_crosscluster is the whole compendium (filtered and removed, by filter_flag_col). In
-    <output-dir>: the ENCODE compendia (all, filtered, removed: .mc, HTML, MEME, metadata TSV) and the combined
-    modelclusters. The levels below: export_crosscluster_constituents().
+    The biosample and cell type annotations of the crossclusters (mc_crosscluster, in place), recompiled from the
+    atlases' initial metadata (--{tf,chrom,procap}-init-metadata) by their experiments (ID): the sanitized values, each
+    once, sorted. Before the composites are taken from the crossclusters (export_composites()) and the ENCODE compendia
+    written (export_crosscluster_level()).
     """
-    paths = crosscluster_paths(args)
-
     #### Aggregate: Metadata ----------------------------------
     logging.info("Recompiling metadata from the atlases' initial metadata...")
 
@@ -1518,10 +1576,10 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
         ))
     )
 
-    # Recompile metadata: 
+    # Recompile metadata: each comma-separated value once (a cell may hold several)
     def join_unique(values):
         values = values.dropna().astype(str)
-        return ",".join(sorted(set(values)))
+        return ",".join(sorted({part for value in values for part in value.split(",") if part != ""}))
 
     def recompile_metadata(mc_crosscluster_i, crosscluster_metadata_df, recompile_cols):
         rows_to_ids = (
@@ -1548,8 +1606,18 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
 
         mc_crosscluster_i.metadata.loc[:, recompile_cols] = compiled
 
-    # Recompile metadata: the whole compendium, before its filtered and removed crossclusters are exported
+    # Recompile metadata: the whole compendium, before its composites, filtered and removed crossclusters are exported
     recompile_metadata(mc_crosscluster, crosscluster_metadata_df, metadata_recompile_cols)
+
+
+def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, html_column_desc_dict):
+    """
+    Write the ENCODE compendium out: mc_crosscluster is the whole compendium (filtered and removed, by filter_flag_col;
+    its annotations recompiled: recompile_crosscluster_metadata()). In <output-dir>: the ENCODE compendia (all,
+    filtered, removed: .mc, HTML, MEME, metadata TSV, MoDISco H5 with --export-modisco) and the combined modelclusters.
+    The levels below: export_crosscluster_constituents().
+    """
+    paths = crosscluster_paths(args)
 
     # #### Visualize HTML
     # # Add: Notes
@@ -1688,6 +1756,24 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
     if getattr(args, "save_all", False):
         mc_crosscluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_crosscluster_removed_path, sep="\t", index=False)
 
+    # MoDISco HDF5 (--export-modisco), as the atlas pipelines' levels: pattern names may hold no "/" (e.g. the removed
+    # high-GC/AT_0), "." in its place
+    if getattr(args, "export_modisco", False):
+        modisco_name_col = "_modisco_name"
+        modisco_exports = [(mc_crosscluster, paths.modisco_crosscluster_path),
+                           (mc_crosscluster_filtered, paths.modisco_crosscluster_filtered_path)]
+        if getattr(args, "save_all", False):
+            modisco_exports.append((mc_crosscluster_removed, paths.modisco_crosscluster_removed_path))
+        for mc_export, modisco_path in modisco_exports:
+            os.makedirs(os.path.dirname(modisco_path), exist_ok=True)
+            mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
+            try:
+                utils_analysis.export_compendium_modisco(mc=mc_export, name_col=modisco_name_col, save_loc=modisco_path)
+            finally:
+                mc_export.delete_columns(modisco_name_col)
+            if args.verbose:
+                logging.info(f'Saved at: {modisco_path}')
+
 
 
 def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix_flag, level, column_desc_dict):
@@ -1762,8 +1848,8 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
     from the combine's saved outputs, run_crosscluster_constituents()). modelcluster2crosscluster_*_map map each crosscluster of
     mc_modelcluster_combined (crosscluster_cluster_col) to its name and simple name in mc_crosscluster. In the atlas
     pipelines' directories: every level's compendia (all, filtered, removed: .mc, metadata TSV, MEME, HTML but at the
-    motif level) and the motif indexes, with their crosscluster, final filter flags and confidence, over the atlas
-    pipelines' own files (each level's modelcluster: the atlas pipelines' update of their levels); in <output-dir>, the
+    motif level) and the motif indexes, with their crosscluster, final filter flags, flag types (a removed row: its
+    crosscluster's, else its own; a kept row: none) and confidence, over the atlas pipelines' own files (each level's modelcluster: the atlas pipelines' update of their levels); in <output-dir>, the
     ENCODE motif index. The FiNeMo hits are annotated by pipeline_encode_hits.py, from these outputs.
     """
     paths = crosscluster_paths(args)
@@ -1822,14 +1908,18 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
                 "profile compendium from its contribcluster assignments."
             )
 
-    # Update Modelclusters
+    # Update Modelclusters: each atlas's combined modelclusters, every column (None and NaN included)
+    mc_modelcluster_combined_metadata = mc_modelcluster_combined.metadata.set_index(MetadataCols.unique_id_col)
     for mc_modelcluster_i in [mc_modelcluster_tf, mc_modelcluster_chrom, mc_modelcluster_procap]:
         for metadata_col in mc_modelcluster_combined.columns():
             if metadata_col not in mc_modelcluster_i.columns():
                 mc_modelcluster_i.metadata[metadata_col] = None
-        mc_modelcluster_i.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-        mc_modelcluster_i.metadata.update(mc_modelcluster_combined.metadata.set_index(MetadataCols.unique_id_col))
-        mc_modelcluster_i.metadata.reset_index(inplace=True)
+        mc_modelcluster_i_metadata = mc_modelcluster_i.metadata.set_index(MetadataCols.unique_id_col)
+        mc_modelcluster_i.metadata = assign_rows(
+            mc_modelcluster_i_metadata,
+            mc_modelcluster_combined_metadata[mc_modelcluster_combined_metadata.index.isin(mc_modelcluster_i_metadata.index)],
+        ).reset_index()
+    del mc_modelcluster_combined_metadata
 
     ## Map: Modelcluster to crosscluster: Name, Simple name
     mc_modelcluster_tf[VisualizeArgs.crosscluster_name_col] = mc_modelcluster_tf[crosscluster_cluster_col].map(modelcluster2crosscluster_name_map)
@@ -1989,6 +2079,20 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
     mc_contribcluster_profile_procap.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
 
     mc_modelcluster_procap.metadata[LabelCols.label_conf_col] = mc_modelcluster_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    ## Flag type: a removed row, its crosscluster's (in none: its own, removed before the crossclusters); a kept row, none
+    crosscluster_flag_type_map = dict(zip(mc_crosscluster[MetadataCols.name_col], mc_crosscluster[FilterArgs.filter_flag_type_col]))
+    for mc_level in [
+        mc_counts_tf, mc_cluster_counts_tf, mc_contribcluster_counts_tf, mc_profile_tf, mc_cluster_profile_tf, mc_contribcluster_profile_tf, mc_modelcluster_tf,
+        mc_counts_chrom, mc_cluster_counts_chrom, mc_contribcluster_counts_chrom, mc_profile_chrom, mc_cluster_profile_chrom, mc_contribcluster_profile_chrom, mc_modelcluster_chrom,
+        mc_counts_procap, mc_cluster_counts_procap, mc_contribcluster_counts_procap, mc_profile_procap, mc_cluster_profile_procap, mc_contribcluster_profile_procap, mc_modelcluster_procap,
+    ]:
+        own_flag_type = (mc_level.metadata[FilterArgs.filter_flag_type_col].to_numpy(dtype=object)
+                         if FilterArgs.filter_flag_type_col in mc_level.columns() else np.full(len(mc_level), None, dtype=object))
+        flag_type = mc_level.metadata[VisualizeArgs.crosscluster_name_col].map(crosscluster_flag_type_map).to_numpy(dtype=object)
+        flag_type = np.where(pd.isna(flag_type), own_flag_type, flag_type)
+        mc_level.metadata[FilterArgs.filter_flag_type_col] = np.where(
+            mc_level.metadata[FilterArgs.filter_flag_col].to_numpy(dtype=bool), flag_type, None)
 
     # Motif index: every atlas's motifs, per head
     motif_index_parts = [
@@ -2309,9 +2413,9 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
         """
         C5's filter (after add_encodecluster_cols()): a row the combine kept (filter flag False) whose crosscluster is in
         no encodecluster is removed: filter flag True, flag type why (no-synergy, composite-unannotated; the
-        membership's), confidence flag. Only adds removals: run after export_crosscluster_constituents() (the
-        propagate's order); rows an earlier C5 removed that this one keeps are reported. Returns: the rows it removed
-        (bool array).
+        membership's), confidence flag; a kept row has no flag type. Only adds removals: run after
+        export_crosscluster_constituents() (the propagate's order); rows an earlier C5 removed that this one keeps are
+        reported. Returns: the rows it removed (bool array).
         """
         flag = _as_flag(metadata_df[flag_col])
         in_c5 = ~metadata_df[encodecluster_flag_col].to_numpy(dtype=bool)
@@ -2320,15 +2424,16 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
             logging.warning(f"{int(stale.sum())} rows removed but in an encodecluster (an earlier C5's removal?): rerun "
                             "the crossclusters' update (export_crosscluster_constituents()) first")
         newly = ~flag & ~in_c5
-        metadata_df[flag_col] = flag | newly
+        removed = flag | newly
+        metadata_df[flag_col] = removed
+        flag_type = (metadata_df[flag_type_col].to_numpy(dtype=object, copy=True) if flag_type_col in metadata_df.columns
+                     else np.full(len(metadata_df), None, dtype=object))
+        if newly.any():
+            why = metadata_df[by_crosscluster_name_col].map(not_in_encodecluster_type_by_crosscluster_name)
+            flag_type[newly] = why[newly].fillna(CompositeArgs.flag_type_unannotated).to_numpy(dtype=object)
+        metadata_df[flag_type_col] = np.where(removed, flag_type, None)
         if not newly.any():
             return newly
-        why = metadata_df[by_crosscluster_name_col].map(not_in_encodecluster_type_by_crosscluster_name)
-        if flag_type_col in metadata_df.columns:
-            metadata_df[flag_type_col] = metadata_df[flag_type_col].astype(object)
-            metadata_df.loc[newly, flag_type_col] = why[newly].fillna(CompositeArgs.flag_type_unannotated).to_numpy()
-        else:
-            metadata_df[flag_type_col] = np.where(newly, why.fillna(CompositeArgs.flag_type_unannotated), None)
         if LabelCols.label_conf_col in metadata_df.columns:
             metadata_df[LabelCols.label_conf_col] = metadata_df[LabelCols.label_conf_col].astype(object)
             metadata_df.loc[newly, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
@@ -2389,8 +2494,8 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
                 export_level_flag(
                     args,
                     # By mask: a level with no row of this flag gives an empty compendium (v1's MotifCompendium
-                    # refuses an empty list of positions)
-                    mc_level_flag=mc_level if flag_bool is None else mc_level[(flags == flag_bool).tolist()],
+                    # refuses an empty list of positions, so an empty level is passed as it is)
+                    mc_level_flag=mc_level if (flag_bool is None or len(mc_level) == 0) else mc_level[(flags == flag_bool).tolist()],
                     mc_level_dir=level_dir,
                     mc_level_suffix=level_suffix,
                     suffix_flag=suffix_flag,
@@ -2432,7 +2537,9 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     left_out_type = motif_index_df[VisualizeArgs.crosscluster_name_col].map(left_out_type_by_crosscluster_name)
     motif_index_encodecluster_df[MetadataCols.simple_name_col] = encodecluster_names.map(
         encodecluster_metadata[MetadataCols.simple_name_col]).fillna(left_out_type).fillna(motif_index_df[MetadataCols.simple_name_col])
-    motif_index_encodecluster_df[flag_type_col] = left_out_type.fillna(motif_index_df[flag_type_col])
+    motif_index_encodecluster_df[flag_type_col] = np.where(  # A motif in an encodecluster: none
+        motif_index_encodecluster_df[flag_col].to_numpy(dtype=bool),
+        left_out_type.fillna(motif_index_df[flag_type_col]).to_numpy(dtype=object), None)
     motif_index_encodecluster_df[DirectTypeArgs.category_type_col] = motif_category_types(
         motif_index_encodecluster_df, encodecluster_name_col, flag_col, mc_encodecluster[name_col])
     index_cols = list(VisualizeArgs.motif_index_cols)
@@ -2778,6 +2885,16 @@ def run_encode_combine(args):
     mc_modelcluster_filtered_procap_path = paths.mc_modelcluster_filtered_procap_path
     args_json_path = paths.args_json_path
 
+    # --metadata-edited: a sheet of another run (none of its MCIDs this run's) is refused now, not after the clustering
+    mcid_prefix = f"{unique_id_initial}.C4.TF_Chrom_ProCap.counts_profile."
+    if args.metadata_edited:
+        if MetadataCols.unique_id_col not in pd.read_csv(args.metadata_edited, nrows=0).columns:
+            raise ValueError(f"Edited metadata {args.metadata_edited}: no '{MetadataCols.unique_id_col}' column (its rows are matched by it).")
+        edited_ids = pd.read_csv(args.metadata_edited, usecols=[MetadataCols.unique_id_col])[MetadataCols.unique_id_col].astype(str)
+        if not edited_ids.str.startswith(mcid_prefix).any():
+            raise edited_sheet_error(args.metadata_edited, edited_ids, mcid_prefix.rstrip("."), paths.metadata_crosscluster_filtered_path)
+        del edited_ids
+
     # ## Combine modelcluster
     logging.info("Loading TF, Chromatin and ProCap modelcluster compendia...")
 
@@ -2863,7 +2980,7 @@ def run_encode_combine(args):
                 if col not in mc_ref.columns():
                     mc_ref[col] = None
 
-        mc_ref_direct = MotifCompendium.combine(
+        mc_ref_direct = combine_references(
             [mc_ref_qc, mc_ref_invitro,],
             ['reference-qc', 'reference-invitro',],
             safe=args.safe,
@@ -3032,7 +3149,9 @@ def run_encode_combine(args):
     ## Calculations
     mc_crosscluster[MetadataCols.total_contrib_score_ratio_col] = mc_crosscluster[MetadataCols.total_contrib_score_col] / mc_crosscluster[MetadataCols.group_total_contrib_score_col]  # Contribution score
     mc_crosscluster[MetadataCols.posneg_col] = utils_motif.motif_posneg_sum(mc_crosscluster.get_standard_motif_stack())  # Positive / negative
-    mc_crosscluster[MetadataCols.composite_col] = mc_crosscluster[MetadataCols.composite_col].astype(bool)
+    # Composite: when any constituent modelcluster is (its weighted average > 0); none known (NaN): not
+    mc_crosscluster[MetadataCols.composite_col] = (mc_crosscluster[MetadataCols.composite_col].notna()
+                                                   & mc_crosscluster[MetadataCols.composite_col].astype(bool))
 
     mc_crosscluster.sort(by=[MetadataCols.posneg_col, MetadataCols.num_seqlet_col], ascending=False, inplace=True)  # Sort by pos/neg, num_seqlets
     # mc_crosscluster.sort(by=[direct_type_col, composite_col], ascending=True, inplace=True)  # Sort by direct type, composite
@@ -3043,7 +3162,7 @@ def run_encode_combine(args):
     )  # Add strings
 
     ## Add: Unique ID
-    mc_crosscluster[MetadataCols.unique_id_col] = unique_id_initial + f".C4.TF_Chrom_ProCap.counts_profile." + mc_crosscluster.metadata.index.map('{:08d}'.format)
+    mc_crosscluster[MetadataCols.unique_id_col] = mcid_prefix + mc_crosscluster.metadata.index.map('{:08d}'.format)
 
     ### Aggregate: Annotations
     mc_tfatlas_metadata_updates = []
@@ -3118,11 +3237,10 @@ def run_encode_combine(args):
         mc_tfatlas_images_updated = mc_tfatlas_images_updated.combine_first(mc_tfatlas_i_new_images)
         mc_tfatlas_images_updated.update(mc_tfatlas_i_new_images)
 
-    # Apply updates: Metadata, Images
+    # Apply updates: Metadata (every column, None and NaN included), Images
     mc_tfatlas_metadata_updates_df = pd.concat(mc_tfatlas_metadata_updates)
     mc_crosscluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_crosscluster.metadata = mc_crosscluster.metadata.combine_first(mc_tfatlas_metadata_updates_df)
-    mc_crosscluster.metadata.update(mc_tfatlas_metadata_updates_df)
+    mc_crosscluster.metadata = assign_rows(mc_crosscluster.metadata.combine_first(mc_tfatlas_metadata_updates_df), mc_tfatlas_metadata_updates_df)
     mc_crosscluster.metadata.reset_index(inplace=True)
     del mc_tfatlas_metadata_updates, mc_tfatlas_metadata_updates_df
 
@@ -3241,14 +3359,27 @@ def run_encode_combine(args):
         filter_flag_type_col=FilterArgs.filter_flag_type_col,
     )
 
-    # ENCODE filter: Unvalidated, Indirect, from only one experiment with under 250 seqlets
+    # ENCODE filter: Unvalidated (the centroid matches no QC reference, by the centroid annotation's thresholds above:
+    # one submotif over min_single_score, or two or more over min_composite_score), Indirect, from only one experiment
+    # with under 250 seqlets
+    mask_matched_crosscluster = (
+        (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
+        | ((mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
+           & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score))
+    )
     crosscluster_filter_mask = (
-        (mc_crosscluster[LabelCols.label_col] == MetadataCols.name_unknown)  # Unvalidated
+        ~mask_matched_crosscluster  # Unvalidated
         & ~(mc_crosscluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False))  # Keep all Direct TFs A, B-NZ, regardless of QC score
-        & ~(mc_crosscluster[MetadataCols.model_col].str.contains(","))  # 
+        & ~(mc_crosscluster[MetadataCols.model_col].str.contains(","))  # From only one model
         & (mc_crosscluster[MetadataCols.num_seqlet_col] < 250)
     )
+    # Flag type: unvalidated, unless an earlier filter removed it with its own
+    if FilterArgs.filter_flag_type_col not in mc_crosscluster.columns():
+        mc_crosscluster[FilterArgs.filter_flag_type_col] = None
+    mask_flag_type = crosscluster_filter_mask & (
+        ~mc_crosscluster[FilterArgs.filter_flag_col] | mc_crosscluster[FilterArgs.filter_flag_type_col].isna())
     mc_crosscluster.metadata.loc[crosscluster_filter_mask, FilterArgs.filter_flag_col] = True
+    mc_crosscluster.metadata.loc[mask_flag_type, FilterArgs.filter_flag_type_col] = MetadataCols.name_unknown
 
 
     # #### Filter: QC - Remove
@@ -3283,8 +3414,8 @@ def run_encode_combine(args):
             keep_other_rounds=True,
         )
 
-        # Scale: On
-        ic_scale = True
+        # Scale: back to the user's choice (--no-ic: off)
+        ic_scale = args.ic
         MotifCompendium.set_compute_options(
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
@@ -3308,8 +3439,10 @@ def run_encode_combine(args):
         )
         mc_crosscluster.metadata.loc[mask_filter, FilterArgs.filter_flag_col] = True
 
-        # Update: Filter type, Core (Direct), Core, Flank, Label confidence
-        mc_crosscluster.metadata.loc[mask_filter, FilterArgs.filter_flag_type_col] = mc_crosscluster.metadata.loc[mask_filter, LabelCols.label_col]
+        # Update: Filter type (the QC match's; else the label, the placeholder, unless an earlier filter gave one), Core
+        # (Direct), Core, Flank, Label confidence
+        mask_filter_type = mask_filter & (mask_qc | mc_crosscluster[FilterArgs.filter_flag_type_col].isna())
+        mc_crosscluster.metadata.loc[mask_filter_type, FilterArgs.filter_flag_type_col] = mc_crosscluster.metadata.loc[mask_filter_type, LabelCols.label_col]
         mc_crosscluster.metadata.loc[mask_filter, LabelCols.direct_label_core_col] = None
         mc_crosscluster.metadata.loc[mask_filter, LabelCols.label_core_col] = None
         mc_crosscluster.metadata.loc[mask_filter, LabelCols.label_flank_col] = None
@@ -3750,8 +3883,8 @@ def run_encode_combine(args):
             keep_other_rounds=True,
         )
 
-        # Scale: On
-        ic_scale = True
+        # Scale: back to the user's choice (--no-ic: off)
+        ic_scale = args.ic
         MotifCompendium.set_compute_options(
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
@@ -3799,6 +3932,9 @@ def run_encode_combine(args):
                 "Edited metadata must contain the canonical "
                 f"'{LabelCols.label_col}' column."
             )
+        for col in (MetadataCols.unique_id_col, MetadataCols.num_seqlet_col):
+            if col not in mc_crosscluster_metadata_edited.columns:
+                raise ValueError(f"Edited metadata {args.metadata_edited}: no '{col}' column (its rows are matched by it).")
 
         # Apply Filter: Removed
         mc_crosscluster_metadata_edited[FilterArgs.filter_flag_col] = mc_crosscluster_metadata_edited[edited_label_col].isin(FilterArgs.filter_flag_types[:-1])
@@ -3809,10 +3945,11 @@ def run_encode_combine(args):
         mc_crosscluster_metadata_edited.loc[mask_filtered, FilterArgs.filter_flag_type_col] = None
         mc_crosscluster_metadata_edited.loc[mask_filtered, LabelCols.label_core_col] = mc_crosscluster_metadata_edited.loc[mask_filtered, LabelCols.label_col].str.split("::").str[0]
 
-        # Composite
+        # Composite (a single: no flank)
         mc_crosscluster_metadata_edited[MetadataCols.num_subunit_col] = mc_crosscluster_metadata_edited[LabelCols.label_col].str.split("::").str.len()
         mc_crosscluster_metadata_edited[MetadataCols.composite_col] = (mc_crosscluster_metadata_edited[MetadataCols.num_subunit_col] > 1)
         masK_composite = mc_crosscluster_metadata_edited[MetadataCols.composite_col] & mask_filtered
+        mc_crosscluster_metadata_edited[LabelCols.label_flank_col] = None
         mc_crosscluster_metadata_edited.loc[masK_composite, LabelCols.label_flank_col] = mc_crosscluster_metadata_edited.loc[masK_composite, LabelCols.label_col].str.split("::").str[1]
 
         # Removed: Filter type, Core (Direct), Core, Flank, Label confidence
@@ -3823,19 +3960,52 @@ def run_encode_combine(args):
         mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.label_flank_col] = None
         mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
 
-        # Keep a legacy display column synchronized when it exists; ``label``
-        # remains the canonical field for all QC updates.
-        if LabelCols.label_readable_col in mc_crosscluster_metadata_edited.columns:
-            mc_crosscluster_metadata_edited[LabelCols.label_readable_col] = mc_crosscluster_metadata_edited[LabelCols.label_col]
+        # The readable label follows ``label``, the canonical field for all QC updates (as in the run, above)
+        mc_crosscluster_metadata_edited[LabelCols.label_readable_col] = mc_crosscluster_metadata_edited[LabelCols.label_col]
 
-        # Update MotifCompendium metadata
-        mc_crosscluster_filtered.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-        mc_crosscluster_metadata_edited.set_index(MetadataCols.unique_id_col, inplace=True)
+        # Match: a row is applied to the filtered crosscluster of its MCID only when that is the same crosscluster
+        # (num_seqlets equal, and motif_string when both have one): an MCID is a position in this run's sort
+        run_metadata = mc_crosscluster_filtered.metadata
+        run_ids = run_metadata[MetadataCols.unique_id_col].astype(str)
+        edited_ids = mc_crosscluster_metadata_edited[MetadataCols.unique_id_col].astype(str)
+        if edited_ids.duplicated().any():
+            raise ValueError(f"Edited metadata {args.metadata_edited}: MCIDs listed more than once, e.g. "
+                             f"{edited_ids[edited_ids.duplicated()].tolist()[:3]}")
+        in_run = edited_ids.isin(run_ids).to_numpy()
+        run_rows = pd.Series(np.arange(len(run_ids)), index=run_ids.to_numpy()).reindex(edited_ids[in_run]).to_numpy()
+        same = np.zeros(len(edited_ids), dtype=bool)
+        if in_run.any():
+            same_in_run = (pd.to_numeric(run_metadata[MetadataCols.num_seqlet_col], errors="coerce").to_numpy(dtype=float)[run_rows]
+                           == pd.to_numeric(mc_crosscluster_metadata_edited[MetadataCols.num_seqlet_col], errors="coerce").to_numpy(dtype=float)[in_run])
+            if VisualizeArgs.motif_string_col in mc_crosscluster_metadata_edited.columns and VisualizeArgs.motif_string_col in run_metadata.columns:
+                run_strings = run_metadata[VisualizeArgs.motif_string_col].to_numpy(dtype=object)[run_rows]
+                edited_strings = mc_crosscluster_metadata_edited[VisualizeArgs.motif_string_col].to_numpy(dtype=object)[in_run]
+                both = ~pd.isna(run_strings) & ~pd.isna(edited_strings)
+                same_in_run &= ~both | (run_strings.astype(str) == edited_strings.astype(str))
+            same[in_run] = same_in_run
+        matched = in_run & same
+        n_unmatched_removed = int(edited_ids[~in_run].isin(mc_crosscluster_removed[MetadataCols.unique_id_col].astype(str)).sum())
+        logging.info(f"Edited metadata {args.metadata_edited}: {int(matched.sum())} of {len(edited_ids)} rows matched and applied; "
+                     f"{int((~in_run).sum())} unmatched (MCID not among this run's filtered crossclusters; {n_unmatched_removed} "
+                     f"of them among its removed ones), {int((in_run & ~same).sum())} identity-mismatched (another crosscluster "
+                     "under their MCID: num_seqlets or motif_string differ), not applied")
+        if not matched.any():
+            raise edited_sheet_error(args.metadata_edited, edited_ids, run_ids.str.rsplit(".", n=1).str[0].iloc[0] if len(run_ids) else "(none)",
+                                     paths.metadata_crosscluster_filtered_path)
 
-        mc_crosscluster_filtered.metadata.update(mc_crosscluster_metadata_edited)
-
-        mc_crosscluster_filtered.metadata.reset_index(inplace=True)
-        mc_crosscluster_metadata_edited.reset_index(inplace=True)
+        # Update MotifCompendium metadata: the matched rows' curated fields only, by assignment (None clears): label,
+        # readable label, filter flag and type, core and flank labels, composite, number of subunits; the removed ones
+        # also their direct core label and confidence (flag)
+        edited_matched = mc_crosscluster_metadata_edited[matched].set_index(MetadataCols.unique_id_col)
+        edited_matched.index = edited_matched.index.astype(str)
+        run_metadata = run_metadata.set_index(run_ids.to_numpy())
+        run_metadata = assign_rows(run_metadata, edited_matched[[
+            LabelCols.label_col, LabelCols.label_readable_col, FilterArgs.filter_flag_col, FilterArgs.filter_flag_type_col,
+            LabelCols.label_core_col, LabelCols.label_flank_col, MetadataCols.composite_col, MetadataCols.num_subunit_col]])
+        edited_matched_removed = edited_matched[edited_matched[FilterArgs.filter_flag_col].to_numpy(dtype=bool)]
+        if len(edited_matched_removed):
+            run_metadata = assign_rows(run_metadata, edited_matched_removed[[LabelCols.direct_label_core_col, LabelCols.label_conf_col]])
+        mc_crosscluster_filtered.metadata = run_metadata.reset_index(drop=True)
 
 
     # #### Manual: Rules
@@ -3904,6 +4074,7 @@ def run_encode_combine(args):
     mc_crosscluster_filtered_metadata_updated = mc_crosscluster_filtered.metadata.set_index(MetadataCols.unique_id_col)
     mc_crosscluster_filtered_images_updated = pd.DataFrame(index=mc_crosscluster_filtered_metadata_updated.index)
     mc_crosscluster_filtered_images_existing = set(mc_crosscluster_filtered.images())
+    mc_crosscluster_filtered_metadata_updates = []
 
     # Update Core, Core (Direct), Flank
     mc_crosscluster_filtered[LabelCols.label_core_col] = np.where(
@@ -3967,9 +4138,8 @@ def run_encode_combine(args):
                 logo_trimming=0,
             )
     
-        ## Update: Metadata, Images
-        mc_crosscluster_filtered_metadata_updated = mc_crosscluster_filtered_metadata_updated.combine_first(mc_crosscluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_crosscluster_filtered_metadata_updated.update(mc_crosscluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
+        ## Update: Metadata (applied after the loop), Images
+        mc_crosscluster_filtered_metadata_updates.append(mc_crosscluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
         new_image_cols = [image_col for image_col in mc_crosscluster_filtered_i.images() if image_col.startswith(LabelCols.best_label_ref_col)]
         mc_crosscluster_filtered_i_new_images = pd.DataFrame({
             image_col: pd.Series(
@@ -3981,7 +4151,14 @@ def run_encode_combine(args):
         mc_crosscluster_filtered_images_updated = mc_crosscluster_filtered_images_updated.combine_first(mc_crosscluster_filtered_i_new_images)
         mc_crosscluster_filtered_images_updated.update(mc_crosscluster_filtered_i_new_images)
 
-    # Apply updates: Metadata, Images
+    # Apply updates: Metadata (every column, None and NaN included), Images
+    if mc_crosscluster_filtered_metadata_updates:
+        mc_crosscluster_filtered_metadata_updates_df = pd.concat(mc_crosscluster_filtered_metadata_updates)
+        mc_crosscluster_filtered_metadata_updated = assign_rows(
+            mc_crosscluster_filtered_metadata_updated.combine_first(mc_crosscluster_filtered_metadata_updates_df),
+            mc_crosscluster_filtered_metadata_updates_df)
+        del mc_crosscluster_filtered_metadata_updates_df
+    del mc_crosscluster_filtered_metadata_updates
     mc_crosscluster_filtered.metadata = mc_crosscluster_filtered_metadata_updated.reset_index()
     for image_col in mc_crosscluster_filtered_images_updated.columns:
         mc_crosscluster_filtered.set_images(
@@ -4043,8 +4220,8 @@ def run_encode_combine(args):
             keep_other_rounds=True,
         )
 
-        # Scale: On
-        ic_scale = True
+        # Scale: back to the user's choice (--no-ic: off)
+        ic_scale = args.ic
         MotifCompendium.set_compute_options(
             max_chunk=args.max_chunk,
             max_cpus=args.max_cpus,
@@ -4093,11 +4270,11 @@ def run_encode_combine(args):
     mc_crosscluster_images_updated = pd.DataFrame(index=mc_crosscluster.metadata.index)
     mc_crosscluster_images_existing = set(mc_crosscluster.images())
 
-    # Build updates: Metadata, Images
+    # Build updates: Metadata (every column of each, None and NaN included), Images
     for mc_crosscluster_i in mc_crossclusters:
         # Metadata
-        mc_crosscluster.metadata = mc_crosscluster.metadata.combine_first(mc_crosscluster_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_crosscluster.metadata.update(mc_crosscluster_i.metadata.set_index(MetadataCols.unique_id_col))
+        mc_crosscluster_i_metadata = mc_crosscluster_i.metadata.set_index(MetadataCols.unique_id_col)
+        mc_crosscluster.metadata = assign_rows(mc_crosscluster.metadata.combine_first(mc_crosscluster_i_metadata), mc_crosscluster_i_metadata)
         # Images
         new_image_cols = [image_col for image_col in mc_crosscluster_i.images() if image_col not in mc_crosscluster_images_existing]
         mc_crosscluster_i_new_images = pd.DataFrame({
@@ -4112,6 +4289,8 @@ def run_encode_combine(args):
 
     # Apply updates: Metadata, Images
     mc_crosscluster.metadata.reset_index(inplace=True)
+    # Flag type: none for a kept crosscluster (a filter's that an override undid, a QC match's of a direct TF)
+    mc_crosscluster.metadata.loc[~mc_crosscluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool), FilterArgs.filter_flag_type_col] = None
     for image_col in mc_crosscluster_images_updated.columns:
         mc_crosscluster.set_images(
             image_name=image_col,
@@ -4150,7 +4329,14 @@ def run_encode_combine(args):
 
     # #### Assign name
     ## Rename: {prename_col}_{counter}
-    mc_crosscluster.metadata[MetadataCols.counter_col] = mc_crosscluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    # Counter: an int; a row without a prename (none expected: no label, no flag type) gets no name, and 0, not NaN,
+    # which would make every counter a float ("_0.0")
+    n_no_prename = int(mc_crosscluster[MetadataCols.prename_col].isna().sum())
+    if n_no_prename:
+        logging.warning(f"{n_no_prename} crossclusters without a prename (no label or flag type): no name")
+    mc_crosscluster.metadata[MetadataCols.counter_col] = (
+        mc_crosscluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
+        .reindex(mc_crosscluster.metadata.index).fillna(0).astype(int))
     mc_crosscluster.metadata[MetadataCols.name_new_col] = mc_crosscluster.metadata[MetadataCols.prename_col] + "_" + mc_crosscluster.metadata[MetadataCols.counter_col].astype(str)
     mc_crosscluster.metadata[MetadataCols.name_col] = mc_crosscluster.metadata[MetadataCols.name_new_col]
     mc_crosscluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -4170,10 +4356,14 @@ def run_encode_combine(args):
     # The last step of the filtered crossclusters, before they are exported to every level below: decompose each into
     # direct reference monomers. Below medium confidence, the decomposition decides whether it is a composite, with
     # its core and flank labels (composite/identify_composite_motifs.ipynb). Written back into mc_crosscluster as is.
+    # The annotations recompiled first (biosamples, cell types: sanitized, each once), as the composites take them
+    recompile_crosscluster_metadata(args, mc_crosscluster)
     logging.info("Composites: decomposing the filtered crossclusters into reference monomers (modified Bellman-Ford)...")
     mc_ref_composite, mc_ref_qc_cluster_name_dict, _ = prepare_composite_reference(mc_ref_direct, args.ref_clustered_hr_metadata)
-    filtered_rows = np.flatnonzero(~mc_crosscluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool))
-    mc_crosscluster_filtered = mc_crosscluster[filtered_rows.tolist()]
+    filtered_mask = ~mc_crosscluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool)
+    filtered_rows = np.flatnonzero(filtered_mask)
+    # By mask: none filtered gives an empty compendium (v1's MotifCompendium refuses an empty list of positions)
+    mc_crosscluster_filtered = mc_crosscluster[filtered_mask.tolist()]
     assign_mbf_composites(mc_crosscluster_filtered, mc_ref_composite, ic_scale=args.ic, verbose=args.verbose)
     write_back_rows(
         mc_crosscluster, mc_crosscluster_filtered, filtered_rows,

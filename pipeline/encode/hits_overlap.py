@@ -83,15 +83,17 @@ def overlap_counts(start, end, cluster):
     """
     Per hit: how many other hits of its cluster overlap it (by >= 1 bp; one chromosome). For hit i, the hits j of its
     cluster with start_j < end_i, less those with end_j <= start_i (they start before it too), less itself; both
-    counted at once for every cluster by sorting on (cluster, position) keys.
+    counted at once for every cluster by sorting on (cluster, position) keys. A zero-length hit (end <= start) shares
+    no base with any other: 0 overlaps, and it overlaps none of the others.
     """
     if len(start) == 0:
         return np.zeros(0, dtype=np.int64)
     key = np.asarray(cluster, dtype=np.int64) << POSITION_BITS
     start64, end64 = np.asarray(start, dtype=np.int64), np.asarray(end, dtype=np.int64)
-    counts = np.searchsorted(np.sort(key | start64), key | end64, side="left")
-    counts -= np.searchsorted(np.sort(key | end64), key | start64, side="right")
-    return counts - 1
+    valid = end64 > start64
+    counts = np.searchsorted(np.sort((key | start64)[valid]), key | end64, side="left")
+    counts -= np.searchsorted(np.sort((key | end64)[valid]), key | start64, side="right")
+    return np.where(valid, counts - 1, 0)
 
 
 def overlap_histogram(counts, cluster, n_clusters):
