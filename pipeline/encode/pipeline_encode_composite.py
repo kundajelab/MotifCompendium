@@ -808,17 +808,10 @@ def run_encode_composite(args):
             effect_max = results_df["joint_vs_ind_max"]
             effect_medium = results_df["joint_vs_ind_med_distance"]
 
-            if best_spacing % 2 == 0:
-                end_A   = MIDPOINT - best_spacing / 2 - 0.5
-                start_B = MIDPOINT + best_spacing / 2 - 0.5
-            else:
-                end_A   = MIDPOINT - best_spacing // 2 + 0.5
-                start_B = MIDPOINT + best_spacing // 2 + 1.5
-            start_A = end_A - len(seqA)
-            end_B   = start_B + len(seqB)
-
-            # Identify footprint: From start, end
-            footprint = contributions_mean[:, int(start_A + 0.5) : int(end_B + 0.5)]   # (4, len(seqA)+spacing+len(seqB))
+            # Footprint: the arrangement as the ISM stage's multisubstitute placed it, centred as a whole (seqA, the
+            # spacing, then seqB; a negative spacing overlaps them)
+            start_A = MIDPOINT - (len(seqA) + len(seqB) + best_spacing) // 2
+            footprint = contributions_mean[:, start_A : start_A + len(seqA) + best_spacing + len(seqB)]   # (4, len(seqA)+spacing+len(seqB))
 
             # Store
             contrib_motifs.append(motif)
