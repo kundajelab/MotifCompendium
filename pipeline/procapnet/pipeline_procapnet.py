@@ -470,9 +470,19 @@ def write_back_metadata(metadata: pd.DataFrame, updates: pd.DataFrame) -> pd.Dat
     Returns:
         pd.DataFrame: The updated metadata.
     """
-    metadata = metadata.combine_first(updates)
-    metadata.loc[updates.index, updates.columns] = updates
-    return metadata
+    if updates.index.duplicated().any():
+        raise ValueError(f"Rows to write back more than once: {', '.join(map(str, updates.index[updates.index.duplicated()][:5]))}")
+    # combine_first's row and column order; its dtype cast (to updates' dtypes) is not done: an int column of updates
+    # cannot hold the NaN of the other rows. The other rows and the updated ones are concatenated (dtypes upcast).
+    index = metadata.index.union(updates.index)
+    columns = metadata.columns.union(updates.columns)
+    kept_cols = [col for col in metadata.columns if col not in updates.columns]
+    if kept_cols:
+        updates = updates.join(metadata.reindex(updates.index)[kept_cols])
+    rest = metadata[~metadata.index.isin(updates.index)]
+    parts = [part for part in (rest, updates) if len(part) > 0]
+    merged = pd.concat(parts) if parts else metadata
+    return merged.reindex(index=index, columns=columns)
 
 # %%
 
