@@ -2600,7 +2600,7 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     output, export_encodecluster_constituents()): how many motifs each level of the hierarchy holds, per model (atlas:
     BPNet, ChromBPNet, ProCapNet), score (head: Counts, Profile) and class, from the levels' saved metadata:
       stage_5   encodecluster (C5): the final compendium's clusters
-      stage_4   crosscluster (C4): the combine's filtered crossclusters (C5 is made from them)
+      stage_4   crosscluster (C4): its rows in the final C5 (the combine's filtered crossclusters in an encodecluster)
       stage_3   modelcluster (C3), per model: its _filtered (its rows in the final C5)
       stage_2   contribcluster (C2), per model and score: its _filtered
       stage_1   cluster (C1), per model, score and class: its _filtered, by the category of the encodecluster level's
@@ -2648,7 +2648,8 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     c4 = pd.read_csv(paths.metadata_crosscluster_path, sep="\t", usecols=[id_col, flag_col], keep_default_na=False, na_values=[""])
     c4_flag = _as_flag(c4[flag_col])
     in_encodecluster = membership[VisualizeArgs.encodecluster_cluster_col].notna()
-    stages["stage_4"] = {"level": "crosscluster (C4)", "motifs": int((~c4_flag).sum())}
+    # Its rows in the final C5, as stages 3 to 1 (its filtered ones also hold the composites C5 removes: levels)
+    stages["stage_4"] = {"level": "crosscluster (C4)", "motifs": int(in_encodecluster.sum())}
     levels["crosscluster"] = {"all": len(c4), "filtered": int((~c4_flag).sum()), "removed": int(c4_flag.sum()),
                               "in_encodecluster": int(in_encodecluster.sum())}
 
@@ -2725,9 +2726,9 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     run_name = os.path.basename(os.path.dirname(os.path.normpath(args.output_dir)))
     header = [
         "# Motifs per level of the ENCODE MotifCompendium hierarchy (pipeline_encode.export_motif_counts(), the propagate's",
-        "# last step): stage_5 encodecluster (C5, the final compendium), stage_4 crosscluster (C4, the combine's filtered),",
-        "# stage_3 modelcluster (C3), stage_2 contribcluster (C2), stage_1 cluster (C1, by class), each its _filtered (its",
-        "# rows in the final C5); stage_0 every motif (C0, _all) and stage_B1 their FiNeMo hits. Per model (BPNet: TF atlas,",
+        "# last step): stage_5 encodecluster (C5, the final compendium); stage_4 crosscluster (C4), stage_3 modelcluster (C3),",
+        "# stage_2 contribcluster (C2), stage_1 cluster (C1, by class): each its rows in the final C5 (C4: levels in_encodecluster,",
+        "# C3-C1: _filtered); stage_0 every motif (C0, _all) and stage_B1 their FiNeMo hits. Per model (BPNet: TF atlas,",
         "# ChromBPNet: chromatin, ProCapNet: ProCap), score (Counts, Profile) and class (TF: direct by direct type A,",
         "# B = B-NZ + B-Z, C; indirect; unvalidated. Chrom, ProCap: validated, unvalidated). levels: all / filtered / removed.",
     ]
