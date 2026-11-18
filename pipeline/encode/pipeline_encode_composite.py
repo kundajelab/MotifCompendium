@@ -15,7 +15,8 @@ composite/validate_composite_motifs.ipynb (after the ISM runs):
   2. Merge: duplicate composites (centroids, until no pair is similar enough), then the soft and no-synergy composites
      of the same reference clusters; the merged ones reannotated; the no-synergy composites removed.
   3. The encodecluster level (C5): the singles and the merged composites. The crossclusters of pipeline_encode.py
-     (C4) in no encodecluster are its removed ones and the composites left out (no synergy; no subunits). As a
+     (C4) in no encodecluster are its removed ones and the composites left out (no synergy; no subunits or no ISM
+     results). As a
      clustering, each encodecluster has a number (source_cluster) and a C5 MCID, and each C4 crosscluster its
      encodecluster's number, or why it has none (<composite-dir>/metadata/motifcompendium_encode_membership.tsv);
      the encodeclusters are named as pipeline_encode.py names its crossclusters ({prename}_{counter}). The
@@ -102,13 +103,13 @@ def setup_parser():
     parser.add_argument("--column-desc-tsv", type=str, required=True,
                         help="TSV describing HTML summary table column names.")
 
-    # Input: initial metadata of each atlas (recompiled into the final compendium)
-    parser.add_argument("--tf-init-metadata", type=str, required=True,
-                        help="Initial TF-MoDISco metadata TSV of the TF atlas.")
-    parser.add_argument("--chrom-init-metadata", type=str, required=True,
-                        help="Initial TF-MoDISco metadata TSV of the Chromatin atlas.")
-    parser.add_argument("--procap-init-metadata", type=str, required=True,
-                        help="Initial TF-MoDISco metadata TSV of the ProCap atlas.")
+    # Input: initial metadata of each atlas (the ENCODE combine's; accepted, not read by this stage)
+    parser.add_argument("--tf-init-metadata", type=str, default=None,
+                        help="Initial TF-MoDISco metadata TSV of the TF atlas (not read by this stage).")
+    parser.add_argument("--chrom-init-metadata", type=str, default=None,
+                        help="Initial TF-MoDISco metadata TSV of the Chromatin atlas (not read by this stage).")
+    parser.add_argument("--procap-init-metadata", type=str, default=None,
+                        help="Initial TF-MoDISco metadata TSV of the ProCap atlas (not read by this stage).")
 
     # Compute
     parser.add_argument("-g", "--use-gpu", action="store_true", help="Use GPU for processing.")
@@ -185,6 +186,44 @@ def _is_true(values):
     return values.map(lambda v: (not pd.isna(v)) and str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
 
 
+def _encodecluster_cols():
+    """The columns the propagate (pipeline_encode.export_encodecluster_constituents()) adds to the crossclusters (C4):
+    their encodecluster's number, name, filter flag and labels (dropped before a rerun of this stage)."""
+    return [VisualizeArgs.encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
+            VisualizeArgs.encodecluster_flag_col, VisualizeArgs.encodecluster_mcid_col,
+            VisualizeArgs.encodecluster_flag_type_col, VisualizeArgs.encodecluster_composite_col,
+            VisualizeArgs.encodecluster_label_col, VisualizeArgs.encodecluster_label_core_col,
+            VisualizeArgs.encodecluster_label_flank_col, VisualizeArgs.encodecluster_simple_name_col]
+
+
+def ism_config_mismatch(config_path, composite_row, name, encid):
+    """
+    Why an ISM run is not of this composite and model (an in-place rerun of the combine can give a name to another
+    composite): its config.tsv (pipeline_encode_composite_ism.py) against the composite's name, model, motif strings
+    (seqA, seqB) and spacing, as in the composite metadata the ISM stage read (composite_row). None if it matches.
+    """
+    if not os.path.exists(config_path):
+        return "no config.tsv"
+    config = pd.read_csv(config_path, sep="\t", keep_default_na=False, na_values=[""]).iloc[0]
+    expected = {
+        "motif_name": name,
+        "ENCID": encid,
+        "seqA": composite_row[f"{CompositeArgs.composite_ref_col}_{VisualizeArgs.motif_string_col}0"],
+        "seqB": composite_row[f"{CompositeArgs.composite_ref_col}_{VisualizeArgs.motif_string_col}1"],
+        "observed_spacing": composite_row[f"{CompositeArgs.composite_ref_col}_spacing"],
+    }
+    for key, value in expected.items():
+        got = config.get(key)
+        if key == "observed_spacing":
+            both = pd.to_numeric(pd.Series([got, value], dtype=object), errors="coerce")
+            same = bool(both.isna().all() or (both.notna().all() and both.iloc[0] == both.iloc[1]))
+        else:
+            same = str(got) == str(value)
+        if not same:
+            return f"config.tsv {key} {got!r}, the composite's {value!r}"
+    return None
+
+
 def rename_singles_named_as_composites(mc_single):
     """
     C5 singles whose readable label is a composite's ("::") though they are not composites: the combine's Bellman step
@@ -235,7 +274,7 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     (mcid_prefix + number), named as the
     combine names its crossclusters ({prename}_{counter}; simple name: prename). The crossclusters of the combine (C4)
     in no encodecluster are its removed ones (mc_crosscluster_removed) and its filtered ones left out of C5 (the
-    no-synergy composites, else the composites without subunits: the level's removed compendium,
+    no-synergy composites, else the composites without subunits or ISM results: the level's removed compendium,
     removed_encode_compendium()). A C5 composite
     holds the C4 composites merged into it (their MCIDs: CompositeArgs.duplicate_members_col); a C5 single is its own
     C4 one. The encodecluster columns of an earlier run on the C4 compendia are dropped first.
@@ -251,12 +290,13 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     members_col = CompositeArgs.duplicate_members_col
     encodecluster_cluster_col = VisualizeArgs.encodecluster_cluster_col
     for mc_i in (mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed):
-        mc_i.metadata.drop(columns=[encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
-                                    VisualizeArgs.encodecluster_flag_col], errors="ignore", inplace=True)
+        mc_i.metadata.drop(columns=_encodecluster_cols(), errors="ignore", inplace=True)
 
     # Order: the singles (already the combine's order), then the composites, each by posneg, then num_seqlets
+    # (none: v1's MotifCompendium refuses an empty list of positions)
     is_composite = mc_encode[MetadataCols.composite_col].astype(str).str.lower().isin(["true", "1", "1.0"]).to_numpy()
-    mc_encode = mc_encode[_combine_order(mc_encode.metadata, is_composite.astype(int))]
+    if len(mc_encode):
+        mc_encode = mc_encode[_combine_order(mc_encode.metadata, is_composite.astype(int))]
 
     # C4 crossclusters of each C5 one: a composite's are its members' MCIDs; a single is its own C4 crosscluster,
     # found by its name (its MCID is the C5 one by now)
@@ -289,7 +329,7 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     if not_filtered:
         raise ValueError(f"C5 members that are not filtered crossclusters of the combine: {sorted(not_filtered)[:5]}")
 
-    # Left out of C5: the no-synergy composites, else the composites without subunits
+    # Left out of C5: the no-synergy composites, else the composites without subunits or ISM results
     nosynergy_crosscluster_ids = {
         crosscluster_id.strip()
         for members in mc_encode_composite_nosynergy[members_col].dropna().astype(str)
@@ -308,7 +348,7 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     mc_encode[id_col] = [f"{mcid_prefix}{number:08d}" for number in numbers]
 
     # Names: as the combine names its crossclusters (pipeline_encode.py, "Rename: {prename_col}_{counter}")
-    mc_encode.metadata[MetadataCols.counter_col] = mc_encode.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().fillna(0).astype(int)
+    mc_encode.metadata[MetadataCols.counter_col] = mc_encode.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().reindex(mc_encode.metadata.index, fill_value=0).astype(int)
     mc_encode.metadata[MetadataCols.name_new_col] = mc_encode.metadata[MetadataCols.prename_col] + "_" + mc_encode.metadata[MetadataCols.counter_col].astype(str)
     mc_encode.metadata[name_col] = mc_encode.metadata[MetadataCols.name_new_col]
     mc_encode.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
@@ -352,7 +392,8 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     final_encode_compendium() leaves out (its membership: flag types no-synergy and composite-unannotated), as the
     level's removed clusters: the no-synergy composites as they were merged (the rows of mc_encode_composite_nosynergy
     holding them, with their ISM evidence; their C4 MCIDs in CompositeArgs.duplicate_members_col), then the
-    composites without subunits (their C4 rows), each by posneg, then num_seqlets, descending (_combine_order()).
+    composites without subunits or ISM results (their C4 rows), each by posneg, then num_seqlets, descending
+    (_combine_order()).
     As a combine names its removed crossclusters: flag_remove True, flag
     type and prename (and simple name) the flag type, name {flag type}_{counter}, confidence flagged; numbered
     (source_cluster) and with C5 MCIDs after the encodeclusters (mc_encodecluster). The membership is not changed
@@ -387,7 +428,7 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
         logging.warning(f"Removed encodeclusters: {len(left_out[no_synergy])} left-out no-synergy crossclusters, "
                         f"{len(set(held))} in the no-synergy composites ({len(held) - len(set(held))} in two)")
 
-    # The composites without subunits: their C4 rows
+    # The composites without subunits or ISM results: their C4 rows
     unannotated_mask = mc_crosscluster_filtered[id_col].astype(str).isin(left_out[unannotated]).to_numpy()
     parts = []
     if nosynergy_rows:
@@ -412,8 +453,7 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     flag_types = [flag_type for flag_type, mc_i in parts for _ in range(len(mc_i))]
     mc_removed = (MotifCompendium.combine([mc_i for _, mc_i in parts], safe=safe)
                   if len(parts) > 1 else parts[0][1])
-    mc_removed.metadata.drop(columns=[VisualizeArgs.encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
-                                      VisualizeArgs.encodecluster_flag_col], errors="ignore", inplace=True)
+    mc_removed.metadata.drop(columns=_encodecluster_cols(), errors="ignore", inplace=True)
     # Order: by flag type (as parts), then posneg, then num_seqlets
     part_of = [k for k, (_, mc_i) in enumerate(parts) for _ in range(len(mc_i))]
     order = _combine_order(mc_removed.metadata, part_of)
@@ -502,6 +542,17 @@ def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered,
         mc_encodecluster, encodecluster_membership_df, mc_crosscluster_filtered, mc_encode_composite_nosynergy,
         f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
     ) if args.save_all else None
+
+    # Stale with a new C5: the motif index of an earlier one (the propagate's, which the hits read: written again by
+    # --update-constituents now or only); without --save-all, an earlier run's removed compendium
+    stale_paths = [cpaths.metadata_encodecluster_motif_index_path]
+    if not args.save_all:
+        stale_paths += [cpaths.mc_encodecluster_removed_path, cpaths.html_encodecluster_removed_path,
+                        cpaths.metadata_encodecluster_removed_path, cpaths.meme_encodecluster_removed_path]
+    for path in stale_paths:
+        if os.path.exists(path):
+            os.remove(path)
+            logging.info(f"Removed (an earlier C5's): {path}")
 
     # #### Export: the encodecluster level (<composite-dir>); added to the crossclusters and every level below
     # (--update-constituents now)
@@ -632,22 +683,38 @@ def run_encode_composite(args):
     ### COMPOSITES (composite/validate_composite_motifs.ipynb, after the ISM runs) -----------------------------
     # Load MotifCompendium: ENCODE composite
     mc_encode_composite = MotifCompendium.load(cpaths.mc_composite_path, safe=args.safe)
-    if len(mc_encode_composite) == 0:
-        # The combine found no composites (so the ISM stage ran none): no ISM evidence to read, nothing to classify or
-        # merge; C5 is the singles. The ISM outputs of an earlier run (other composites) are deleted.
-        logging.info("No composites: the ISM cooperativity and the merge are skipped; the encodecluster level (C5) is "
-                     "the filtered crossclusters")
-        for path in (cpaths.mc_composite_ism_motifs_init_path, cpaths.mc_composite_ism_motifs_path, cpaths.mc_composite_ism_path,
-                     cpaths.mc_composite_ism_dedup_path, cpaths.metadata_composite_ism_motifs_path,
-                     cpaths.metadata_composite_ism_motifs_agg_path, cpaths.html_composite_ism_path, cpaths.html_composite_ism_dedup_path):
+    # The ISM evidence and the classified composites: saved with --save-all only, else an earlier run's are deleted
+    ism_evidence_paths = (cpaths.mc_composite_ism_motifs_init_path, cpaths.mc_composite_ism_motifs_path, cpaths.mc_composite_ism_path,
+                          cpaths.metadata_composite_ism_motifs_path, cpaths.metadata_composite_ism_motifs_agg_path)
+
+    def c5_without_composites(mc_encode_composite_empty):
+        """C5 without composites (none, or none with ISM results; the ones there are left out): the singles. The ISM
+        outputs of an earlier run (other composites) are deleted."""
+        for path in ism_evidence_paths + (cpaths.mc_composite_ism_dedup_path, cpaths.html_composite_ism_path,
+                                          cpaths.html_composite_ism_dedup_path):
             if os.path.exists(path):
                 os.remove(path)
-        encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite,
-                            mc_encode_composite, unique_id_initial, html_column_desc_dict, log_path)
-        return
+        encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_empty,
+                            mc_encode_composite_empty, unique_id_initial, html_column_desc_dict, log_path)
 
-    # Metadata
+    if len(mc_encode_composite) == 0:
+        # The combine found no composites (so the ISM stage ran none): no ISM evidence to read, nothing to classify or
+        # merge; C5 is the singles
+        logging.info("No composites: the ISM cooperativity and the merge are skipped; the encodecluster level (C5) is "
+                     "the filtered crossclusters")
+        c5_without_composites(mc_encode_composite)
+        return
+    if not args.save_all:
+        for path in ism_evidence_paths:
+            if os.path.exists(path):
+                os.remove(path)
+                logging.info(f"Removed (an earlier run's; --save-all saves it): {path}")
+
+    # Metadata: the models (IDs) the composite was found in
     mc_encode_composite[CompositeArgs.num_ids_col] = mc_encode_composite[MetadataCols.id_col].str.split(",").str.len()
+    # The models with an ISM result, per composite (its classes' n_encids_* summed): not num_ids, which the merge with
+    # the composites would split into num_ids_x, num_ids_y
+    num_ism_runs_col = "num_ism_runs"
 
     # Load metadata
     mc_encode_composite_metadata_df = pd.read_csv(cpaths.metadata_composite_path, sep="\t", header=0)
@@ -661,9 +728,19 @@ def run_encode_composite(args):
     mc_encode_composite_metadata_model_explode_df = mc_encode_composite_metadata_model_df.copy()
     mc_encode_composite_metadata_model_explode_df[MetadataCols.name_col] = mc_encode_composite_metadata_model_explode_df[MetadataCols.name_col].str.split(",")
     mc_encode_composite_metadata_model_explode_df = mc_encode_composite_metadata_model_explode_df.explode(MetadataCols.name_col)
+    # Runs of the composites only (the combine's compendium; the tables are written with it)
+    composite_names = mc_encode_composite[MetadataCols.name_col].astype(str)
+    is_composite_run = mc_encode_composite_metadata_model_explode_df[MetadataCols.name_col].astype(str).isin(set(composite_names)).to_numpy()
+    if not is_composite_run.all():
+        logging.warning(f"{int((~is_composite_run).sum())} (composite, model) rows of {cpaths.metadata_composite_model_path} "
+                        f"name no composite of {cpaths.mc_composite_path}, left out: e.g. "
+                        f"{mc_encode_composite_metadata_model_explode_df.loc[~is_composite_run, MetadataCols.name_col].tolist()[:3]}")
+        mc_encode_composite_metadata_model_explode_df = mc_encode_composite_metadata_model_explode_df[is_composite_run]
 
-    # Record original composite metadata
+    # Record original composite metadata (not over the run's own columns, e.g. its model's assay)
     for composite_metadata_col in composite_cols[1:]:
+        if composite_metadata_col in mc_encode_composite_metadata_model_df.columns:
+            continue
         mc_encode_composite_metadata_model_explode_df[composite_metadata_col] = mc_encode_composite_metadata_model_explode_df[MetadataCols.name_col].map(
             mc_encode_composite_metadata_df.set_index(MetadataCols.name_col)[composite_metadata_col]
         )
@@ -697,6 +774,7 @@ def run_encode_composite(args):
     }
 
     unadjusted_runs = []  # ISM runs whose p-value predates the selection-adjusted test
+    missing_runs, mismatched_runs = [], []  # Left out: runs without results; runs of another composite (config.tsv)
     for i, row in mc_encode_composite_metadata_model_explode_df.iterrows():
         name_i = row[MetadataCols.name_col]
         id_i = row[MetadataCols.id_col]
@@ -704,6 +782,12 @@ def run_encode_composite(args):
         contrib_path_i = row[CompositeArgs.ism_contrib_path_col]
         results_path_i = row[CompositeArgs.ism_results_path_col]
         if (os.path.exists(contrib_path_i)) and (os.path.exists(results_path_i)):
+            # The run must be of this composite and model
+            mismatch_i = ism_config_mismatch(os.path.join(os.path.dirname(results_path_i), "config.tsv"), row, name_i, id_i)
+            if mismatch_i:
+                mismatched_runs.append(f"{os.path.dirname(results_path_i)}: {mismatch_i}")
+                continue
+
             ## Contributions
             with h5py.File(contrib_path_i, "r") as f:
                 contribs_mean = f["data"][:]                  # (100 seqs, 4, 2114), float16
@@ -754,6 +838,8 @@ def run_encode_composite(args):
             ism_scores[CompositeArgs.ism_p_value_col].append(p_value)
             ism_scores[CompositeArgs.ism_effect_max_col].append(effect_max)
             ism_scores[CompositeArgs.ism_effect_medium_col].append(effect_medium)
+        else:
+            missing_runs.append(os.path.dirname(results_path_i))
 
     # The cooperativity p-values must all be the selection-adjusted ones (utils_ism_stats.py)
     if unadjusted_runs:
@@ -763,6 +849,27 @@ def run_encode_composite(args):
             f"from their saved predictions first: python pipeline/encode/pipeline_encode_composite_ism_pvalues.py "
             f"--ism-dir {os.path.dirname(os.path.dirname(unadjusted_runs[0]))}"
         )
+
+    # Coverage: each composite's (composite, model) runs with ISM results
+    num_runs = composite_names.map(mc_encode_composite_metadata_model_explode_df[MetadataCols.name_col].astype(str).value_counts()).fillna(0).astype(int).to_numpy()
+    num_runs_done = composite_names.map(pd.Series(ism_scores[MetadataCols.name_col], dtype=object).astype(str).value_counts()).fillna(0).astype(int).to_numpy()
+    has_ism = num_runs_done > 0
+    logging.info(f"ISM runs with results: {len(contrib_motifs)} of {len(mc_encode_composite_metadata_model_explode_df)}; "
+                 f"composites: {int((has_ism & (num_runs_done == num_runs)).sum())} with all their runs, "
+                 f"{int((has_ism & (num_runs_done < num_runs)).sum())} with some, {int((~has_ism).sum())} with none")
+    if missing_runs:
+        logging.warning(f"{len(missing_runs)} ISM runs without results (contribs_mean.h5, results.tsv), left out: e.g. {missing_runs[:3]}")
+    if mismatched_runs:
+        logging.warning(f"{len(mismatched_runs)} ISM runs not of their composite and model (config.tsv), left out: e.g. {mismatched_runs[:3]}")
+    # Composites without ISM results: left out of C5, as the composites without subunits (flag type
+    # composite-unannotated: final_encode_compendium())
+    if not has_ism.all():
+        logging.warning(f"{int((~has_ism).sum())} composites without ISM results, left out of C5 "
+                        f"({CompositeArgs.flag_type_unannotated}): e.g. {composite_names[~has_ism].tolist()[:5]}")
+        mc_encode_composite = mc_encode_composite[has_ism.tolist()]  # By mask (v1: no empty list of positions)
+    if not has_ism.any():
+        c5_without_composites(mc_encode_composite)
+        return
 
     # Pad motifs, footprints to same length
     max_motif_len = max(m.shape[1] for m in contrib_motifs)
@@ -792,8 +899,17 @@ def run_encode_composite(args):
     # Build DataFrame: ISM scores
     ism_scores_df = pd.DataFrame(ism_scores)
 
-    # Apply Benjamini-Hochberg correction for multiple testing
-    ism_scores_df[CompositeArgs.ism_p_value_adj_col] = false_discovery_control(ism_scores_df[CompositeArgs.ism_p_value_col].values, method="bh")
+    # Apply Benjamini-Hochberg correction for multiple testing: over the runs with a p-value (a run without one: no
+    # adjusted p-value either, so no synergy)
+    p_values = pd.to_numeric(ism_scores_df[CompositeArgs.ism_p_value_col], errors="coerce").to_numpy(dtype=float)
+    tested = ~np.isnan(p_values)
+    p_values_adj = np.full(len(p_values), np.nan)
+    if tested.any():
+        p_values_adj[tested] = false_discovery_control(p_values[tested], method="bh")
+    if not tested.all():
+        logging.warning(f"{int((~tested).sum())} ISM runs without a p-value: not adjusted (BH over the other {int(tested.sum())}), "
+                        "classified no synergy")
+    ism_scores_df[CompositeArgs.ism_p_value_adj_col] = p_values_adj
 
     # Concatenate ISM scores with metadata, based on MetadataCols.name_col and MetadataCols.id_col
     composite_ism_metadata_df = ism_scores_df.merge(
@@ -932,13 +1048,15 @@ def run_encode_composite(args):
     # )
 
     # Metadata
-    mc_encode_composite_ism_motifs_class_counts[CompositeArgs.num_ids_col] = mc_encode_composite_ism_motifs_class_counts.sum(axis=1)
+    mc_encode_composite_ism_motifs_class_counts[num_ism_runs_col] = mc_encode_composite_ism_motifs_class_counts.sum(axis=1)
     # mc_encode_composite_ism_footprints_class_counts[CompositeArgs.num_ids_col] = mc_encode_composite_ism_footprints_class_counts.sum(axis=1)
 
-    # Best per composite motif: strongest evidence of cooperativity across all models
+    # Best per composite motif: strongest evidence of cooperativity across all models (class, then adjusted
+    # p-value, then the highest z-score, as the merges rank their representative)
     mc_encode_composite_ism_motifs_class_best = (
         mc_encode_composite_ism_motifs.metadata.sort_values(
-            [MetadataCols.name_col, CompositeArgs.ism_class_rank_col, CompositeArgs.ism_p_value_adj_col, CompositeArgs.ism_z_score_col], kind="stable"
+            [MetadataCols.name_col, CompositeArgs.ism_class_rank_col, CompositeArgs.ism_p_value_adj_col, CompositeArgs.ism_z_score_col],
+            ascending=[True, True, True, False], kind="stable",
         ).drop_duplicates(MetadataCols.name_col, keep="first").set_index(MetadataCols.name_col)
     )
     # mc_encode_composite_ism_footprints_class_best = (
@@ -1080,6 +1198,38 @@ def run_encode_composite(args):
     mc_encode_composite[CompositeArgs.duplicate_num_members_col] = 1
     mc_encode_composite[CompositeArgs.duplicate_score_col] = 0.0
 
+    # Each composite's ISM runs: its C4 MCID (as in duplicate_members_col), model (ID) and class rank
+    ism_runs = mc_encode_composite_ism_motifs.metadata[[MetadataCols.name_col, MetadataCols.id_col, CompositeArgs.ism_class_rank_col]].copy()
+    ism_runs["_member"] = ism_runs[MetadataCols.name_col].map(pd.Series(
+        mc_encode_composite[MetadataCols.unique_id_col].astype(str).to_numpy(), index=mc_encode_composite[MetadataCols.name_col].to_numpy()))
+    # A merged composite's labels: its representative's (comma-joined ones would give C5 names with commas)
+    representative_label_cols = {
+        MetadataCols.name_col, MetadataCols.prename_col, MetadataCols.simple_name_col, LabelCols.label_col,
+        LabelCols.label_readable_col, LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col,
+        LabelCols.label_flank_readable_col, LabelCols.direct_label_col, LabelCols.direct_label_core_col,
+        LabelCols.direct_label_core_readable_col, LabelCols.label_conf_col,
+    }
+
+    def ism_run_counts(members):
+        """
+        Per merged composite (members: its C4 MCIDs, comma-joined; index: the merged composites), its models with ISM
+        results (num_ism_runs) by class (n_encids_*): each model once, at its strongest class across the members (a
+        model of two members is not counted twice).
+        """
+        member_of = members.str.split(",").explode().str.strip()
+        runs = pd.DataFrame({"_group": member_of.index, "_member": member_of.to_numpy()}).merge(ism_runs, on="_member")
+        strongest = runs.groupby(["_group", MetadataCols.id_col])[CompositeArgs.ism_class_rank_col].min().reset_index()
+        strongest[CompositeArgs.ism_class_col] = strongest[CompositeArgs.ism_class_rank_col].map(dict(enumerate(result_priority)))
+        counts = (
+            strongest.groupby(["_group", CompositeArgs.ism_class_col]).size()
+            .unstack(fill_value=0)
+            .reindex(index=members.index, columns=result_priority, fill_value=0)
+            .rename(columns=CompositeArgs.result_col_suffix)
+            .add_prefix("n_encids_")
+        )
+        counts[num_ism_runs_col] = counts.sum(axis=1)
+        return counts
+
     def comma_union(values):
         """Flatten existing comma lists, retaining each token once in input order."""
         tokens = dict.fromkeys(
@@ -1089,7 +1239,9 @@ def run_encode_composite(args):
         return ",".join(tokens) if tokens else None
 
     def aggregate_composite_memberships(mc, cluster_col, centroid):
-        """One representative for composite/ISM fields; union other strings, sum counts."""
+        """One representative for composite/ISM fields and the labels (representative_label_cols); union other
+        strings, sum counts; num_ids: the union of the IDs; n_encids_*, num_ism_runs: recounted (ism_run_counts()).
+        Centroids: weighted as every level's cluster averages (ClusterArgs.average_weight_col)."""
         metadata = mc.metadata.reset_index(drop=True).copy()
         metadata[CompositeArgs.ism_class_rank_col] = metadata[CompositeArgs.ism_class_col].map(result_rank)
         metadata["_representative_position"] = np.arange(len(metadata))
@@ -1100,14 +1252,14 @@ def run_encode_composite(args):
         )
         best = ranked.drop_duplicates(cluster_col).set_index(cluster_col, drop=False)
         groups = metadata.groupby(cluster_col, sort=True)
-        keep = {cluster_col, CompositeArgs.soft_nosynergy_membership_col, MetadataCols.composite_col}
-        sums = {CompositeArgs.num_ids_col, MetadataCols.num_seqlet_col, MetadataCols.num_hits_col,
+        keep = {cluster_col, CompositeArgs.soft_nosynergy_membership_col, MetadataCols.composite_col} | representative_label_cols
+        sums = {MetadataCols.num_seqlet_col, MetadataCols.num_hits_col,
                 MetadataCols.total_contrib_score_col, MetadataCols.group_total_contrib_score_col, MetadataCols.num_constituents_col}
         for col in metadata:
             if col in keep or col.startswith("ism_") or col.startswith("composite_"):
                 continue
             nonnull = metadata[col].dropna()
-            if col.startswith("n_encids_") or col in sums:
+            if col in sums:
                 best[col] = groups[col].sum(min_count=1)
             elif len(nonnull) and nonnull.map(lambda value: isinstance(value, str)).all():
                 best[col] = groups[col].agg(comma_union)
@@ -1116,10 +1268,16 @@ def run_encode_composite(args):
         best[CompositeArgs.duplicate_score_col] = groups[CompositeArgs.duplicate_score_col].max()
         if CompositeArgs.soft_nosynergy_num_members_col in metadata:
             best[CompositeArgs.soft_nosynergy_num_members_col] = groups[CompositeArgs.soft_nosynergy_num_members_col].max()
+        # The models: the IDs (unioned above) counted; the ISM runs' classes recounted over the members
+        if CompositeArgs.num_ids_col in metadata:
+            best[CompositeArgs.num_ids_col] = best[MetadataCols.id_col].map(
+                lambda ids: len([i for i in str(ids).split(",") if i.strip()]) if pd.notna(ids) else 0)
+        for col, values in ism_run_counts(best[CompositeArgs.duplicate_members_col]).items():
+            best[col] = values
         if centroid:
             working = mc.copy()
             working.metadata = metadata
-            weight_col = CompositeArgs.num_ids_col if CompositeArgs.num_ids_col in metadata else None
+            weight_col = ClusterArgs.average_weight_col if ClusterArgs.average_weight_col in metadata else None
             if weight_col is not None:
                 weights = pd.to_numeric(metadata[weight_col], errors="coerce")
                 if not (np.isfinite(weights).all() and (weights > 0).all()):
@@ -1656,7 +1814,7 @@ def run_encode_composite(args):
         pipeline binds a different set of global configuration classes.  The
         implementation uses this notebook's column names and MotifCompendium APIs.
         """
-        if not len(target_mc) or not len(direct_reference_mc) or MotifMatchArgs.max_submotifs < 1:
+        if not len(target_mc) or not len(direct_reference_mc) or max_submotifs < 1:
             return
 
         target = target_mc.motifs.copy()
@@ -1679,13 +1837,14 @@ def run_encode_composite(args):
                 utils_motif.ic_scale(direct),
                 utils_motif.ic_scale(indirect),
             )
-            utils_config.set_ic_scaled_similarity(False)
 
         def normalize(motifs):
             norms = np.linalg.norm(motifs, axis=(1, 2), keepdims=True)
             return np.divide(motifs, norms, out=np.zeros_like(motifs), where=norms != 0)
 
         try:
+            # Scaled above: the similarities below without IC scaling (restored as it was, finally)
+            utils_config.set_ic_scaled_similarity(False)
             working = normalize(target)
             direct_norm, indirect_norm = normalize(direct), normalize(indirect)
             reference_norm = np.concatenate([direct_norm, indirect_norm], axis=0)
@@ -1694,7 +1853,7 @@ def run_encode_composite(args):
             reference_names = direct_names + indirect_reference_mc[MetadataCols.name_col].tolist()
             active = np.ones(len(working), dtype=bool)
 
-            for submotif_i in range(MotifMatchArgs.max_submotifs):
+            for submotif_i in range(max_submotifs):
                 candidates = direct_norm if submotif_i == 0 else reference_norm
                 candidate_raw = direct_raw if submotif_i == 0 else reference_raw
                 candidate_names = direct_names if submotif_i == 0 else reference_names
@@ -1728,8 +1887,7 @@ def run_encode_composite(args):
                 )
                 working[~active] = 0
         finally:
-            if ic_scale:
-                utils_config.set_ic_scaled_similarity(True)
+            utils_config.set_ic_scaled_similarity(ic_scale)
 
 
     ### Annotate: Best label
@@ -1751,10 +1909,6 @@ def run_encode_composite(args):
     for submotif_i in range(CompositeArgs.max_submotifs_composite):
         mc_encode_composite[f"{LabelCols.best_label_ref_col}_name{submotif_i}"] = None
         mc_encode_composite[f"{LabelCols.best_label_ref_col}_score{submotif_i}"] = 0.0
-
-    mc_encode_composite.metadata["_motif_row"] = np.arange(len(mc_encode_composite))
-    mc_encode_composite_metadata_updated = mc_encode_composite.metadata.set_index(MetadataCols.unique_id_col)
-    mc_encode_composite_images_updated = pd.DataFrame(index=mc_encode_composite_metadata_updated.index)
 
     # Update Core, Core (Direct), Flank
     mc_encode_composite[LabelCols.label_readable_col] = mc_encode_composite[LabelCols.label_col]
@@ -1778,6 +1932,12 @@ def run_encode_composite(args):
         None
     )
 
+    # Each row's best-label columns and images (by position; every value, None included)
+    best_label_values = {
+        col: mc_encode_composite[col].tolist() for col in mc_encode_composite.columns()
+        if col.startswith(f"{LabelCols.best_label_ref_col}_")
+    }
+    best_label_images = {}
     for motif_row, (_, row) in enumerate(mc_encode_composite.metadata.iterrows()):
         # MotifCompendium: Subset
         mc_encode_composite_i = mc_encode_composite[[motif_row]]
@@ -1818,34 +1978,20 @@ def run_encode_composite(args):
                 logo_trimming=0,
             )
     
-        ## Update: Metadata, Images
-        mc_encode_composite_metadata_updated = mc_encode_composite_metadata_updated.combine_first(mc_encode_composite_i.metadata.set_index(MetadataCols.unique_id_col))
-        mc_encode_composite_metadata_updated.update(mc_encode_composite_i.metadata.set_index(MetadataCols.unique_id_col))
-        new_image_cols = [image_col for image_col in mc_encode_composite_i.images() if image_col.startswith(LabelCols.best_label_ref_col)]
-        mc_encode_composite_i_new_images = pd.DataFrame({
-            image_col: pd.Series(
-                mc_encode_composite_i.get_images(image_col),
-                index=mc_encode_composite_i.metadata.set_index(MetadataCols.unique_id_col).index,
-            )
-            for image_col in new_image_cols
-        })
-        mc_encode_composite_images_updated = mc_encode_composite_images_updated.combine_first(mc_encode_composite_i_new_images)
-        mc_encode_composite_images_updated.update(mc_encode_composite_i_new_images)
+        ## Update: Metadata, Images (the row's best-label ones)
+        for col in mc_encode_composite_i.columns():
+            if col.startswith(f"{LabelCols.best_label_ref_col}_"):
+                best_label_values.setdefault(col, [None] * len(mc_encode_composite))[motif_row] = mc_encode_composite_i[col].iloc[0]
+        for image_col in mc_encode_composite_i.images():
+            if image_col.startswith(LabelCols.best_label_ref_col):
+                best_label_images.setdefault(image_col, [None] * len(mc_encode_composite))[motif_row] = mc_encode_composite_i.get_images(image_col)[0]
 
     # Apply updates: Metadata, Images
-    mc_encode_composite.metadata = (
-        mc_encode_composite_metadata_updated.reset_index()
-        .sort_values("_motif_row", kind="stable")
-        .drop(columns="_motif_row")
-        .reset_index(drop=True)
-    )
-    for image_col in mc_encode_composite_images_updated.columns:
-        mc_encode_composite.set_images(
-            image_name=image_col,
-            images=[x if pd.notna(x) else None for x in mc_encode_composite_images_updated
-                    .reindex(mc_encode_composite[MetadataCols.unique_id_col].to_numpy())[image_col]],
-        )
-    del mc_encode_composite_metadata_updated, mc_encode_composite_images_updated
+    for col, values in best_label_values.items():
+        mc_encode_composite[col] = values
+    for image_col, images in best_label_images.items():
+        mc_encode_composite.set_images(image_name=image_col, images=images)
+    del best_label_values, best_label_images
 
 
     ## Set label readable type

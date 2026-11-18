@@ -236,9 +236,9 @@ def setup_parser():
     parser.add_argument("--ref-invitro", type=str, required=True,
                         help="Reference in-vitro PFM/MotifCompendium (used by the TF and ENCODE stages).")
     parser.add_argument("--tf-class", type=str, default=None,
-                        help="TFClass TSV for TF-family annotation (optional; TF stages).")
+                        help="TFClass TSV for TF-family annotation (required by the tf-counts, tf-profile and tf-combine stages).")
     parser.add_argument("--human-tf", type=str, default=None,
-                        help="Human TF CSV for DBD annotation (optional; TF stages).")
+                        help="Human TF CSV for DBD annotation (required by the tf-counts, tf-profile and tf-combine stages).")
 
     parser.add_argument("--column-desc-tsv", type=str, required=True,
                         help="TSV describing HTML summary table column names.")
@@ -257,7 +257,8 @@ def setup_parser():
     parser.add_argument("--mc-qc-pass-lowq", type=str, default=None,
                         help="ENCODE stage (optional): low-quality MotifCompendium object (.mc) from the prior QC-pass run.")
     parser.add_argument("--metadata-edited", type=str, default=None,
-                        help="ENCODE stage: manually edited filtered-metadata CSV.")
+                        help="ENCODE stage (optional): manually edited filtered-metadata CSV, this run's C4 metadata curated "
+                             "(rows matched by MCID; a sheet of another run is refused).")
     parser.add_argument("--hg38-fasta", type=str, default=None,
                         help="ENCODE hits stage: hg38 genome FASTA, for hits annotation (and the composite ISM stage's "
                              "background sequences, without --ism-genome-fa).")
@@ -392,11 +393,10 @@ if __name__ == "__main__":
 
     # Stages 'encode-*': Required inputs are checked here, before the stages that precede them.
     # The QC inputs (--mc-qc-remove-removed, --mc-qc-pass-filtered, --mc-qc-pass-lowq) are optional:
-    # each QC step is skipped without its input.
+    # each QC step is skipped without its input; so is --metadata-edited (None: no curated sheet).
     required = {
-        "encode-combine": ("tf_init_metadata", "chrom_init_metadata", "procap_init_metadata", "metadata_edited"),
+        "encode-combine": ("tf_init_metadata", "chrom_init_metadata", "procap_init_metadata"),
         "encode-composite-ism": ("all_paths_tsv",),
-        "encode-composite": ("tf_init_metadata", "chrom_init_metadata", "procap_init_metadata"),
         "encode-hits": ("hg38_fasta", "gencode_gtf"),
     }
     for stage, stage_required in required.items():
