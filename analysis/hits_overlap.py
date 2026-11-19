@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Genomic overlap of an ENCODE MotifCompendium run's FiNeMo hits by C5 cluster (encodecluster): genome-wide tracks and
+Genomic overlap of an ENCODE MotifCompendium run's FiNeMo hits by C6 cluster (encodecluster): genome-wide tracks and
 the positions where hits of different clusters stack up. From the run's hits stage outputs
 (<run>/encode/export/hits_annotated/<ENCID>.hits.annotated.tsv.gz: every hit with its cluster, hits_bed_cluster), every
-hit mapped to a final C5 cluster:
+hit mapped to a final C6 cluster:
   - its overlaps: the other hits of its cluster sharing >= 1 bp with it (any experiment; pipeline/encode/hits_overlap.py);
   - tracks (bigWig, hits per bp): all_hits (A), overlapping_hits (B: those with at least one overlap),
     nonoverlapping_hits (A - B: those overlapped by no hit of their own cluster), distinct_clusters (clusters with a
@@ -12,7 +12,7 @@ hit mapped to a final C5 cluster:
     cluster, so the hits of more than t different clusters (two such hits of one cluster on the same bp would overlap
     each other): regions/nonoverlapping_gt{t}.bed (+ .tsv: the clusters, hits, experiments), the cluster pairs most often
     together in them (cluster_pairs_gt{t}.tsv);
-  - per cluster: the overlap columns the hits stage adds (cluster_overlap.tsv) and a preliminary C5 HTML with them
+  - per cluster: the overlap columns the hits stage adds (cluster_overlap.tsv) and a preliminary C6 HTML with them
     (motifcompendium_encode_overlap.html; the run's own HTML is not touched).
     python hits_overlap.py --run-dir <run> [--out-dir <run>/analysis/hits_overlap] [--processes 6] [--thresholds 2 5]
 The hits as compact arrays (shards): the hits stage's when it kept them (--keep-hits-shards), else built in
@@ -64,8 +64,12 @@ def first_existing(*paths):
 def _shard_file(annotated_path, shard_path, cluster_codes, chrom_codes, experiment):
     if os.path.exists(shard_path) and os.path.exists(shard_path + ".offsets.npy"):
         return experiment, None  # done earlier
-    df = pd.read_csv(annotated_path, sep="\t", usecols=["chrom", "start", "end", "hits_bed_cluster"],
-                     dtype={"chrom": str, "hits_bed_cluster": str})
+    # The cluster column: encodecluster_name (since the level rename, 2026-11-19), else hits_bed_cluster; as
+    # hits_bed_cluster for pipeline/encode/hits_overlap.py
+    header = pd.read_csv(annotated_path, sep="\t", nrows=0).columns
+    cluster_col = "encodecluster_name" if "encodecluster_name" in header else "hits_bed_cluster"
+    df = pd.read_csv(annotated_path, sep="\t", usecols=["chrom", "start", "end", cluster_col],
+                     dtype={"chrom": str, cluster_col: str}).rename(columns={cluster_col: "hits_bed_cluster"})
     return experiment, ho.write_shard(df, cluster_codes, chrom_codes, experiment, shard_path)
 
 
@@ -226,7 +230,7 @@ def cluster_pairs(hits, names, labels, n_regions):
 
 
 #### PRELIMINARY HTML ----------------------------------------------------------
-def write_html(run_dir, c5_mc_path, overlap, out_path, column_desc_tsv):
+def write_html(run_dir, c6_mc_path, overlap, out_path, column_desc_tsv):
     sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
     import MotifCompendium
     import MotifCompendium.utils.plotting as utils_plotting
@@ -234,7 +238,7 @@ def write_html(run_dir, c5_mc_path, overlap, out_path, column_desc_tsv):
     pipeline_encode.set_default_configs()
     configs = pipeline_encode.configs.PROFILES["ENCODE"]
     VisualizeArgs, HitsCols, MetadataCols = configs["VisualizeArgs"](), configs["HitsCols"](), configs["MetadataCols"]()
-    mc = MotifCompendium.load(c5_mc_path, safe=False)
+    mc = MotifCompendium.load(c6_mc_path, safe=False)
     table = overlap.reindex(mc[MetadataCols.name_col].astype(str).to_numpy())
     for col in [HitsCols.hits_overlap_col, HitsCols.hits_overlap_median_col] + ho.overlap_bin_cols():
         mc[col] = table[col].to_numpy()
@@ -279,22 +283,25 @@ def main():
     hits_args = json.load(open(os.path.join(meta_dir, "args_hits.json")))["parser_args"]
     fasta = args.hg38_fasta or hits_args.get("hg38") or hits_args.get("hg38_fasta")
     chroms, lengths = ho.genome_chromosomes(fasta)
-    c5_meta_path = first_existing(os.path.join(meta_dir, "motifcompendium_encode_filtered_metadata.tsv"),
+    c6_meta_path = first_existing(os.path.join(meta_dir, "motifcompendium_encodecluster_filtered_metadata.tsv"),
+                                  os.path.join(meta_dir, "motifcompendium_encode_filtered_metadata.tsv"),
                                   os.path.join(meta_dir, "motifcompendium_encode_metadata.tsv"))
-    c5 = pd.read_csv(c5_meta_path, sep="\t", dtype=str, keep_default_na=False, low_memory=False)
-    names = c5["name"].to_numpy(dtype=object)
-    labels = c5["label"].to_numpy(dtype=object)
-    log(f"{run}: {len(c5)} C5 clusters ({os.path.basename(c5_meta_path)}), {len(chroms)} contigs ({fasta})")
+    c6 = pd.read_csv(c6_meta_path, sep="\t", dtype=str, keep_default_na=False, low_memory=False)
+    names = c6["name"].to_numpy(dtype=object)
+    labels = c6["label"].to_numpy(dtype=object)
+    log(f"{run}: {len(c6)} C6 clusters ({os.path.basename(c6_meta_path)}), {len(chroms)} contigs ({fasta})")
 
     # The experiments, in the hits stage's order (its shards' numbers)
-    metadata_hits = pd.read_csv(os.path.join(meta_dir, "motifcompendium_encode_metadata_hits.tsv"), sep="\t", index_col=0)
+    metadata_hits = pd.read_csv(first_existing(os.path.join(meta_dir, "motifcompendium_encodecluster_metadata_hits.tsv"),
+                                               os.path.join(meta_dir, "motifcompendium_encode_metadata_hits.tsv")),
+                                sep="\t", index_col=0)
     annotated_dir = os.path.join(run, "encode", "export", "hits_annotated")
     annotated = [p for p in (os.path.join(annotated_dir, f"{i}.hits.annotated.tsv.gz") for i in metadata_hits.index) if os.path.exists(p)]
     if args.max_experiments:
         annotated = annotated[: args.max_experiments]
     experiments = [os.path.basename(p).split(".")[0] for p in annotated]
 
-    # Shards: the hits stage's (codes: its clusters; only the C5 ones are kept here), else built
+    # Shards: the hits stage's (codes: its clusters; only the C6 ones are kept here), else built
     stage_shards = os.path.join(run, "encode", "export", "hits_overlap_shards")
     if os.path.exists(os.path.join(stage_shards, "clusters.tsv")) and not args.max_experiments:
         stage_clusters = pd.read_csv(os.path.join(stage_shards, "clusters.tsv"), sep="\t")["cluster"].astype(str).tolist()
@@ -304,7 +311,7 @@ def main():
         shard_paths = [p for p in stage_experiments["shard"] if p]
         experiments = [os.path.basename(p).split(".")[0] for p in stage_experiments["hits_annotated"]]  # the shards' numbers
         if (remap != np.arange(len(remap)))[: len(names)].any():
-            raise ValueError("the hits stage's cluster codes do not start with the C5 clusters in order: rebuild the shards")
+            raise ValueError("the hits stage's cluster codes do not start with the C6 clusters in order: rebuild the shards")
         allowed = remap >= 0
         log(f"shards: the hits stage's ({len(shard_paths)}): {stage_shards}")
     else:
@@ -312,7 +319,7 @@ def main():
         log(f"shards: from {len(annotated)} annotated hits files...")
         shard_paths, n_hits, n_unplaced = build_shards(annotated, list(names), chroms, os.path.join(out, "shards"), args.shard_processes)
         allowed = None
-        log(f"shards: {n_hits:,} hits of C5 clusters ({n_unplaced:,} on contigs not in the FASTA left out), {time.time() - t0:.0f} s")
+        log(f"shards: {n_hits:,} hits of C6 clusters ({n_unplaced:,} on contigs not in the FASTA left out), {time.time() - t0:.0f} s")
 
     # Per chromosome, largest first
     tmp_dir = os.path.join(out, "tmp")
@@ -358,15 +365,15 @@ def main():
     # Per cluster
     table = ho.overlap_table(histogram, names)
     counted = table[ho.overlap_bin_cols()].sum(axis=1)
-    cluster_table = pd.DataFrame({"name": names, "label": labels, "composite": c5["composite"].to_numpy(),
-                                  "label_confidence": c5["label_confidence"].to_numpy(),
+    cluster_table = pd.DataFrame({"name": names, "label": labels, "composite": c6["composite"].to_numpy(),
+                                  "label_confidence": c6["label_confidence"].to_numpy(),
                                   "n_hits": counted.to_numpy()}).set_index("name").join(table)
     cluster_table["n_hits_overlap_frac"] = cluster_table["n_hits_overlap"] / cluster_table["n_hits"].replace(0, np.nan)
 
     # Regions
     os.makedirs(os.path.join(out, "regions"), exist_ok=True)
-    summary = [f"run: {run}", f"C5 clusters: {len(names)}; experiments: {len(experiments)}",
-               f"hits of C5 clusters: {int(counted.sum()):,}; with at least one overlap (same cluster): "
+    summary = [f"run: {run}", f"C6 clusters: {len(names)}; experiments: {len(experiments)}",
+               f"hits of C6 clusters: {int(counted.sum()):,}; with at least one overlap (same cluster): "
                f"{int(table['n_hits_overlap'].sum()):,} ({table['n_hits_overlap'].sum() / max(counted.sum(), 1):.1%})"]
     st = pd.DataFrame(stats)
     summary.append(f"bp with hits: {int(st['bp_hits'].sum()):,}; with hits of >= 2 clusters: {int(st['bp_distinct_ge2'].sum()):,}; "
@@ -404,10 +411,11 @@ def main():
     log("\n".join(summary))
 
     if not args.no_html:
-        c5_mc = first_existing(os.path.join(run, "encode", "mc", "motifcompendium_encode_filtered.mc"),
+        c6_mc = first_existing(os.path.join(run, "encode", "mc", "motifcompendium_encodecluster_filtered.mc"),
+                               os.path.join(run, "encode", "mc", "motifcompendium_encode_filtered.mc"),
                                os.path.join(run, "encode", "mc", "motifcompendium_encode.mc"))
-        write_html(run, c5_mc, cluster_table, os.path.join(out, "motifcompendium_encode_overlap.html"), hits_args.get("column_desc_tsv"))
-        log("html: motifcompendium_encode_overlap.html")
+        write_html(run, c6_mc, cluster_table, os.path.join(out, "motifcompendium_encodecluster_overlap.html"), hits_args.get("column_desc_tsv"))
+        log("html: motifcompendium_encodecluster_overlap.html")
     if allowed is None and not args.keep_shards:
         shutil.rmtree(os.path.join(out, "shards"), ignore_errors=True)
     log("done")

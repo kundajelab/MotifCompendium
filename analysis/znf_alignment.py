@@ -168,13 +168,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def encode_mc_path(run_dir):
-    """The run's C5 compendium: motifcompendium_encode_filtered.mc (runs with the C5 filter, since 2026-11-09), else
-    motifcompendium_encode.mc (earlier runs)."""
-    for name in ("motifcompendium_encode_filtered.mc", "motifcompendium_encode.mc"):
+    """The run's C6 compendium: motifcompendium_encodecluster_filtered.mc (since the level rename, 2026-11-19), else
+    motifcompendium_encode_filtered.mc (runs with the C6 filter, 2026-11-09 on: v29, v30), else motifcompendium_encode.mc
+    (earlier runs)."""
+    for name in ("motifcompendium_encodecluster_filtered.mc", "motifcompendium_encode_filtered.mc", "motifcompendium_encode.mc"):
         path = os.path.join(run_dir, "encode", "mc", name)
         if os.path.exists(path):
             return path
-    raise FileNotFoundError(f"no C5 compendium in {run_dir}/encode/mc")
+    raise FileNotFoundError(f"no C6 compendium in {run_dir}/encode/mc")
 
 
 def main() -> None:

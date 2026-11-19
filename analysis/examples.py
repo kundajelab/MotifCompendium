@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Example panels of an ENCODE MotifCompendium run: its top final motifs, top composites, top BPNet ZNF motifs.
 
-Every row: the motif's readable name and logo, then its instances (hits) in the run (the final compendium's, C5:
+Every row: the motif's readable name and logo, then its instances (hits) in the run (the final compendium's, C6:
 --run-dir/encode), as in the hits stage's annotation (encode/export/hits_annotated): the number (bar; the axis to the
 top motif's of "encode", in all panels), the region types (stacked bar: promoter, exonic, intronic, distal, in
 MotifCompendium's logo colours; legend under the column), the distance to the nearest TSS (box: quartiles, whiskers at
@@ -16,7 +16,7 @@ labelled under the bottom row). Logos: MotifCompendium's (LogoPlottingInput, its
                         logos aligned to the composite's (the stored start refined to the best cosine within
                         +/- --refine-window bp: some stored starts are off by one); a grey box over the three rows
                         where the two subunits' logos overlap
-  bpnet-znfs            the top --top-znfs (5) BPNet ZNF motifs (C0: <run>/bpnet/{counts,profile}/mc/
+  bpnet-znfs            the top --top-znfs (5) BPNet ZNF motifs (C1: <run>/bpnet/{counts,profile}/mc/
                         motifcompendium_motif_filtered.mc, of the TFs with a B1H motif) by B1H alignment score, one
                         per final motif; the instances columns: its final motif's (encodecluster_name); under each,
                         the matched B1H fingers (--b1h), aligned to the motif, each scaled to its window's norm and
@@ -152,12 +152,20 @@ def _init_scan(names):
     _NAMES.update(names)
 
 
+def hits_cluster_col(path: str) -> str:
+    """An annotated hits file's cluster column: encodecluster_name (since the level rename, 2026-11-19), else
+    hits_bed_cluster (earlier runs)."""
+    header = pd.read_csv(path, sep="\t", nrows=0).columns
+    return "encodecluster_name" if "encodecluster_name" in header else "hits_bed_cluster"
+
+
 def _scan_file(path: str) -> dict:
     """One annotated hits file: per motif of interest, the histogram of its hits' distance to the TSS."""
-    table = pd.read_csv(path, sep="\t", usecols=["hits_bed_cluster", "distToTSS"], dtype={"hits_bed_cluster": str})
-    table = table[table["hits_bed_cluster"].isin(_NAMES)]
+    cluster_col = hits_cluster_col(path)
+    table = pd.read_csv(path, sep="\t", usecols=[cluster_col, "distToTSS"], dtype={cluster_col: str})
+    table = table[table[cluster_col].isin(_NAMES)]
     return {name: np.histogram(np.abs(d.to_numpy(dtype=float)), TSS_BINS)[0]
-            for name, d in table.groupby("hits_bed_cluster")["distToTSS"]}
+            for name, d in table.groupby(cluster_col)["distToTSS"]}
 
 
 def dist_to_tss(hits_dir: str, names: list, cache_path: str, processes: int, rescan: bool) -> dict:
@@ -520,7 +528,7 @@ def panel_znfs(znfs: list, xmax: float, path_stem: str) -> None:
                 ax.axvline(x - 0.5, color=LOGO_COLORS["T"], linestyle="--", linewidth=0.4, alpha=0.7)
                 ax.axvline(x + 2.5, color=LOGO_COLORS["C"], linestyle="--", linewidth=0.4, alpha=0.7)
         stats_cells(fig, grid, r, columns, m, xmax, k == len(znfs) - 1)
-        rows.append({**common_columns(m), "bpnet_motif": z["c0_name"], "head": z["head"],
+        rows.append({**common_columns(m), "bpnet_motif": z["c1_name"], "head": z["head"],
                      "b1h_score": z["score"], "b1h_isoform": z["isoform"], "orientation": z["orientation"],
                      "alignment": z["alignment"],
                      "fingers": ",".join(f"F{f['finger'] + 1}@{f['start']}" for f in fingers)})
@@ -570,14 +578,14 @@ def composite_subunits(row: pd.Series, motif: np.ndarray, ref: pd.DataFrame, ref
 
 
 def bpnet_c0_motifs(run_dir: str, encode_names: set, b1h_tfs: set) -> pd.DataFrame:
-    """The BPNet C0 motifs (both heads) of the TFs with a B1H motif whose final motif is in the final compendium."""
+    """The BPNet C1 motifs (both heads) of the TFs with a B1H motif whose final motif is in the final compendium."""
     frames = []
     for head in ("counts", "profile"):
         path = os.path.join(run_dir, "bpnet", head, "mc", "motifcompendium_motif_filtered.mc")
-        c0 = read_metadata(path)
-        frames.append(c0.assign(_path=path, _position=np.arange(len(c0)), _head=head))
-    c0 = pd.concat(frames, ignore_index=True)
-    return c0[c0["target"].isin(b1h_tfs) & c0["encodecluster_name"].isin(encode_names)].copy()
+        c1 = read_metadata(path)
+        frames.append(c1.assign(_path=path, _position=np.arange(len(c1)), _head=head))
+    c1 = pd.concat(frames, ignore_index=True)
+    return c1[c1["target"].isin(b1h_tfs) & c1["encodecluster_name"].isin(encode_names)].copy()
 
 
 ALIGNMENT_PENALTIES = ("overlap_penalty_f1", "overlap_penalty_f2", "skip_penalty_f1", "skip_penalty_f2",
@@ -605,16 +613,16 @@ def _realign_chunk(tasks: list) -> list:
     return out
 
 
-def realign_b1h(c0: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: int, cache_dir: str,
+def realign_b1h(c1: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: int, cache_dir: str,
                 realign: bool) -> pd.DataFrame:
-    """The C0 motifs' B1H alignments recomputed with run_modified_bellman_ford_alignment()'s defaults, as
+    """The C1 motifs' B1H alignments recomputed with run_modified_bellman_ford_alignment()'s defaults, as
     pipeline_bpnet aligns them (each motif to every isoform of its TF, the B1H IC-scaled, both without zero flanks;
     the best score): smith-waterman_score, _name, _orientation, _action replaced. Cached per penalty set in
     cache_dir (b1h_alignments_<penalties>.tsv.gz)."""
     penalties = alignment_defaults()
     tag = "_".join(f"{k.replace('_penalty_', '')}{v:g}" for k, v in penalties.items())
     cache_path = os.path.join(cache_dir, f"b1h_alignments_{tag}.tsv.gz")
-    keys = (c0["_head"] + ":" + c0["_position"].astype(str)).to_numpy()
+    keys = (c1["_head"] + ":" + c1["_position"].astype(str)).to_numpy()
     cached = None
     if os.path.exists(cache_path) and not realign:
         cached = pd.read_csv(cache_path, sep="\t", index_col="key", keep_default_na=False)
@@ -626,7 +634,7 @@ def realign_b1h(c0: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: i
         for j, row in b1h.iterrows():
             by_tf.setdefault(row["TF"], []).append((row["name"], utils_motif.trim_motif(proteins[j], 0)))
         tasks = []
-        for path, group in c0.groupby("_path", sort=False):
+        for path, group in c1.groupby("_path", sort=False):
             motifs = read_motifs(path, group["_position"].to_numpy())
             for (_, row), motif in zip(group.iterrows(), motifs):
                 tasks.append((f"{row['_head']}:{row['_position']}", utils_motif.trim_motif(motif, 0),
@@ -648,24 +656,24 @@ def realign_b1h(c0: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: i
     else:
         logging.info(f"B1H alignments: {cache_path}")
     aligned = cached.loc[keys]
-    c0 = c0.copy()
-    c0["smith-waterman_score"] = aligned["score"].astype(float).to_numpy()
-    c0["smith-waterman_name"] = aligned["name"].to_numpy()
-    c0["smith-waterman_orientation"] = aligned["orientation"].to_numpy()
-    c0["smith-waterman_action"] = aligned["action"].to_numpy()
-    return c0
+    c1 = c1.copy()
+    c1["smith-waterman_score"] = aligned["score"].astype(float).to_numpy()
+    c1["smith-waterman_name"] = aligned["name"].to_numpy()
+    c1["smith-waterman_orientation"] = aligned["orientation"].to_numpy()
+    c1["smith-waterman_action"] = aligned["action"].to_numpy()
+    return c1
 
 
-def select_znfs_by_score(c0: pd.DataFrame, n: int) -> pd.DataFrame:
+def select_znfs_by_score(c1: pd.DataFrame, n: int) -> pd.DataFrame:
     """The top n by B1H alignment score, the best one per final motif."""
-    return c0.sort_values("smith-waterman_score", ascending=False).drop_duplicates("encodecluster_name").head(n)
+    return c1.sort_values("smith-waterman_score", ascending=False).drop_duplicates("encodecluster_name").head(n)
 
 
-def select_znfs_by_instances(c0: pd.DataFrame, encode: pd.DataFrame, ref: pd.DataFrame, dbd: str,
+def select_znfs_by_instances(c1: pd.DataFrame, encode: pd.DataFrame, ref: pd.DataFrame, dbd: str,
                              n: int) -> pd.DataFrame:
     """The final motifs labelled a ZNF's (their best label reference's DBD, HumanTF_DBD, contains dbd) with a B1H
     aligned BPNet motif, the top n by instances; each with its best aligned BPNet motif (by score)."""
-    best = c0.sort_values("smith-waterman_score", ascending=False).drop_duplicates("encodecluster_name")
+    best = c1.sort_values("smith-waterman_score", ascending=False).drop_duplicates("encodecluster_name")
     final = encode.set_index("name")
     best = best.assign(_n_hits=best["encodecluster_name"].map(final["n_hits_total"]).to_numpy(),
                        _dbd=best["encodecluster_name"].map(final["best_label_reference_name0"])
@@ -734,13 +742,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def encode_mc_path(run_dir):
-    """The run's C5 compendium: motifcompendium_encode_filtered.mc (runs with the C5 filter, since 2026-11-09), else
-    motifcompendium_encode.mc (earlier runs)."""
-    for name in ("motifcompendium_encode_filtered.mc", "motifcompendium_encode.mc"):
+    """The run's C6 compendium: motifcompendium_encodecluster_filtered.mc (since the level rename, 2026-11-19), else
+    motifcompendium_encode_filtered.mc (runs with the C6 filter, 2026-11-09 on: v29, v30), else motifcompendium_encode.mc
+    (earlier runs)."""
+    for name in ("motifcompendium_encodecluster_filtered.mc", "motifcompendium_encode_filtered.mc", "motifcompendium_encode.mc"):
         path = os.path.join(run_dir, "encode", "mc", name)
         if os.path.exists(path):
             return path
-    raise FileNotFoundError(f"no C5 compendium in {run_dir}/encode/mc")
+    raise FileNotFoundError(f"no C6 compendium in {run_dir}/encode/mc")
 
 
 def main() -> None:
@@ -816,7 +825,7 @@ def main() -> None:
             items.append({"record": record, "motif": motif, "L": stored.shape[0],
                           "fingers": znf_fingers(row, b1h, args.b1h, motif, not args.stored_alignments),
                           "isoform": row["smith-waterman_name"], "score": float(row["smith-waterman_score"]),
-                          "orientation": row["smith-waterman_orientation"], "c0_name": row["name"],
+                          "orientation": row["smith-waterman_orientation"], "c1_name": row["name"],
                           "head": row["_head"], "alignment": alignment,
                           "detail": f"{row['target']} ChIP-seq, {row['biosample']}\n{HEAD_LABEL[row['_head']]}; "
                                     f"final: {erow['name']}"})

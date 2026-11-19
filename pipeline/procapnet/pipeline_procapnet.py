@@ -16,7 +16,7 @@ same code as those two scripts.
 Every stage directory is derived from a single --output-dir root, and the combine stage
 reads the counts and profile stage directories directly:
 
-  <root>/counts       <root>/profile       <root>/combined
+  <root>/counts       <root>/profile       <root>/all-heads
 
 Use --stages to run a subset (e.g. `--stages combine` to re-run only the combine stage on
 existing counts/profile outputs under the same root).
@@ -90,7 +90,7 @@ def setup_parser():
     parser.add_argument("-vr", "--mcid-version", type=str, default="V0", help="The version to use in the unique identifier (e.g., V1).")
 
     # Output
-    parser.add_argument("-o", "--output-dir", type=str, required=True, help="Root output directory; the counts/profile/combined stage directories are derived from it.")
+    parser.add_argument("-o", "--output-dir", type=str, required=True, help="Root output directory; the counts/profile/all-heads stage directories are derived from it.")
 
     # Input: per head (counts, profile)
     for head in ("counts", "profile"):
@@ -160,7 +160,7 @@ def stage_dirs(root):
     return {
         "counts":  os.path.join(root, "counts"),
         "profile": os.path.join(root, "profile"),
-        "combine": os.path.join(root, "combined"),
+        "combine": os.path.join(root, "all-heads"),
     }
 
 
@@ -949,7 +949,7 @@ def run_procap_sequential(args):
     ### PATHS --------------------------------------------------------------------
     ## Derived identifiers
     head_type = args.head_type
-    unique_id_initial = f'{MetadataCols.unique_id_col}.{args.mcid_version}'
+    unique_id_initial = configs.mcid_root(MetadataCols.unique_id_col, args.mcid_version)
     label_initial = MetadataCols.atlas_type + "-" + head_type
 
     ## Derived clustering column names
@@ -1329,7 +1329,7 @@ def run_procap_sequential(args):
     # To: pos_patterns.ENCSR165QKR_PROCAP_HCT116_counts_pattern_0
 
     ## Add: Unique ID
-    mc[MetadataCols.unique_id_col] = unique_id_initial + f".C0.{MetadataCols.atlas_type}.{head_type}." + mc.metadata.index.map('{:08d}'.format)
+    mc[MetadataCols.unique_id_col] = unique_id_initial + configs.mcid_level(1, MetadataCols.atlas_type, head_type) + mc.metadata.index.map('{:08d}'.format)
 
     # ### Calculate metrics
     logging.info("Calculating motif metrics and filter metrics...")
@@ -1678,7 +1678,13 @@ def run_procap_sequential(args):
     )  # Add strings
 
     ## Add: Unique ID
-    mc_cluster[MetadataCols.unique_id_col] = unique_id_initial + f".C1.{MetadataCols.atlas_type}.{head_type}." + mc_cluster.metadata.index.map('{:08d}'.format)
+    # C2 MCIDs also name, after their number, the group each cluster was made within (ClusterArgs.cluster_within,
+    # the cell type): MCID_V1_C2_Chrom_counts_00000001_HepG2. The number first: a level's MCIDs sort in their rows'
+    # order, as the MCID-indexed merges below need (combine_first and Index.union sort the index)
+    mcid_numbers = pd.Series(mc_cluster.metadata.index.map('{:08d}'.format), index=mc_cluster.metadata.index)
+    mc_cluster[MetadataCols.unique_id_col] = (unique_id_initial + configs.mcid_level(2, MetadataCols.atlas_type, head_type)
+                                              + mcid_numbers + configs.MCID_SEP
+                                              + configs.mcid_fields(mc_cluster[ClusterArgs.cluster_within]))
 
 
     ### Aggregate: Annotations
@@ -2147,7 +2153,7 @@ def run_procap_sequential(args):
     )  # Add strings
 
     ## Add: Unique ID
-    mc_contribcluster[MetadataCols.unique_id_col] = unique_id_initial + f".C2.{MetadataCols.atlas_type}.{head_type}." + mc_contribcluster.metadata.index.map('{:08d}'.format)
+    mc_contribcluster[MetadataCols.unique_id_col] = unique_id_initial + configs.mcid_level(3, MetadataCols.atlas_type, head_type) + mc_contribcluster.metadata.index.map('{:08d}'.format)
 
     ### Aggregate: Annotations
     mc_contribcluster_metadata_updates = []
@@ -3463,7 +3469,7 @@ def run_procap_combine(args):
 
     ### PATHS --------------------------------------------------------------------
     ## Derived identifiers
-    unique_id_initial = f'{MetadataCols.unique_id_col}.{args.mcid_version}'
+    unique_id_initial = configs.mcid_root(MetadataCols.unique_id_col, args.mcid_version)
     label_initial = MetadataCols.atlas_type
 
     ## Derived clustering column name
@@ -3533,9 +3539,9 @@ def run_procap_combine(args):
         (mc_contribcluster_filtered_counts, mc_contribcluster_filtered_counts_path),
         (mc_contribcluster_filtered_profile, mc_contribcluster_filtered_profile_path),
     ):
-        if VisualizeArgs.crosscluster_name_col in mc_input.columns():
+        if VisualizeArgs.allmodelcluster_name_col in mc_input.columns():
             raise ValueError(
-                f"{mc_input_path} holds the final flags of an ENCODE combine ({VisualizeArgs.crosscluster_name_col}), "
+                f"{mc_input_path} holds the final flags of an ENCODE combine ({VisualizeArgs.allmodelcluster_name_col}), "
                 "not the per-head selection: rerun the per-head stages (counts, profile) before this stage."
             )
 
@@ -3812,7 +3818,7 @@ def run_procap_combine(args):
     )  # Add strings
 
     ## Add: Unique ID
-    mc_procapatlas[MetadataCols.unique_id_col] = unique_id_initial + f".C3.{MetadataCols.atlas_type}.counts_profile." + mc_procapatlas.metadata.index.map('{:08d}'.format)
+    mc_procapatlas[MetadataCols.unique_id_col] = unique_id_initial + configs.mcid_level(4, MetadataCols.atlas_type, "counts_profile") + mc_procapatlas.metadata.index.map('{:08d}'.format)
     ### Aggregate: Annotations
     mc_procapatlas_metadata_updates = []
     mc_procapatlas_images_updated = pd.DataFrame(index=mc_procapatlas[MetadataCols.unique_id_col])

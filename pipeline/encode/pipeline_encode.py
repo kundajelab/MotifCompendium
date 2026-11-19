@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 """
-ENCODE MotifCompendium: combine the TF, Chromatin and ProCap modelclusters into crossclusters.
+ENCODE MotifCompendium: combine the TF, Chromatin and ProCap modelclusters into allmodelclusters.
 
 Inputs are the output roots of the three atlas pipelines, each <dir>/{counts,profile,combined}:
 
@@ -9,7 +9,7 @@ Inputs are the output roots of the three atlas pipelines, each <dir>/{counts,pro
   --chromatlas-dir   pipeline/chrombpnet/pipeline_chrombpnet.py  (Chromatin atlas)
   --procapatlas-dir  pipeline/procapnet/pipeline_procapnet.py    (ProCap atlas)
 
-The modelclusters are force-clustered (DCC + k-means, recursively) into crossclusters, which
+The modelclusters are force-clustered (DCC + k-means, recursively) into allmodelclusters, which
 are annotated, filtered, decomposed into reference monomers (composites) and exported; the
 results are written back into the atlas pipelines' directories. The composites and their
 subunits are written to --composite-dir, for the next stages:
@@ -17,7 +17,7 @@ subunits are written to --composite-dir, for the next stages:
   pipeline_encode_composite_ism.py  ISM cooperativity of each composite, per model
   pipeline_encode_composite.py      merge the composites by their cooperativity: the final
                                     ENCODE MotifCompendium, exported again to every level
-  pipeline_encode_hits.py           FiNeMo hits indexed and annotated with the final crossclusters
+  pipeline_encode_hits.py           FiNeMo hits indexed and annotated with the final allmodelclusters
 
 pipeline_encode_full.py runs the atlas pipelines and these stages in one process.
 """
@@ -61,7 +61,7 @@ _configs_spec.loader.exec_module(configs)
 #### ARGUMENTS ---------------------------------------------------------------
 def setup_parser():
     parser = argparse.ArgumentParser(
-        description="ENCODE MotifCompendium: combine the TF, Chromatin and ProCap modelclusters into crossclusters.",
+        description="ENCODE MotifCompendium: combine the TF, Chromatin and ProCap modelclusters into allmodelclusters.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
@@ -70,7 +70,7 @@ def setup_parser():
                         help="Output directory of the ENCODE combine stage.")
     parser.add_argument("--mcid-version", type=str, default="V0", help="ENCODE MCID version.")
     parser.add_argument("--update-constituents", choices=["now", "defer", "only"], default="now",
-                        help="This stage's update of the levels below its own (every atlas level and the motif indexes: their crosscluster, final flags and confidence). now: by this stage; defer: not (they stay as they were, e.g. until the last level is made: run_pipeline_encode_propagate.sh); only: that update alone, from this stage's saved outputs (nothing else is run).")
+                        help="This stage's update of the levels below its own (every atlas level and the motif indexes: their allmodelcluster, final flags and confidence). now: by this stage; defer: not (they stay as they were, e.g. until the last level is made: run_pipeline_encode_propagate.sh); only: that update alone, from this stage's saved outputs (nothing else is run).")
     parser.add_argument("--save-all", action="store_true",
                         help="Also save every level's removed clusters (motifcompendium_*_removed: .mc, HTML, MEME, metadata "
                              "TSV); the _all and _filtered ones are always saved.")
@@ -119,7 +119,7 @@ def setup_parser():
     parser.add_argument("--mc-qc-pass-lowq", type=str, default=None,
                         help="(Optional) Low-quality MotifCompendium object (.mc) from the prior QC-pass run.")
     parser.add_argument("--metadata-edited", type=str, default=None,
-                        help="(Optional) Manually edited filtered-metadata CSV: this run's C4 metadata, curated (its rows "
+                        help="(Optional) Manually edited filtered-metadata CSV: this run's C5 metadata, curated (its rows "
                              "are matched by MCID, num_seqlets and motif_string; a sheet of another run is refused).")
     parser.add_argument("--hg38-fasta", type=str, default=None,
                         help="Not used: the hits are annotated by pipeline_encode_hits.py (accepted for existing launchers).")
@@ -635,11 +635,11 @@ def apply_filter_clusters(
 
 
 #### PATHS --------------------------------------------------------------------
-def crosscluster_paths(args):
+def allmodelcluster_paths(args):
     """Inputs (the atlas pipelines' compendia) and outputs (<output-dir>) of the ENCODE stages, by name."""
     ## Input: TF atlas
-    mc_modelcluster_filtered_tf_path = os.path.join(args.tf_combined_dir, "mc", "motifcompendium_modelcluster_filtered.mc")
-    mc_modelcluster_tf_path = os.path.join(args.tf_combined_dir, "mc", "motifcompendium_modelcluster_all.mc")
+    mc_modelcluster_filtered_tf_path = os.path.join(args.tf_all_heads_dir, "mc", "motifcompendium_modelcluster_filtered.mc")
+    mc_modelcluster_tf_path = os.path.join(args.tf_all_heads_dir, "mc", "motifcompendium_modelcluster_all.mc")
 
     mc_counts_tf_path = os.path.join(args.tf_counts_dir, "mc", "motifcompendium_motif_all.mc")
     mc_cluster_counts_tf_path = os.path.join(args.tf_counts_dir, "mc", "motifcompendium_cluster_all.mc")
@@ -651,8 +651,8 @@ def crosscluster_paths(args):
 
 
     ## Input: Chromatin atlas
-    mc_modelcluster_filtered_chrom_path = os.path.join(args.chrom_combined_dir, "mc", "motifcompendium_modelcluster_filtered.mc")
-    mc_modelcluster_chrom_path = os.path.join(args.chrom_combined_dir, "mc", "motifcompendium_modelcluster_all.mc")
+    mc_modelcluster_filtered_chrom_path = os.path.join(args.chrom_all_heads_dir, "mc", "motifcompendium_modelcluster_filtered.mc")
+    mc_modelcluster_chrom_path = os.path.join(args.chrom_all_heads_dir, "mc", "motifcompendium_modelcluster_all.mc")
 
     mc_counts_chrom_path = os.path.join(args.chrom_counts_dir, "mc", "motifcompendium_motif_all.mc")
     mc_cluster_counts_chrom_path = os.path.join(args.chrom_counts_dir, "mc", "motifcompendium_cluster_all.mc")
@@ -664,8 +664,8 @@ def crosscluster_paths(args):
 
 
     ## Input: ProCap atlas
-    mc_modelcluster_filtered_procap_path = os.path.join(args.procap_combined_dir, "mc", "motifcompendium_modelcluster_filtered.mc")
-    mc_modelcluster_procap_path = os.path.join(args.procap_combined_dir, "mc", "motifcompendium_modelcluster_all.mc")
+    mc_modelcluster_filtered_procap_path = os.path.join(args.procap_all_heads_dir, "mc", "motifcompendium_modelcluster_filtered.mc")
+    mc_modelcluster_procap_path = os.path.join(args.procap_all_heads_dir, "mc", "motifcompendium_modelcluster_all.mc")
 
     mc_counts_procap_path = os.path.join(args.procap_counts_dir, "mc", "motifcompendium_motif_all.mc")
     mc_cluster_counts_procap_path = os.path.join(args.procap_counts_dir, "mc", "motifcompendium_cluster_all.mc")
@@ -680,62 +680,62 @@ def crosscluster_paths(args):
     mc_dir = os.path.join(args.output_dir, "mc")
 
     mc_modelcluster_combined_path = os.path.join(mc_dir, "motifcompendium_modelcluster_combined.mc")
-    mc_crosscluster_path = os.path.join(mc_dir, "motifcompendium_crosscluster_all.mc")
-    mc_crosscluster_filtered_path = os.path.join(mc_dir, "motifcompendium_crosscluster_filtered.mc")
-    mc_crosscluster_removed_path = os.path.join(mc_dir, "motifcompendium_crosscluster_removed.mc")
+    mc_allmodelcluster_path = os.path.join(mc_dir, "motifcompendium_allmodelcluster_all.mc")
+    mc_allmodelcluster_filtered_path = os.path.join(mc_dir, "motifcompendium_allmodelcluster_filtered.mc")
+    mc_allmodelcluster_removed_path = os.path.join(mc_dir, "motifcompendium_allmodelcluster_removed.mc")
 
     ## Output: HTML summary table
     html_dir = os.path.join(args.output_dir, "html")
 
-    html_crosscluster_path = os.path.join(html_dir, "motifcompendium_crosscluster_all.html")
-    html_crosscluster_filtered_path = os.path.join(html_dir, "motifcompendium_crosscluster_filtered.html")
-    html_crosscluster_removed_path = os.path.join(html_dir, "motifcompendium_crosscluster_removed.html")
-    html_crosscluster_edited_path = os.path.join(html_dir, "motifcompendium_crosscluster_all_edited.html")
-    html_crosscluster_edited_filtered_path = os.path.join(html_dir, "motifcompendium_crosscluster_filtered_edited.html")
-    html_crosscluster_edited_removed_path = os.path.join(html_dir, "motifcompendium_crosscluster_removed_edited.html")
+    html_allmodelcluster_path = os.path.join(html_dir, "motifcompendium_allmodelcluster_all.html")
+    html_allmodelcluster_filtered_path = os.path.join(html_dir, "motifcompendium_allmodelcluster_filtered.html")
+    html_allmodelcluster_removed_path = os.path.join(html_dir, "motifcompendium_allmodelcluster_removed.html")
+    html_allmodelcluster_edited_path = os.path.join(html_dir, "motifcompendium_allmodelcluster_all_edited.html")
+    html_allmodelcluster_edited_filtered_path = os.path.join(html_dir, "motifcompendium_allmodelcluster_filtered_edited.html")
+    html_allmodelcluster_edited_removed_path = os.path.join(html_dir, "motifcompendium_allmodelcluster_removed_edited.html")
 
     ## Output: Export - MoDISco HDF5, MEME
     export_dir = os.path.join(args.output_dir, "export")
 
-    modisco_crosscluster_path = os.path.join(export_dir, "motifcompendium_crosscluster_all.h5")
-    modisco_crosscluster_filtered_path = os.path.join(export_dir, "motifcompendium_crosscluster_filtered.h5")
-    modisco_crosscluster_removed_path = os.path.join(export_dir, "motifcompendium_crosscluster_removed.h5")
+    modisco_allmodelcluster_path = os.path.join(export_dir, "motifcompendium_allmodelcluster_all.h5")
+    modisco_allmodelcluster_filtered_path = os.path.join(export_dir, "motifcompendium_allmodelcluster_filtered.h5")
+    modisco_allmodelcluster_removed_path = os.path.join(export_dir, "motifcompendium_allmodelcluster_removed.h5")
 
-    meme_crosscluster_path = os.path.join(export_dir, "motifcompendium_crosscluster_all.meme.txt")
-    meme_crosscluster_filtered_path = os.path.join(export_dir, "motifcompendium_crosscluster_filtered.meme.txt")
-    meme_crosscluster_removed_path = os.path.join(export_dir, "motifcompendium_crosscluster_removed.meme.txt")
+    meme_allmodelcluster_path = os.path.join(export_dir, "motifcompendium_allmodelcluster_all.meme.txt")
+    meme_allmodelcluster_filtered_path = os.path.join(export_dir, "motifcompendium_allmodelcluster_filtered.meme.txt")
+    meme_allmodelcluster_removed_path = os.path.join(export_dir, "motifcompendium_allmodelcluster_removed.meme.txt")
 
     ## Output: Metadata
     metadata_dir = os.path.join(args.output_dir, "metadata")
 
     metadata_modelcluster_combined_path = os.path.join(metadata_dir, "motifcompendium_modelcluster_combined_metadata.tsv")
-    metadata_crosscluster_path = os.path.join(metadata_dir, "motifcompendium_crosscluster_all_metadata.tsv")
-    metadata_crosscluster_filtered_path = os.path.join(metadata_dir, "motifcompendium_crosscluster_filtered_metadata.tsv")
-    metadata_crosscluster_removed_path = os.path.join(metadata_dir, "motifcompendium_crosscluster_removed_metadata.tsv")
-    metadata_motif_index_path = os.path.join(metadata_dir, "motifcompendium_crosscluster_motif_index.tsv")
-    level_name_col = VisualizeArgs.crosscluster_name_col  # Each motif's cluster of the level, in its motif index (the hits')
-    metadata_motif_category_path = os.path.join(metadata_dir, "motifcompendium_crosscluster_motif_category.tsv")
+    metadata_allmodelcluster_path = os.path.join(metadata_dir, "motifcompendium_allmodelcluster_all_metadata.tsv")
+    metadata_allmodelcluster_filtered_path = os.path.join(metadata_dir, "motifcompendium_allmodelcluster_filtered_metadata.tsv")
+    metadata_allmodelcluster_removed_path = os.path.join(metadata_dir, "motifcompendium_allmodelcluster_removed_metadata.tsv")
+    metadata_motif_index_path = os.path.join(metadata_dir, "motifcompendium_allmodelcluster_motif_index.tsv")
+    level_name_col = VisualizeArgs.allmodelcluster_name_col  # Each motif's cluster of the level, in its motif index (the hits')
+    metadata_motif_category_path = os.path.join(metadata_dir, "motifcompendium_allmodelcluster_motif_category.tsv")
 
     args_json_path = os.path.join(metadata_dir, "args.json")
 
     ## Output: Hits annotation
-    metadata_hits_path = os.path.join(metadata_dir, "motifcompendium_crosscluster_metadata_hits.tsv")
+    metadata_hits_path = os.path.join(metadata_dir, "motifcompendium_allmodelcluster_metadata_hits.tsv")
     hits_annotated_dir = os.path.join(export_dir, "hits_annotated")
 
     ## Per-atlas lookup: upstream pipeline directory, by atlas / head
     mc_dirs = {
         EncodeCombineArgs.tfatlas_id: {
-            'combined': args.tf_combined_dir,
+            'all-heads': args.tf_all_heads_dir,
             'counts': args.tf_counts_dir,
             'profile': args.tf_profile_dir,
         },
         EncodeCombineArgs.chromatlas_id: {
-            'combined': args.chrom_combined_dir,
+            'all-heads': args.chrom_all_heads_dir,
             'counts': args.chrom_counts_dir,
             'profile': args.chrom_profile_dir,
         },
         EncodeCombineArgs.procapatlas_id: {
-            'combined': args.procap_combined_dir,
+            'all-heads': args.procap_all_heads_dir,
             'counts': args.procap_counts_dir,
             'profile': args.procap_profile_dir,
         },
@@ -752,7 +752,7 @@ def composite_paths(composite_dir):
         mc_composite_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_composite.mc"),
         metadata_composite_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_metadata.tsv"),
         metadata_composite_model_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_metadata_model.tsv"),
-        html_mbf_path=os.path.join(composite_dir, "html", "motifcompendium_crosscluster_mbf.html"),
+        html_mbf_path=os.path.join(composite_dir, "html", "motifcompendium_allmodelcluster_mbf.html"),
         html_composite_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite.html"),
         # ISM cooperativity (the ISM evidence and the classified composites: --save-all) and the merged composites
         # (pipeline_encode_composite.py)
@@ -764,39 +764,39 @@ def composite_paths(composite_dir):
         metadata_composite_ism_motifs_agg_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_ism_motifs_metadata_agg.tsv"),
         html_composite_ism_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite_ism.html"),
         html_composite_ism_dedup_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite_ism_deduplicated.html"),
-        # The encodecluster level (C5; pipeline_encode_composite.py): the encodeclusters (motifcompendium_encode_filtered,
-        # as every level's _filtered), the removed ones (the crossclusters (C4) it leaves out: --save-all), the membership
-        # of the crossclusters, the motif index, the hits annotation (pipeline_encode_hits.py)
+        # The encodecluster level (C6; pipeline_encode_composite.py): the encodeclusters (motifcompendium_encodecluster_filtered,
+        # as every level's _filtered), the removed ones (the allmodelclusters (C5) it leaves out: --save-all), the membership
+        # of the allmodelclusters, the motif index, the hits annotation (pipeline_encode_hits.py)
         metadata_dir=os.path.join(composite_dir, "metadata"),
         export_dir=os.path.join(composite_dir, "export"),
-        mc_encodecluster_filtered_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_filtered.mc"),
-        html_encodecluster_filtered_path=os.path.join(composite_dir, "html", "motifcompendium_encode_filtered.html"),
-        metadata_encodecluster_filtered_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_filtered_metadata.tsv"),
-        meme_encodecluster_filtered_path=os.path.join(composite_dir, "export", "motifcompendium_encode_filtered.meme.txt"),
-        mc_encodecluster_removed_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_removed.mc"),
-        html_encodecluster_removed_path=os.path.join(composite_dir, "html", "motifcompendium_encode_removed.html"),
-        metadata_encodecluster_removed_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_removed_metadata.tsv"),
-        meme_encodecluster_removed_path=os.path.join(composite_dir, "export", "motifcompendium_encode_removed.meme.txt"),
-        metadata_encodecluster_membership_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_membership.tsv"),
-        metadata_encodecluster_motif_index_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_motif_index.tsv"),
-        metadata_hits_path=os.path.join(composite_dir, "metadata", "motifcompendium_encode_metadata_hits.tsv"),
+        mc_encodecluster_filtered_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_filtered.mc"),
+        html_encodecluster_filtered_path=os.path.join(composite_dir, "html", "motifcompendium_encodecluster_filtered.html"),
+        metadata_encodecluster_filtered_path=os.path.join(composite_dir, "metadata", "motifcompendium_encodecluster_filtered_metadata.tsv"),
+        meme_encodecluster_filtered_path=os.path.join(composite_dir, "export", "motifcompendium_encodecluster_filtered.meme.txt"),
+        mc_encodecluster_removed_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_removed.mc"),
+        html_encodecluster_removed_path=os.path.join(composite_dir, "html", "motifcompendium_encodecluster_removed.html"),
+        metadata_encodecluster_removed_path=os.path.join(composite_dir, "metadata", "motifcompendium_encodecluster_removed_metadata.tsv"),
+        meme_encodecluster_removed_path=os.path.join(composite_dir, "export", "motifcompendium_encodecluster_removed.meme.txt"),
+        metadata_encodecluster_membership_path=os.path.join(composite_dir, "metadata", "motifcompendium_encodecluster_membership.tsv"),
+        metadata_encodecluster_motif_index_path=os.path.join(composite_dir, "metadata", "motifcompendium_encodecluster_motif_index.tsv"),
+        metadata_hits_path=os.path.join(composite_dir, "metadata", "motifcompendium_encodecluster_metadata_hits.tsv"),
         hits_annotated_dir=os.path.join(composite_dir, "export", "hits_annotated"),
     )
 
 
 def hits_level_paths(args, cpaths, level):
-    """crosscluster_paths(args), with {mc,html,metadata,meme}_level{,_filtered,_removed}_path those of the level the hits
-    are indexed and summarized by (pipeline_encode_hits.py --level): the crossclusters' (C4) or, level "encodecluster",
-    the encodecluster level's (C5; cpaths: composite_paths()), whose motif index, name column and hits outputs then also
-    replace the crossclusters'. The encodecluster level's hits are its encodeclusters' (its "filtered" compendium): its
-    removed compendium (the crossclusters it leaves out) has no encodecluster names in the motif index, so no hits (None)."""
-    paths = crosscluster_paths(args)
+    """allmodelcluster_paths(args), with {mc,html,metadata,meme}_level{,_filtered,_removed}_path those of the level the hits
+    are indexed and summarized by (pipeline_encode_hits.py --level): the allmodelclusters' (C5) or, level "encodecluster",
+    the encodecluster level's (C6; cpaths: composite_paths()), whose motif index, name column and hits outputs then also
+    replace the allmodelclusters'. The encodecluster level's hits are its encodeclusters' (its "filtered" compendium): its
+    removed compendium (the allmodelclusters it leaves out) has no encodecluster names in the motif index, so no hits (None)."""
+    paths = allmodelcluster_paths(args)
     for kind in ("mc", "html", "metadata", "meme"):
         if level == "encodecluster":
             level_path = getattr(cpaths, f"{kind}_encodecluster_filtered_path")
             level_paths = (level_path, level_path, None)
         else:
-            level_paths = tuple(getattr(paths, f"{kind}_crosscluster{suffix}_path") for suffix in ("", "_filtered", "_removed"))
+            level_paths = tuple(getattr(paths, f"{kind}_allmodelcluster{suffix}_path") for suffix in ("", "_filtered", "_removed"))
         for suffix, level_path in zip(("", "_filtered", "_removed"), level_paths):
             setattr(paths, f"{kind}_level{suffix}_path", level_path)
     if level == "encodecluster":
@@ -808,28 +808,28 @@ def hits_level_paths(args, cpaths, level):
 
 
 def atlas_stage_dir_args(tfatlas_dir, chromatlas_dir, procapatlas_dir):
-    """The atlas pipelines' stage directories ({atlas}_{combined,counts,profile}_dir), from their output roots."""
+    """The atlas pipelines' stage directories ({atlas}_{all_heads,counts,profile}_dir), from their output roots."""
     stage_dir_args = {}
     for atlas_key, atlas_dir in {"tf": tfatlas_dir, "chrom": chromatlas_dir, "procap": procapatlas_dir}.items():
         stage_dir_args.update({
-            f"{atlas_key}_dir": os.path.join(atlas_dir, "combined"),
-            f"{atlas_key}_combined_dir": os.path.join(atlas_dir, "combined"),
+            f"{atlas_key}_dir": os.path.join(atlas_dir, "all-heads"),
+            f"{atlas_key}_all_heads_dir": os.path.join(atlas_dir, "all-heads"),
             f"{atlas_key}_counts_dir": os.path.join(atlas_dir, "counts"),
             f"{atlas_key}_profile_dir": os.path.join(atlas_dir, "profile"),
         })
-        modelcluster_path = os.path.join(atlas_dir, "combined", "mc", "motifcompendium_modelcluster_filtered.mc")
+        modelcluster_path = os.path.join(atlas_dir, "all-heads", "mc", "motifcompendium_modelcluster_filtered.mc")
         if not os.path.exists(modelcluster_path):
             raise FileNotFoundError(f"Atlas pipeline output not found (has it completed?): {modelcluster_path}")
     return stage_dir_args
 
 
-def crosscluster_cluster_col_name():
-    """The crosscluster of each modelcluster (mc_modelcluster_combined), as named by its clustering."""
-    return f"crosscluster_rec_{ClusterArgs.cluster_algorithm_force}-{ClusterArgs.cluster_sim_threshold_force}_{ClusterArgs.cluster_algorithm_kmeans}-{ClusterArgs.cluster_sim_assignment_threshold_kmeans}"
+def allmodelcluster_cluster_col_name():
+    """The allmodelcluster of each modelcluster (mc_modelcluster_combined), as named by its clustering."""
+    return f"allmodelcluster_rec_{ClusterArgs.cluster_algorithm_force}-{ClusterArgs.cluster_sim_threshold_force}_{ClusterArgs.cluster_algorithm_kmeans}-{ClusterArgs.cluster_sim_assignment_threshold_kmeans}"
 
 
 def default_composite_dir(output_dir):
-    """<run>/encode, next to <run>/cross: the composites, their ISM runs and the encodecluster level (C5),
+    """<run>/encode, next to <run>/all-models: the composites, their ISM runs and the encodecluster level (C6),
     kept out of the ENCODE output directory, which a rerun clears."""
     return os.path.join(os.path.dirname(os.path.normpath(output_dir)), CompositeArgs.composite_dir_name)
 
@@ -928,7 +928,7 @@ def prepare_composite_reference(mc_ref_direct, ref_clustered_hr_metadata_path, l
     return mc_ref_direct_monomer, mc_ref_qc_cluster_name_dict, mc_ref_qc_cluster_label_dict
 
 
-def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=False):
+def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbose=False):
     """
     Modified Bellman-Ford: decompose each motif into reference monomers (bellman_* columns and the
     aligned-reference logo). A motif that is not high or medium confidence becomes a composite (with its core and
@@ -938,28 +938,28 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
     but keeps its own core label (demote_to_own_core()); a high or medium confidence single never becomes a composite.
     """
     # Motifs and their metadata rows are matched by position below
-    mc_crosscluster.metadata.reset_index(drop=True, inplace=True)
+    mc_allmodelcluster.metadata.reset_index(drop=True, inplace=True)
 
     # Initialize columns
-    mc_crosscluster.metadata[CompositeArgs.bellman_score_col] = 0.0
-    mc_crosscluster.metadata[CompositeArgs.bellman_sim_col] = 0.0
-    mc_crosscluster.metadata[CompositeArgs.bellman_orient_col] = None
-    mc_crosscluster.metadata[CompositeArgs.bellman_align_col] = None
-    mc_crosscluster.metadata[CompositeArgs.bellman_name_col] = None
-    mc_crosscluster.metadata[CompositeArgs.bellman_label_col] = None
+    mc_allmodelcluster.metadata[CompositeArgs.bellman_score_col] = 0.0
+    mc_allmodelcluster.metadata[CompositeArgs.bellman_sim_col] = 0.0
+    mc_allmodelcluster.metadata[CompositeArgs.bellman_orient_col] = None
+    mc_allmodelcluster.metadata[CompositeArgs.bellman_align_col] = None
+    mc_allmodelcluster.metadata[CompositeArgs.bellman_name_col] = None
+    mc_allmodelcluster.metadata[CompositeArgs.bellman_label_col] = None
 
     mc_ref_composite_motifs = mc_ref_composite.motifs  # (F, M, 4)
     ref_len = mc_ref_composite_motifs.shape[1]  # M
     # Aligned reference motifs: 2*M + L - 2 columns, with the ENCODE motif starting at column M-1
-    aligned_motifs = np.zeros((mc_crosscluster.motifs.shape[0], max(mc_crosscluster.motifs.shape[1], ref_len) + 2 * ref_len - 2, mc_crosscluster.motifs.shape[2]))
+    aligned_motifs = np.zeros((mc_allmodelcluster.motifs.shape[0], max(mc_allmodelcluster.motifs.shape[1], ref_len) + 2 * ref_len - 2, mc_allmodelcluster.motifs.shape[2]))
 
     ## Run dynamic programming: Per ENCODE MotifCompendium motif
-    for i, row_crosscluster in mc_crosscluster.metadata.iterrows():
-        name_i = row_crosscluster[MetadataCols.name_col]
-        unique_id_i = row_crosscluster[MetadataCols.unique_id_col]
-        composite_i = row_crosscluster[MetadataCols.composite_col]
-        label_conf_i = row_crosscluster[LabelCols.label_conf_col]
-        motif_i = mc_crosscluster.motifs[i]
+    for i, row_allmodelcluster in mc_allmodelcluster.metadata.iterrows():
+        name_i = row_allmodelcluster[MetadataCols.name_col]
+        unique_id_i = row_allmodelcluster[MetadataCols.unique_id_col]
+        composite_i = row_allmodelcluster[MetadataCols.composite_col]
+        label_conf_i = row_allmodelcluster[LabelCols.label_conf_col]
+        motif_i = mc_allmodelcluster.motifs[i]
         motif_i_trimmed = utils_motif.trim_motif(motif_i , 0) # (L, 4), trim zeros
 
         # Pad to match length of reference motifs
@@ -992,8 +992,8 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
             bellman_aligned_ref_collapse[np.newaxis, :, :], aligned_motifs.shape[1])
 
         # Record, in original MotifCompendium
-        org_idx = (mc_crosscluster.metadata[MetadataCols.unique_id_col] == unique_id_i).idxmax()
-        if bellman_score > row_crosscluster[CompositeArgs.bellman_score_col]:
+        org_idx = (mc_allmodelcluster.metadata[MetadataCols.unique_id_col] == unique_id_i).idxmax()
+        if bellman_score > row_allmodelcluster[CompositeArgs.bellman_score_col]:
             # Identify reference motifs used in alignment: One per match (a reference motif can match more than once)
             match_idx = np.where(bellman_aligned_ref_scale > 0)[0]
             match_idx_sort = match_idx[np.argsort(-bellman_aligned_ref_scale[match_idx], kind="stable")]  # Sort by descending scale factor
@@ -1015,33 +1015,33 @@ def assign_mbf_composites(mc_crosscluster, mc_ref_composite, ic_scale, verbose=F
             )
 
             # Update metadata: Bellman
-            mc_crosscluster.metadata.loc[org_idx, CompositeArgs.bellman_score_col] = bellman_score
-            mc_crosscluster.metadata.loc[org_idx, CompositeArgs.bellman_sim_col] = bellman_sim_score
-            mc_crosscluster.metadata.loc[org_idx, CompositeArgs.bellman_orient_col] = ref_orient_combined
-            mc_crosscluster.metadata.loc[org_idx, CompositeArgs.bellman_align_col] = ref_start_combined
-            mc_crosscluster.metadata.loc[org_idx, CompositeArgs.bellman_name_col] = ref_names_combined
-            mc_crosscluster.metadata.loc[org_idx, CompositeArgs.bellman_label_col] = ref_cluster_labels_combined
+            mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_score_col] = bellman_score
+            mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_sim_col] = bellman_sim_score
+            mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_orient_col] = ref_orient_combined
+            mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_align_col] = ref_start_combined
+            mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_name_col] = ref_names_combined
+            mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_label_col] = ref_cluster_labels_combined
 
             # Update metadata: Composite
             if label_conf_i not in LabelCols.label_confs[0:2]:  # Don't update high, medium
                 # Prior composites + flip only. `not`, never `~`: composite_i comes from iterrows() as a Python bool,
                 # for which ~True == -2 and ~False == -1 are both truthy (every Bellman composite was relabeled)
                 if (bellman_composite and not composite_i) or (not bellman_composite and composite_i):
-                    mc_crosscluster.metadata.loc[org_idx, MetadataCols.composite_col] = bellman_composite
-                    mc_crosscluster.metadata.loc[org_idx, MetadataCols.num_subunit_col] = ref_num
-                    mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_col] = ref_cluster_labels[0] if ref_num > 0 else None  # If using mc_ref
-                    mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] = ref_cluster_labels[0] if ref_num > 0 else None
-                    mc_crosscluster.metadata.loc[org_idx, LabelCols.label_flank_col] = "::".join(ref_cluster_labels[1:]) if bellman_composite else None
-                    mc_crosscluster.metadata.loc[org_idx, LabelCols.label_col] = mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] + "::" + mc_crosscluster.metadata.loc[org_idx, LabelCols.label_flank_col] if bellman_composite else mc_crosscluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]
+                    mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.composite_col] = bellman_composite
+                    mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.num_subunit_col] = ref_num
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_col] = ref_cluster_labels[0] if ref_num > 0 else None  # If using mc_ref
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] = ref_cluster_labels[0] if ref_num > 0 else None
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] = "::".join(ref_cluster_labels[1:]) if bellman_composite else None
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_col] = mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] + "::" + mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] if bellman_composite else mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]
             elif composite_i and not bellman_composite:
                 # High, medium: a composite the decomposition does not support becomes a single of its own core label
                 # (its flank dropped; the label and direct label "core::flank" -> core). A single stays one
-                demote_to_own_core(mc_crosscluster.metadata, org_idx)
+                demote_to_own_core(mc_allmodelcluster.metadata, org_idx)
 
             aligned_motifs[org_idx] = bellman_aligned_ref_collapse # Save aligned motif
 
     # Visualize aligned motifs, in original MotifCompendium
-    mc_crosscluster.add_logos(
+    mc_allmodelcluster.add_logos(
         motifs=aligned_motifs,
         image_name=CompositeArgs.bellman_logo_col,
         trim=0,
@@ -1114,14 +1114,14 @@ def assign_rows(metadata_df, rows_df):
 
 
 def edited_sheet_error(metadata_edited, edited_ids, run_prefix, run_metadata_path):
-    """The error for a --metadata-edited sheet none of whose rows is one of this run's filtered crossclusters (its MCIDs:
+    """The error for a --metadata-edited sheet none of whose rows is one of this run's filtered allmodelclusters (its MCIDs:
     edited_ids; this run's prefix: run_prefix)."""
-    sheet_prefixes = sorted(pd.Series(edited_ids, dtype=str).str.rsplit(".", n=1).str[0].unique())
+    sheet_prefixes = sorted(pd.Series(edited_ids, dtype=str).str.rsplit(configs.MCID_SEP, n=1).str[0].unique())
     return ValueError(
         f"--metadata-edited {metadata_edited}: none of its {len(edited_ids)} rows is one of this run's filtered "
-        f"crossclusters (by MCID, num_seqlets and motif_string): the sheet is from another run (its MCIDs: "
+        f"allmodelclusters (by MCID, num_seqlets and motif_string): the sheet is from another run (its MCIDs: "
         f"{', '.join(prefix + '.*' for prefix in sheet_prefixes[:3])}; this run's: {run_prefix}.*). Re-export and "
-        f"curate this run's C4 metadata ({run_metadata_path}), or drop --metadata-edited."
+        f"curate this run's C5 metadata ({run_metadata_path}), or drop --metadata-edited."
     )
 
 
@@ -1156,10 +1156,10 @@ def annotate_family(metadata_df, tf_col, family_col):
     metadata_df.loc[metadata_df[tf_col].str.contains("MX"), family_col] = "MAX"
 
 
-def identify_composites(mc_crosscluster, mc_ref_direct_monomer, mc_ref_qc_cluster_name_dict, mc_ref_direct_monomer_all,
+def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_cluster_name_dict, mc_ref_direct_monomer_all,
                         ic_scale=True):
     """
-    The composites of mc_crosscluster (its filtered crossclusters), each with its two reference subunits placed by
+    The composites of mc_allmodelcluster (its filtered allmodelclusters), each with its two reference subunits placed by
     the modified Bellman-Ford (utils_composite.run_modified_bellman_ford_composite(), with the combine's Bellman
     settings, CompositeArgs.bellman_*, but its similarity threshold CompositeArgs.subunit_sim_min_threshold): the best
     pair of one reference motif of its core label and one of its flank
@@ -1176,7 +1176,7 @@ def identify_composites(mc_crosscluster, mc_ref_direct_monomer, mc_ref_qc_cluste
     Bellman IC-scales and trims them itself (ic_scale, CompositeArgs.bellman_subunit_motif_trim).
     """
     # Identify composites
-    mc_encode_composite = mc_crosscluster[(mc_crosscluster[MetadataCols.composite_col] == True)]
+    mc_encode_composite = mc_allmodelcluster[(mc_allmodelcluster[MetadataCols.composite_col] == True)]
 
     # Drop: Errors, Filter flag names
     mc_encode_composite = mc_encode_composite[~((mc_encode_composite[LabelCols.label_core_col].str.startswith(CompositeArgs.composite_error_prefix)) | (mc_encode_composite[LabelCols.label_flank_col].str.startswith(CompositeArgs.composite_error_prefix)))]
@@ -1345,19 +1345,19 @@ def _subunit_reference_names(mc_ref_direct_monomer, mc_ref_direct_monomer_all, l
     return set()
 
 
-def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, all_paths_tsv, html_column_desc_dict):
+def export_composites(mc_allmodelcluster, mc_encode_composite, composite_paths_ns, all_paths_tsv, html_column_desc_dict):
     """
     The inputs of the ISM cooperativity runs (pipeline_encode_composite_ism.py), in <composite-dir>: the composites'
-    metadata (per motif and per model), .mc and HTML, and the HTML of the decomposition of every motif (mc_crosscluster).
+    metadata (per motif and per model), .mc and HTML, and the HTML of the decomposition of every motif (mc_allmodelcluster).
     """
     composite_ref_col = CompositeArgs.composite_ref_col
 
     # HTML: Modified Bellman-Ford
-    html_columns_crosscluster = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_crosscluster.columns() + mc_crosscluster.images())]
-    html_column_desc_dict_crosscluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_crosscluster}
+    html_columns_allmodelcluster = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_allmodelcluster.columns() + mc_allmodelcluster.images())]
+    html_column_desc_dict_allmodelcluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_allmodelcluster}
 
     os.makedirs(os.path.dirname(composite_paths_ns.html_mbf_path), exist_ok=True)
-    mc_crosscluster.summary_table_html(
+    mc_allmodelcluster.summary_table_html(
         html_out=composite_paths_ns.html_mbf_path,
         columns=[
             MetadataCols.name_col, MetadataCols.composite_col, MetadataCols.num_subunit_col,
@@ -1367,7 +1367,7 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
         ],
         logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
-        column_desc_dict=html_column_desc_dict_crosscluster,
+        column_desc_dict=html_column_desc_dict_allmodelcluster,
     )
 
     # Save metadata
@@ -1398,7 +1398,7 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
     mc_encode_composite_metadata_model.to_csv(composite_paths_ns.metadata_composite_model_path, sep="\t", index=False)
 
     # Save summary table HTML: the two subunits (identify_composites(): Bellman's core and flank)
-    html_columns_crosscluster = [f"{composite_ref_col}_similarity", f"{composite_ref_col}_spacing"] + [
+    html_columns_allmodelcluster = [f"{composite_ref_col}_similarity", f"{composite_ref_col}_spacing"] + [
             col
             for i in range(2)
             for col in [
@@ -1419,7 +1419,7 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
     os.makedirs(os.path.dirname(composite_paths_ns.html_composite_path), exist_ok=True)
     mc_encode_composite.summary_table_html(
         html_out=composite_paths_ns.html_composite_path,
-        columns=html_columns_crosscluster,
+        columns=html_columns_allmodelcluster,
         logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
         column_desc_dict=html_column_desc_dict,
@@ -1428,7 +1428,7 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
     # Save MotifCompendium: ENCODE composites
     os.makedirs(os.path.dirname(composite_paths_ns.mc_composite_path), exist_ok=True)
     save_replace(mc_encode_composite, composite_paths_ns.mc_composite_path)
-    logging.info(f"Composites: {len(mc_encode_composite)} of {len(mc_crosscluster)} filtered crossclusters, in "
+    logging.info(f"Composites: {len(mc_encode_composite)} of {len(mc_allmodelcluster)} filtered allmodelclusters, in "
                  f"{len(mc_encode_composite_metadata_model)} models: {composite_paths_ns.composite_dir}")
 
 
@@ -1436,7 +1436,7 @@ def export_composites(mc_crosscluster, mc_encode_composite, composite_paths_ns, 
 def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
     """Each motif's category (DirectTypeArgs.category_types): from its atlas, direct type, filter flag (flag_col) and
     cluster of the level (name_col; filtered_names: those of the level's filtered clusters). The motif index's
-    category (export_crosscluster_constituents(): the crossclusters), or the encodecluster level's."""
+    category (export_allmodelcluster_constituents(): the allmodelclusters), or the encodecluster level's."""
     # Unvalidated: a cluster named name_unknown. As strings: a level whose kept rows have no cluster name (all NaN,
     # read back from its TSV as float) has no .str
     unvalidated = motif_index_df[name_col].astype("string").str.contains(MetadataCols.name_unknown, na=False).to_numpy()
@@ -1505,12 +1505,12 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
     )
 
 
-def recompile_crosscluster_metadata(args, mc_crosscluster):
+def recompile_allmodelcluster_metadata(args, mc_allmodelcluster):
     """
-    The biosample and cell type annotations of the crossclusters (mc_crosscluster, in place), recompiled from the
+    The biosample and cell type annotations of the allmodelclusters (mc_allmodelcluster, in place), recompiled from the
     atlases' initial metadata (--{tf,chrom,procap}-init-metadata) by their experiments (ID): the sanitized values, each
-    once, sorted. Before the composites are taken from the crossclusters (export_composites()) and the ENCODE compendia
-    written (export_crosscluster_level()).
+    once, sorted. Before the composites are taken from the allmodelclusters (export_composites()) and the ENCODE compendia
+    written (export_allmodelcluster_level()).
     """
     #### Aggregate: Metadata ----------------------------------
     logging.info("Recompiling metadata from the atlases' initial metadata...")
@@ -1532,7 +1532,7 @@ def recompile_crosscluster_metadata(args, mc_crosscluster):
         metadata_df[VisualizeArgs.atlas_col] = atlas_name
         return metadata_df
 
-    crosscluster_metadata_df = pd.concat(
+    allmodelcluster_metadata_df = pd.concat(
         (
             read_initial_metadata(args.tf_init_metadata, EncodeCombineArgs.tfatlas_id),
             read_initial_metadata(args.chrom_init_metadata, EncodeCombineArgs.chromatlas_id),
@@ -1554,7 +1554,7 @@ def recompile_crosscluster_metadata(args, mc_crosscluster):
     ]
     required_metadata_cols = [MetadataCols.id_col, *metadata_recompile_cols]
     missing_metadata_cols = [
-        col for col in required_metadata_cols if col not in crosscluster_metadata_df.columns
+        col for col in required_metadata_cols if col not in allmodelcluster_metadata_df.columns
     ]
     if missing_metadata_cols:
         raise ValueError(
@@ -1563,8 +1563,8 @@ def recompile_crosscluster_metadata(args, mc_crosscluster):
         )
 
     # Clean up metadata
-    crosscluster_metadata_df[metadata_recompile_cols] = (
-        crosscluster_metadata_df[metadata_recompile_cols]
+    allmodelcluster_metadata_df[metadata_recompile_cols] = (
+        allmodelcluster_metadata_df[metadata_recompile_cols]
         .astype("string")
         .apply(lambda s: (
             s.str.replace(r"[ '\t]+", "-", regex=True)
@@ -1578,16 +1578,16 @@ def recompile_crosscluster_metadata(args, mc_crosscluster):
         values = values.dropna().astype(str)
         return ",".join(sorted({part for value in values for part in value.split(",") if part != ""}))
 
-    def recompile_metadata(mc_crosscluster_i, crosscluster_metadata_df, recompile_cols):
+    def recompile_metadata(mc_allmodelcluster_i, allmodelcluster_metadata_df, recompile_cols):
         rows_to_ids = (
-            mc_crosscluster_i.metadata[[MetadataCols.id_col]]
-            .assign(_row=mc_crosscluster_i.metadata.index)
+            mc_allmodelcluster_i.metadata[[MetadataCols.id_col]]
+            .assign(_row=mc_allmodelcluster_i.metadata.index)
             .assign(_encid=lambda d: d[MetadataCols.id_col].astype(str).str.split(","))
             .explode("_encid")
         )
 
         merged = rows_to_ids.merge(
-            crosscluster_metadata_df,
+            allmodelcluster_metadata_df,
             left_on="_encid",
             right_on=MetadataCols.id_col,
             how="left",
@@ -1597,113 +1597,113 @@ def recompile_crosscluster_metadata(args, mc_crosscluster):
         compiled = (
             merged.groupby("_row")[recompile_cols]
             .agg(join_unique)
-            .reindex(mc_crosscluster_i.metadata.index)
+            .reindex(mc_allmodelcluster_i.metadata.index)
             .fillna("")
         )
 
-        mc_crosscluster_i.metadata.loc[:, recompile_cols] = compiled
+        mc_allmodelcluster_i.metadata.loc[:, recompile_cols] = compiled
 
-    # Recompile metadata: the whole compendium, before its composites, filtered and removed crossclusters are exported
-    recompile_metadata(mc_crosscluster, crosscluster_metadata_df, metadata_recompile_cols)
+    # Recompile metadata: the whole compendium, before its composites, filtered and removed allmodelclusters are exported
+    recompile_metadata(mc_allmodelcluster, allmodelcluster_metadata_df, metadata_recompile_cols)
 
 
-def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, html_column_desc_dict):
+def export_allmodelcluster_level(args, mc_allmodelcluster, mc_modelcluster_combined, html_column_desc_dict):
     """
-    Write the ENCODE compendium out: mc_crosscluster is the whole compendium (filtered and removed, by filter_flag_col;
-    its annotations recompiled: recompile_crosscluster_metadata()). In <output-dir>: the ENCODE compendia (all,
+    Write the ENCODE compendium out: mc_allmodelcluster is the whole compendium (filtered and removed, by filter_flag_col;
+    its annotations recompiled: recompile_allmodelcluster_metadata()). In <output-dir>: the ENCODE compendia (all,
     filtered, removed: .mc, HTML, MEME, metadata TSV, MoDISco H5 with --export-modisco) and the combined modelclusters.
-    The levels below: export_crosscluster_constituents().
+    The levels below: export_allmodelcluster_constituents().
     """
-    paths = crosscluster_paths(args)
+    paths = allmodelcluster_paths(args)
 
     # #### Visualize HTML
     # # Add: Notes
-    # mc_crosscluster.metadata[notes_col] = None
-    # mc_crosscluster.metadata[checked_col] = None
+    # mc_allmodelcluster.metadata[notes_col] = None
+    # mc_allmodelcluster.metadata[checked_col] = None
 
     # Create HTML
-    html_columns_crosscluster = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_crosscluster.columns() + mc_crosscluster.images())]
-    html_column_desc_dict_crosscluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_crosscluster}
+    html_columns_allmodelcluster = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_allmodelcluster.columns() + mc_allmodelcluster.images())]
+    html_column_desc_dict_allmodelcluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_allmodelcluster}
 
-    os.makedirs(os.path.dirname(paths.html_crosscluster_path), exist_ok=True)
-    mc_crosscluster.summary_table_html(
-        html_out=paths.html_crosscluster_path,
-        columns=html_columns_crosscluster,
+    os.makedirs(os.path.dirname(paths.html_allmodelcluster_path), exist_ok=True)
+    mc_allmodelcluster.summary_table_html(
+        html_out=paths.html_allmodelcluster_path,
+        columns=html_columns_allmodelcluster,
         logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
-        column_desc_dict=html_column_desc_dict_crosscluster,
+        column_desc_dict=html_column_desc_dict_allmodelcluster,
     )
 
-    os.makedirs(os.path.dirname(paths.html_crosscluster_filtered_path), exist_ok=True)
-    mc_crosscluster_filtered = mc_crosscluster[~mc_crosscluster[FilterArgs.filter_flag_col]]
-    mc_crosscluster_filtered.summary_table_html(
-        html_out=paths.html_crosscluster_filtered_path,
-        columns=html_columns_crosscluster,
+    os.makedirs(os.path.dirname(paths.html_allmodelcluster_filtered_path), exist_ok=True)
+    mc_allmodelcluster_filtered = mc_allmodelcluster[~mc_allmodelcluster[FilterArgs.filter_flag_col]]
+    mc_allmodelcluster_filtered.summary_table_html(
+        html_out=paths.html_allmodelcluster_filtered_path,
+        columns=html_columns_allmodelcluster,
         logo_trimming=VisualizeArgs.html_logo_trim,
         editable=True,
-        column_desc_dict=html_column_desc_dict_crosscluster,
+        column_desc_dict=html_column_desc_dict_allmodelcluster,
     )
 
-    mc_crosscluster_removed = mc_crosscluster[mc_crosscluster[FilterArgs.filter_flag_col]]
+    mc_allmodelcluster_removed = mc_allmodelcluster[mc_allmodelcluster[FilterArgs.filter_flag_col]]
     if getattr(args, "save_all", False):
-        os.makedirs(os.path.dirname(paths.html_crosscluster_removed_path), exist_ok=True)
-        mc_crosscluster_removed.summary_table_html(
-            html_out=paths.html_crosscluster_removed_path,
-            columns=html_columns_crosscluster,
+        os.makedirs(os.path.dirname(paths.html_allmodelcluster_removed_path), exist_ok=True)
+        mc_allmodelcluster_removed.summary_table_html(
+            html_out=paths.html_allmodelcluster_removed_path,
+            columns=html_columns_allmodelcluster,
             logo_trimming=VisualizeArgs.html_logo_trim,
             editable=True,
-            column_desc_dict=html_column_desc_dict_crosscluster,
+            column_desc_dict=html_column_desc_dict_allmodelcluster,
         )
 
     # # Create HTML: Edited
-    # html_columns_crosscluster = [html_col for html_col in html_columns if html_col in (mc_crosscluster.columns() + mc_crosscluster.images())]
-    # html_column_desc_dict_crosscluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_crosscluster}
+    # html_columns_allmodelcluster = [html_col for html_col in html_columns if html_col in (mc_allmodelcluster.columns() + mc_allmodelcluster.images())]
+    # html_column_desc_dict_allmodelcluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_allmodelcluster}
 
-    # os.makedirs(os.path.dirname(paths.html_crosscluster_edited_path), exist_ok=True)
-    # mc_crosscluster.summary_table_html(
-    #     html_out=paths.html_crosscluster_edited_path,
-    #     columns=html_columns_crosscluster,
+    # os.makedirs(os.path.dirname(paths.html_allmodelcluster_edited_path), exist_ok=True)
+    # mc_allmodelcluster.summary_table_html(
+    #     html_out=paths.html_allmodelcluster_edited_path,
+    #     columns=html_columns_allmodelcluster,
     #     logo_trimming=html_logo_trim,
     #     editable=True,
-    #     column_desc_dict=html_column_desc_dict_crosscluster,
+    #     column_desc_dict=html_column_desc_dict_allmodelcluster,
     # )
 
-    # os.makedirs(os.path.dirname(paths.html_crosscluster_edited_filtered_path), exist_ok=True)
-    # mc_crosscluster_filtered = mc_crosscluster[~mc_crosscluster[filter_flag_col]]
-    # mc_crosscluster_filtered.summary_table_html(
-    #     html_out=paths.html_crosscluster_edited_filtered_path,
-    #     columns=html_columns_crosscluster+['checked', f'{qc_col}_name0', f'{qc_col}_score0'],
+    # os.makedirs(os.path.dirname(paths.html_allmodelcluster_edited_filtered_path), exist_ok=True)
+    # mc_allmodelcluster_filtered = mc_allmodelcluster[~mc_allmodelcluster[filter_flag_col]]
+    # mc_allmodelcluster_filtered.summary_table_html(
+    #     html_out=paths.html_allmodelcluster_edited_filtered_path,
+    #     columns=html_columns_allmodelcluster+['checked', f'{qc_col}_name0', f'{qc_col}_score0'],
     #     logo_trimming=html_logo_trim,
     #     editable=True,
-    #     column_desc_dict=html_column_desc_dict_crosscluster,
+    #     column_desc_dict=html_column_desc_dict_allmodelcluster,
     # )
 
-    # os.makedirs(os.path.dirname(paths.html_crosscluster_edited_removed_path), exist_ok=True)
-    # mc_crosscluster_removed = mc_crosscluster[mc_crosscluster[filter_flag_col]]
-    # mc_crosscluster_removed.summary_table_html(
-    #     html_out=paths.html_crosscluster_edited_removed_path,
-    #     columns=html_columns_crosscluster + [filter_flag_col, filter_flag_type_col, f'{qc_col}_score0'],
+    # os.makedirs(os.path.dirname(paths.html_allmodelcluster_edited_removed_path), exist_ok=True)
+    # mc_allmodelcluster_removed = mc_allmodelcluster[mc_allmodelcluster[filter_flag_col]]
+    # mc_allmodelcluster_removed.summary_table_html(
+    #     html_out=paths.html_allmodelcluster_edited_removed_path,
+    #     columns=html_columns_allmodelcluster + [filter_flag_col, filter_flag_type_col, f'{qc_col}_score0'],
     #     logo_trimming=html_logo_trim,
     #     editable=True,
-    #     column_desc_dict=html_column_desc_dict_crosscluster,
+    #     column_desc_dict=html_column_desc_dict_allmodelcluster,
     # )
 
     # Clean up
-    mc_crosscluster.metadata = mc_crosscluster.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
-    mc_crosscluster_filtered.metadata = mc_crosscluster_filtered.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
-    mc_crosscluster_removed.metadata = mc_crosscluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
+    mc_allmodelcluster.metadata = mc_allmodelcluster.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
+    mc_allmodelcluster_filtered.metadata = mc_allmodelcluster_filtered.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
+    mc_allmodelcluster_removed.metadata = mc_allmodelcluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
     mc_modelcluster_combined.metadata = mc_modelcluster_combined.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
 
     # Save MotifCompendium: ENCODE
-    os.makedirs(os.path.dirname(paths.mc_crosscluster_path), exist_ok=True)
-    mc_crosscluster.save(paths.mc_crosscluster_path)
+    os.makedirs(os.path.dirname(paths.mc_allmodelcluster_path), exist_ok=True)
+    mc_allmodelcluster.save(paths.mc_allmodelcluster_path)
 
-    os.makedirs(os.path.dirname(paths.mc_crosscluster_filtered_path), exist_ok=True)
-    mc_crosscluster_filtered.save(paths.mc_crosscluster_filtered_path)
+    os.makedirs(os.path.dirname(paths.mc_allmodelcluster_filtered_path), exist_ok=True)
+    mc_allmodelcluster_filtered.save(paths.mc_allmodelcluster_filtered_path)
 
     if getattr(args, "save_all", False):
-        os.makedirs(os.path.dirname(paths.mc_crosscluster_removed_path), exist_ok=True)
-        mc_crosscluster_removed.save(paths.mc_crosscluster_removed_path)
+        os.makedirs(os.path.dirname(paths.mc_allmodelcluster_removed_path), exist_ok=True)
+        mc_allmodelcluster_removed.save(paths.mc_allmodelcluster_removed_path)
 
     os.makedirs(os.path.dirname(paths.mc_modelcluster_combined_path), exist_ok=True)
     mc_modelcluster_combined.save(paths.mc_modelcluster_combined_path)
@@ -1714,53 +1714,53 @@ def export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, h
 
     # ### Export
     # Export as MEME txt
-    os.makedirs(os.path.dirname(paths.meme_crosscluster_path), exist_ok=True)
+    os.makedirs(os.path.dirname(paths.meme_allmodelcluster_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
-        mc=mc_crosscluster,
+        mc=mc_allmodelcluster,
         name_col=MetadataCols.name_col,
-        save_loc=paths.meme_crosscluster_path,
-        trim_importance=(1/(2*mc_crosscluster.motifs.shape[1])), probabilities=False,
+        save_loc=paths.meme_allmodelcluster_path,
+        trim_importance=(1/(2*mc_allmodelcluster.motifs.shape[1])), probabilities=False,
     )
 
-    os.makedirs(os.path.dirname(paths.meme_crosscluster_filtered_path), exist_ok=True)
+    os.makedirs(os.path.dirname(paths.meme_allmodelcluster_filtered_path), exist_ok=True)
     utils_analysis.export_compendium_meme(
-        mc=mc_crosscluster_filtered,
+        mc=mc_allmodelcluster_filtered,
         name_col=MetadataCols.name_col,
-        save_loc=paths.meme_crosscluster_filtered_path,
-        trim_importance=(1/(2*mc_crosscluster_filtered.motifs.shape[1])), probabilities=False,
+        save_loc=paths.meme_allmodelcluster_filtered_path,
+        trim_importance=(1/(2*mc_allmodelcluster_filtered.motifs.shape[1])), probabilities=False,
     )
 
     if getattr(args, "save_all", False):
-        os.makedirs(os.path.dirname(paths.meme_crosscluster_removed_path), exist_ok=True)
+        os.makedirs(os.path.dirname(paths.meme_allmodelcluster_removed_path), exist_ok=True)
         utils_analysis.export_compendium_meme(
-            mc=mc_crosscluster_removed,
+            mc=mc_allmodelcluster_removed,
             name_col=MetadataCols.name_col,
-            save_loc=paths.meme_crosscluster_removed_path,
-            trim_importance=(1/(2*mc_crosscluster_removed.motifs.shape[1])), probabilities=False,
+            save_loc=paths.meme_allmodelcluster_removed_path,
+            trim_importance=(1/(2*mc_allmodelcluster_removed.motifs.shape[1])), probabilities=False,
         )
 
     # Metadata TSV
     os.makedirs(os.path.dirname(paths.metadata_modelcluster_combined_path), exist_ok=True)
     mc_modelcluster_combined.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_modelcluster_combined_path, sep="\t", index=False)
 
-    os.makedirs(os.path.dirname(paths.metadata_crosscluster_path), exist_ok=True)
-    mc_crosscluster.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_crosscluster_path, sep="\t", index=False)
+    os.makedirs(os.path.dirname(paths.metadata_allmodelcluster_path), exist_ok=True)
+    mc_allmodelcluster.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_allmodelcluster_path, sep="\t", index=False)
 
-    os.makedirs(os.path.dirname(paths.metadata_crosscluster_path), exist_ok=True)
-    mc_crosscluster_filtered.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_crosscluster_filtered_path, sep="\t", index=False)
+    os.makedirs(os.path.dirname(paths.metadata_allmodelcluster_path), exist_ok=True)
+    mc_allmodelcluster_filtered.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_allmodelcluster_filtered_path, sep="\t", index=False)
 
-    os.makedirs(os.path.dirname(paths.metadata_crosscluster_path), exist_ok=True)
+    os.makedirs(os.path.dirname(paths.metadata_allmodelcluster_path), exist_ok=True)
     if getattr(args, "save_all", False):
-        mc_crosscluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_crosscluster_removed_path, sep="\t", index=False)
+        mc_allmodelcluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_allmodelcluster_removed_path, sep="\t", index=False)
 
     # MoDISco HDF5 (--export-modisco), as the atlas pipelines' levels: pattern names may hold no "/" (e.g. the removed
     # high-GC/AT_0), "." in its place
     if getattr(args, "export_modisco", False):
         modisco_name_col = "_modisco_name"
-        modisco_exports = [(mc_crosscluster, paths.modisco_crosscluster_path),
-                           (mc_crosscluster_filtered, paths.modisco_crosscluster_filtered_path)]
+        modisco_exports = [(mc_allmodelcluster, paths.modisco_allmodelcluster_path),
+                           (mc_allmodelcluster_filtered, paths.modisco_allmodelcluster_filtered_path)]
         if getattr(args, "save_all", False):
-            modisco_exports.append((mc_crosscluster_removed, paths.modisco_crosscluster_removed_path))
+            modisco_exports.append((mc_allmodelcluster_removed, paths.modisco_allmodelcluster_removed_path))
         for mc_export, modisco_path in modisco_exports:
             os.makedirs(os.path.dirname(modisco_path), exist_ok=True)
             mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
@@ -1778,7 +1778,7 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
     One flag slice of an atlas level, into the atlas pipeline's directory (mc_level_dir), as the atlas pipelines name
     it ({file_general}{mc_level_suffix}{suffix_flag}{suffix}{filetype}): MEME, MoDISco H5 (--export-modisco), metadata
     TSV, HTML (but at the motif level: no logos to summarise; column_desc_dict: its column descriptions) and .mc.
-    export_crosscluster_constituents(), export_encodecluster_constituents().
+    export_allmodelcluster_constituents(), export_encodecluster_constituents().
     """
 
     def out_path(subdir, suffix, suffix_filetype):
@@ -1838,22 +1838,22 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
         logging.info(f'Saved at: {path}')
 
 
-def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_combined, modelcluster2crosscluster_name_map,
-                            modelcluster2crosscluster_simple_map, crosscluster_cluster_col, html_column_desc_dict):
+def export_allmodelcluster_constituents(args, mc_allmodelcluster, mc_modelcluster_combined, modelcluster2allmodelcluster_name_map,
+                            modelcluster2allmodelcluster_simple_map, allmodelcluster_cluster_col, html_column_desc_dict):
     """
-    The crossclusters, propagated to every level below (after export_crosscluster_level(); --update-constituents only: on their own,
-    from the combine's saved outputs, run_crosscluster_constituents()). modelcluster2crosscluster_*_map map each crosscluster of
-    mc_modelcluster_combined (crosscluster_cluster_col) to its name and simple name in mc_crosscluster. In the atlas
+    The allmodelclusters, propagated to every level below (after export_allmodelcluster_level(); --update-constituents only: on their own,
+    from the combine's saved outputs, run_allmodelcluster_constituents()). modelcluster2allmodelcluster_*_map map each allmodelcluster of
+    mc_modelcluster_combined (allmodelcluster_cluster_col) to its name and simple name in mc_allmodelcluster. In the atlas
     pipelines' directories: every level's compendia (all, filtered, removed: .mc, metadata TSV, MEME, HTML but at the
-    motif level) and the motif indexes, with their crosscluster, final filter flags, flag types (a removed row: its
-    crosscluster's, else its own; a kept row: none) and confidence, over the atlas pipelines' own files (each level's modelcluster: the atlas pipelines' update of their levels); in <output-dir>, the
+    motif level) and the motif indexes, with their allmodelcluster, final filter flags, flag types (a removed row: its
+    allmodelcluster's, else its own; a kept row: none) and confidence, over the atlas pipelines' own files (each level's modelcluster: the atlas pipelines' update of their levels); in <output-dir>, the
     ENCODE motif index. The FiNeMo hits are annotated by pipeline_encode_hits.py, from these outputs.
     """
-    paths = crosscluster_paths(args)
-    mc_crosscluster_filtered = mc_crosscluster[~mc_crosscluster[FilterArgs.filter_flag_col].astype(bool).to_numpy()]
-    # The levels' HTML column descriptions: the crosscluster level's (export_crosscluster_level())
-    html_columns_crosscluster = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_crosscluster.columns() + mc_crosscluster.images())]
-    html_column_desc_dict_crosscluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_crosscluster}
+    paths = allmodelcluster_paths(args)
+    mc_allmodelcluster_filtered = mc_allmodelcluster[~mc_allmodelcluster[FilterArgs.filter_flag_col].astype(bool).to_numpy()]
+    # The levels' HTML column descriptions: the allmodelcluster level's (export_allmodelcluster_level())
+    html_columns_allmodelcluster = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_allmodelcluster.columns() + mc_allmodelcluster.images())]
+    html_column_desc_dict_allmodelcluster = {col: html_column_desc_dict.get(col, col) for col in html_columns_allmodelcluster}
 
     # ### Motif index
     # Load MotifCompendium
@@ -1918,167 +1918,167 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
         ).reset_index()
     del mc_modelcluster_combined_metadata
 
-    ## Map: Modelcluster to crosscluster: Name, Simple name
-    mc_modelcluster_tf[VisualizeArgs.crosscluster_name_col] = mc_modelcluster_tf[crosscluster_cluster_col].map(modelcluster2crosscluster_name_map)
-    mc_modelcluster_tf[MetadataCols.simple_name_col] = mc_modelcluster_tf[crosscluster_cluster_col].map(modelcluster2crosscluster_simple_map).fillna(mc_modelcluster_tf[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
+    ## Map: Modelcluster to allmodelcluster: Name, Simple name
+    mc_modelcluster_tf[VisualizeArgs.allmodelcluster_name_col] = mc_modelcluster_tf[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_name_map)
+    mc_modelcluster_tf[MetadataCols.simple_name_col] = mc_modelcluster_tf[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_simple_map).fillna(mc_modelcluster_tf[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
 
-    mc_modelcluster_chrom[VisualizeArgs.crosscluster_name_col] = mc_modelcluster_chrom[crosscluster_cluster_col].map(modelcluster2crosscluster_name_map)
-    mc_modelcluster_chrom[MetadataCols.simple_name_col] = mc_modelcluster_chrom[crosscluster_cluster_col].map(modelcluster2crosscluster_simple_map).fillna(mc_modelcluster_chrom[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
-    mc_modelcluster_procap[VisualizeArgs.crosscluster_name_col] = mc_modelcluster_procap[crosscluster_cluster_col].map(modelcluster2crosscluster_name_map)
-    mc_modelcluster_procap[MetadataCols.simple_name_col] = mc_modelcluster_procap[crosscluster_cluster_col].map(modelcluster2crosscluster_simple_map).fillna(mc_modelcluster_procap[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
+    mc_modelcluster_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_modelcluster_chrom[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_name_map)
+    mc_modelcluster_chrom[MetadataCols.simple_name_col] = mc_modelcluster_chrom[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_simple_map).fillna(mc_modelcluster_chrom[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
+    mc_modelcluster_procap[VisualizeArgs.allmodelcluster_name_col] = mc_modelcluster_procap[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_name_map)
+    mc_modelcluster_procap[MetadataCols.simple_name_col] = mc_modelcluster_procap[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_simple_map).fillna(mc_modelcluster_procap[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
 
-    ## Map: Motif, Cluster, Contribcluster to crosscluster: Name, Simple name
-    contribcluster2modelcluster_crosscluster_map = dict(zip(mc_modelcluster_combined[MetadataCols.name_col], mc_modelcluster_combined[VisualizeArgs.crosscluster_name_col]))
+    ## Map: Motif, Cluster, Contribcluster to allmodelcluster: Name, Simple name
+    contribcluster2modelcluster_allmodelcluster_map = dict(zip(mc_modelcluster_combined[MetadataCols.name_col], mc_modelcluster_combined[VisualizeArgs.allmodelcluster_name_col]))
     contribcluster2modelcluster_simple_map = dict(zip(mc_modelcluster_combined[MetadataCols.name_col], mc_modelcluster_combined[MetadataCols.simple_name_col]))
 
-    ##  Apply map: Motif, Cluster, Contribcluster to crosscluster: Name, Simple name
-    mc_contribcluster_counts_tf[VisualizeArgs.crosscluster_name_col] = mc_contribcluster_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    ##  Apply map: Motif, Cluster, Contribcluster to allmodelcluster: Name, Simple name
+    mc_contribcluster_counts_tf[VisualizeArgs.allmodelcluster_name_col] = mc_contribcluster_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_contribcluster_counts_tf[MetadataCols.simple_name_col] = mc_contribcluster_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_counts_tf[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_contribcluster_counts_tf[VisualizeArgs.atlas_col] = EncodeCombineArgs.tfatlas_id
     mc_contribcluster_counts_tf.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_cluster_counts_tf[VisualizeArgs.crosscluster_name_col] = mc_cluster_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_cluster_counts_tf[VisualizeArgs.allmodelcluster_name_col] = mc_cluster_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_cluster_counts_tf[MetadataCols.simple_name_col] = mc_cluster_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_cluster_counts_tf[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_cluster_counts_tf[VisualizeArgs.atlas_col] = EncodeCombineArgs.tfatlas_id
     mc_cluster_counts_tf.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_counts_tf[VisualizeArgs.crosscluster_name_col] = mc_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_counts_tf[VisualizeArgs.allmodelcluster_name_col] = mc_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_counts_tf[MetadataCols.simple_name_col] = mc_counts_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_counts_tf[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_counts_tf[VisualizeArgs.atlas_col] = EncodeCombineArgs.tfatlas_id
     mc_counts_tf.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
 
-    mc_contribcluster_profile_tf[VisualizeArgs.crosscluster_name_col] = mc_contribcluster_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_contribcluster_profile_tf[VisualizeArgs.allmodelcluster_name_col] = mc_contribcluster_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_contribcluster_profile_tf[MetadataCols.simple_name_col] = mc_contribcluster_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_profile_tf[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_contribcluster_profile_tf[VisualizeArgs.atlas_col] = EncodeCombineArgs.tfatlas_id
     mc_contribcluster_profile_tf.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_cluster_profile_tf[VisualizeArgs.crosscluster_name_col] = mc_cluster_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_cluster_profile_tf[VisualizeArgs.allmodelcluster_name_col] = mc_cluster_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_cluster_profile_tf[MetadataCols.simple_name_col] = mc_cluster_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_cluster_profile_tf[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_cluster_profile_tf[VisualizeArgs.atlas_col] = EncodeCombineArgs.tfatlas_id
     mc_cluster_profile_tf.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_profile_tf[VisualizeArgs.crosscluster_name_col] = mc_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_profile_tf[VisualizeArgs.allmodelcluster_name_col] = mc_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_profile_tf[MetadataCols.simple_name_col] = mc_profile_tf[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_profile_tf[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_profile_tf[VisualizeArgs.atlas_col] = EncodeCombineArgs.tfatlas_id
     mc_profile_tf.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
 
 
-    mc_contribcluster_counts_chrom[VisualizeArgs.crosscluster_name_col] = mc_contribcluster_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_contribcluster_counts_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_contribcluster_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_contribcluster_counts_chrom[MetadataCols.simple_name_col] = mc_contribcluster_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_counts_chrom[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_contribcluster_counts_chrom[VisualizeArgs.atlas_col] = EncodeCombineArgs.chromatlas_id
     mc_contribcluster_counts_chrom.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_cluster_counts_chrom[VisualizeArgs.crosscluster_name_col] = mc_cluster_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_cluster_counts_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_cluster_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_cluster_counts_chrom[MetadataCols.simple_name_col] = mc_cluster_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_cluster_counts_chrom[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_cluster_counts_chrom[VisualizeArgs.atlas_col] = EncodeCombineArgs.chromatlas_id
     mc_cluster_counts_chrom.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_counts_chrom[VisualizeArgs.crosscluster_name_col] = mc_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_counts_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_counts_chrom[MetadataCols.simple_name_col] = mc_counts_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_counts_chrom[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_counts_chrom[VisualizeArgs.atlas_col] = EncodeCombineArgs.chromatlas_id
     mc_counts_chrom.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
 
-    mc_contribcluster_profile_chrom[VisualizeArgs.crosscluster_name_col] = mc_contribcluster_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_contribcluster_profile_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_contribcluster_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_contribcluster_profile_chrom[MetadataCols.simple_name_col] = mc_contribcluster_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_profile_chrom[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_contribcluster_profile_chrom[VisualizeArgs.atlas_col] = EncodeCombineArgs.chromatlas_id
     mc_contribcluster_profile_chrom.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_cluster_profile_chrom[VisualizeArgs.crosscluster_name_col] = mc_cluster_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_cluster_profile_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_cluster_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_cluster_profile_chrom[MetadataCols.simple_name_col] = mc_cluster_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_cluster_profile_chrom[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_cluster_profile_chrom[VisualizeArgs.atlas_col] = EncodeCombineArgs.chromatlas_id
     mc_cluster_profile_chrom.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_profile_chrom[VisualizeArgs.crosscluster_name_col] = mc_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_profile_chrom[VisualizeArgs.allmodelcluster_name_col] = mc_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_profile_chrom[MetadataCols.simple_name_col] = mc_profile_chrom[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_profile_chrom[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_profile_chrom[VisualizeArgs.atlas_col] = EncodeCombineArgs.chromatlas_id
     mc_profile_chrom.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
 
-    mc_contribcluster_counts_procap[VisualizeArgs.crosscluster_name_col] = mc_contribcluster_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_contribcluster_counts_procap[VisualizeArgs.allmodelcluster_name_col] = mc_contribcluster_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_contribcluster_counts_procap[MetadataCols.simple_name_col] = mc_contribcluster_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_counts_procap[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_contribcluster_counts_procap[VisualizeArgs.atlas_col] = EncodeCombineArgs.procapatlas_id
     mc_contribcluster_counts_procap.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_cluster_counts_procap[VisualizeArgs.crosscluster_name_col] = mc_cluster_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_cluster_counts_procap[VisualizeArgs.allmodelcluster_name_col] = mc_cluster_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_cluster_counts_procap[MetadataCols.simple_name_col] = mc_cluster_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_cluster_counts_procap[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_cluster_counts_procap[VisualizeArgs.atlas_col] = EncodeCombineArgs.procapatlas_id
     mc_cluster_counts_procap.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_counts_procap[VisualizeArgs.crosscluster_name_col] = mc_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_counts_procap[VisualizeArgs.allmodelcluster_name_col] = mc_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_counts_procap[MetadataCols.simple_name_col] = mc_counts_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_counts_procap[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_counts_procap[VisualizeArgs.atlas_col] = EncodeCombineArgs.procapatlas_id
     mc_counts_procap.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
 
-    mc_contribcluster_profile_procap[VisualizeArgs.crosscluster_name_col] = mc_contribcluster_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_contribcluster_profile_procap[VisualizeArgs.allmodelcluster_name_col] = mc_contribcluster_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_contribcluster_profile_procap[MetadataCols.simple_name_col] = mc_contribcluster_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_contribcluster_profile_procap[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_contribcluster_profile_procap[VisualizeArgs.atlas_col] = EncodeCombineArgs.procapatlas_id
     mc_contribcluster_profile_procap.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_cluster_profile_procap[VisualizeArgs.crosscluster_name_col] = mc_cluster_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_cluster_profile_procap[VisualizeArgs.allmodelcluster_name_col] = mc_cluster_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_cluster_profile_procap[MetadataCols.simple_name_col] = mc_cluster_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_cluster_profile_procap[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_cluster_profile_procap[VisualizeArgs.atlas_col] = EncodeCombineArgs.procapatlas_id
     mc_cluster_profile_procap.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
-    mc_profile_procap[VisualizeArgs.crosscluster_name_col] = mc_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_crosscluster_map)
+    mc_profile_procap[VisualizeArgs.allmodelcluster_name_col] = mc_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_allmodelcluster_map)
     mc_profile_procap[MetadataCols.simple_name_col] = mc_profile_procap[VisualizeArgs.modelcluster_name_col].map(contribcluster2modelcluster_simple_map).fillna(mc_profile_procap[FilterArgs.filter_flag_type_col]).fillna(MetadataCols.name_unknown)
     mc_profile_procap[VisualizeArgs.atlas_col] = EncodeCombineArgs.procapatlas_id
     mc_profile_procap.metadata.drop(columns=EncodeCombineArgs.remove_cols, inplace=True, errors='ignore')
 
-    ## Filter flag: If no crosscluster_name_col, then True
-    mc_counts_tf[FilterArgs.filter_flag_col] = ~mc_counts_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_cluster_counts_tf[FilterArgs.filter_flag_col] = ~mc_cluster_counts_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_contribcluster_counts_tf[FilterArgs.filter_flag_col] = ~mc_contribcluster_counts_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
+    ## Filter flag: If no allmodelcluster_name_col, then True
+    mc_counts_tf[FilterArgs.filter_flag_col] = ~mc_counts_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_cluster_counts_tf[FilterArgs.filter_flag_col] = ~mc_cluster_counts_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_contribcluster_counts_tf[FilterArgs.filter_flag_col] = ~mc_contribcluster_counts_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_profile_tf[FilterArgs.filter_flag_col] = ~mc_profile_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_cluster_profile_tf[FilterArgs.filter_flag_col] = ~mc_cluster_profile_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_contribcluster_profile_tf[FilterArgs.filter_flag_col] = ~mc_contribcluster_profile_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
+    mc_profile_tf[FilterArgs.filter_flag_col] = ~mc_profile_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_cluster_profile_tf[FilterArgs.filter_flag_col] = ~mc_cluster_profile_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_contribcluster_profile_tf[FilterArgs.filter_flag_col] = ~mc_contribcluster_profile_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_modelcluster_tf[FilterArgs.filter_flag_col] = ~mc_modelcluster_tf[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-
-    mc_counts_chrom[FilterArgs.filter_flag_col] = ~mc_counts_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_cluster_counts_chrom[FilterArgs.filter_flag_col] = ~mc_cluster_counts_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_contribcluster_counts_chrom[FilterArgs.filter_flag_col] = ~mc_contribcluster_counts_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-    mc_profile_chrom[FilterArgs.filter_flag_col] = ~mc_profile_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_cluster_profile_chrom[FilterArgs.filter_flag_col] = ~mc_cluster_profile_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_contribcluster_profile_chrom[FilterArgs.filter_flag_col] = ~mc_contribcluster_profile_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-    mc_modelcluster_chrom[FilterArgs.filter_flag_col] = ~mc_modelcluster_chrom[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-    mc_counts_procap[FilterArgs.filter_flag_col] = ~mc_counts_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_cluster_counts_procap[FilterArgs.filter_flag_col] = ~mc_cluster_counts_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_contribcluster_counts_procap[FilterArgs.filter_flag_col] = ~mc_contribcluster_counts_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-    mc_profile_procap[FilterArgs.filter_flag_col] = ~mc_profile_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_cluster_profile_procap[FilterArgs.filter_flag_col] = ~mc_cluster_profile_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-    mc_contribcluster_profile_procap[FilterArgs.filter_flag_col] = ~mc_contribcluster_profile_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-    mc_modelcluster_procap[FilterArgs.filter_flag_col] = ~mc_modelcluster_procap[VisualizeArgs.crosscluster_name_col].isin(mc_crosscluster_filtered[MetadataCols.name_col])
-
-    ## Confidence: If no crosscluster_name_col, then Flag
-    mc_crosscluster_filtered_metadata = mc_crosscluster_filtered.metadata.set_index(MetadataCols.name_col)
-
-    mc_counts_tf.metadata[LabelCols.label_conf_col] = mc_counts_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_cluster_counts_tf.metadata[LabelCols.label_conf_col] = mc_cluster_counts_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_contribcluster_counts_tf.metadata[LabelCols.label_conf_col] = mc_contribcluster_counts_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-
-    mc_profile_tf.metadata[LabelCols.label_conf_col] = mc_profile_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_cluster_profile_tf.metadata[LabelCols.label_conf_col] = mc_cluster_profile_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_contribcluster_profile_tf.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-
-    mc_modelcluster_tf.metadata[LabelCols.label_conf_col] = mc_modelcluster_tf.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_modelcluster_tf[FilterArgs.filter_flag_col] = ~mc_modelcluster_tf[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
 
-    mc_counts_chrom.metadata[LabelCols.label_conf_col] = mc_counts_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_cluster_counts_chrom.metadata[LabelCols.label_conf_col] = mc_cluster_counts_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_contribcluster_counts_chrom.metadata[LabelCols.label_conf_col] = mc_contribcluster_counts_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_counts_chrom[FilterArgs.filter_flag_col] = ~mc_counts_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_cluster_counts_chrom[FilterArgs.filter_flag_col] = ~mc_cluster_counts_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_contribcluster_counts_chrom[FilterArgs.filter_flag_col] = ~mc_contribcluster_counts_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_profile_chrom.metadata[LabelCols.label_conf_col] = mc_profile_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_cluster_profile_chrom.metadata[LabelCols.label_conf_col] = mc_cluster_profile_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_contribcluster_profile_chrom.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_profile_chrom[FilterArgs.filter_flag_col] = ~mc_profile_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_cluster_profile_chrom[FilterArgs.filter_flag_col] = ~mc_cluster_profile_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_contribcluster_profile_chrom[FilterArgs.filter_flag_col] = ~mc_contribcluster_profile_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_modelcluster_chrom.metadata[LabelCols.label_conf_col] = mc_modelcluster_chrom.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_modelcluster_chrom[FilterArgs.filter_flag_col] = ~mc_modelcluster_chrom[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_counts_procap.metadata[LabelCols.label_conf_col] = mc_counts_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_cluster_counts_procap.metadata[LabelCols.label_conf_col] = mc_cluster_counts_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_contribcluster_counts_procap.metadata[LabelCols.label_conf_col] = mc_contribcluster_counts_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_counts_procap[FilterArgs.filter_flag_col] = ~mc_counts_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_cluster_counts_procap[FilterArgs.filter_flag_col] = ~mc_cluster_counts_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_contribcluster_counts_procap[FilterArgs.filter_flag_col] = ~mc_contribcluster_counts_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_profile_procap.metadata[LabelCols.label_conf_col] = mc_profile_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_cluster_profile_procap.metadata[LabelCols.label_conf_col] = mc_cluster_profile_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    mc_contribcluster_profile_procap.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_profile_procap[FilterArgs.filter_flag_col] = ~mc_profile_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_cluster_profile_procap[FilterArgs.filter_flag_col] = ~mc_cluster_profile_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
+    mc_contribcluster_profile_procap[FilterArgs.filter_flag_col] = ~mc_contribcluster_profile_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    mc_modelcluster_procap.metadata[LabelCols.label_conf_col] = mc_modelcluster_procap.metadata[VisualizeArgs.crosscluster_name_col].map(mc_crosscluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_modelcluster_procap[FilterArgs.filter_flag_col] = ~mc_modelcluster_procap[VisualizeArgs.allmodelcluster_name_col].isin(mc_allmodelcluster_filtered[MetadataCols.name_col])
 
-    ## Flag type: a removed row, its crosscluster's (in none: its own, removed before the crossclusters); a kept row, none
-    crosscluster_flag_type_map = dict(zip(mc_crosscluster[MetadataCols.name_col], mc_crosscluster[FilterArgs.filter_flag_type_col]))
+    ## Confidence: If no allmodelcluster_name_col, then Flag
+    mc_allmodelcluster_filtered_metadata = mc_allmodelcluster_filtered.metadata.set_index(MetadataCols.name_col)
+
+    mc_counts_tf.metadata[LabelCols.label_conf_col] = mc_counts_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_cluster_counts_tf.metadata[LabelCols.label_conf_col] = mc_cluster_counts_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_contribcluster_counts_tf.metadata[LabelCols.label_conf_col] = mc_contribcluster_counts_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_profile_tf.metadata[LabelCols.label_conf_col] = mc_profile_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_cluster_profile_tf.metadata[LabelCols.label_conf_col] = mc_cluster_profile_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_contribcluster_profile_tf.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_modelcluster_tf.metadata[LabelCols.label_conf_col] = mc_modelcluster_tf.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+
+    mc_counts_chrom.metadata[LabelCols.label_conf_col] = mc_counts_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_cluster_counts_chrom.metadata[LabelCols.label_conf_col] = mc_cluster_counts_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_contribcluster_counts_chrom.metadata[LabelCols.label_conf_col] = mc_contribcluster_counts_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_profile_chrom.metadata[LabelCols.label_conf_col] = mc_profile_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_cluster_profile_chrom.metadata[LabelCols.label_conf_col] = mc_cluster_profile_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_contribcluster_profile_chrom.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_modelcluster_chrom.metadata[LabelCols.label_conf_col] = mc_modelcluster_chrom.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_counts_procap.metadata[LabelCols.label_conf_col] = mc_counts_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_cluster_counts_procap.metadata[LabelCols.label_conf_col] = mc_cluster_counts_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_contribcluster_counts_procap.metadata[LabelCols.label_conf_col] = mc_contribcluster_counts_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_profile_procap.metadata[LabelCols.label_conf_col] = mc_profile_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_cluster_profile_procap.metadata[LabelCols.label_conf_col] = mc_cluster_profile_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+    mc_contribcluster_profile_procap.metadata[LabelCols.label_conf_col] = mc_contribcluster_profile_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    mc_modelcluster_procap.metadata[LabelCols.label_conf_col] = mc_modelcluster_procap.metadata[VisualizeArgs.allmodelcluster_name_col].map(mc_allmodelcluster_filtered_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
+
+    ## Flag type: a removed row, its allmodelcluster's (in none: its own, removed before the allmodelclusters); a kept row, none
+    allmodelcluster_flag_type_map = dict(zip(mc_allmodelcluster[MetadataCols.name_col], mc_allmodelcluster[FilterArgs.filter_flag_type_col]))
     for mc_level in [
         mc_counts_tf, mc_cluster_counts_tf, mc_contribcluster_counts_tf, mc_profile_tf, mc_cluster_profile_tf, mc_contribcluster_profile_tf, mc_modelcluster_tf,
         mc_counts_chrom, mc_cluster_counts_chrom, mc_contribcluster_counts_chrom, mc_profile_chrom, mc_cluster_profile_chrom, mc_contribcluster_profile_chrom, mc_modelcluster_chrom,
@@ -2086,7 +2086,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
     ]:
         own_flag_type = (mc_level.metadata[FilterArgs.filter_flag_type_col].to_numpy(dtype=object)
                          if FilterArgs.filter_flag_type_col in mc_level.columns() else np.full(len(mc_level), None, dtype=object))
-        flag_type = mc_level.metadata[VisualizeArgs.crosscluster_name_col].map(crosscluster_flag_type_map).to_numpy(dtype=object)
+        flag_type = mc_level.metadata[VisualizeArgs.allmodelcluster_name_col].map(allmodelcluster_flag_type_map).to_numpy(dtype=object)
         flag_type = np.where(pd.isna(flag_type), own_flag_type, flag_type)
         mc_level.metadata[FilterArgs.filter_flag_type_col] = np.where(
             mc_level.metadata[FilterArgs.filter_flag_col].to_numpy(dtype=bool), flag_type, None)
@@ -2104,7 +2104,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
 
     # Add motif category type: "direct-tf", "indirect-tf", "tf", "non-canonical"
     mc_motif_index[DirectTypeArgs.category_type_col] = motif_category_types(
-        mc_motif_index, VisualizeArgs.crosscluster_name_col, FilterArgs.filter_flag_col, mc_crosscluster_filtered[MetadataCols.name_col])
+        mc_motif_index, VisualizeArgs.allmodelcluster_name_col, FilterArgs.filter_flag_col, mc_allmodelcluster_filtered[MetadataCols.name_col])
 
     # Export: Motif index
     mc_motif_index[VisualizeArgs.motif_index_cols].to_csv(paths.metadata_motif_index_path, sep="\t", index=False)
@@ -2112,7 +2112,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
 
     # Export: the atlas pipelines' motif indexes (each head's motifs: <head>/metadata/motifcompendium_motif_index.tsv;
     # both heads': <combined>/metadata/motifcompendium_modelcluster_motif_index.tsv), over their files: their own
-    # columns, then the ENCODE motif index's they lack (category, confidence, filter flag, crosscluster)
+    # columns, then the ENCODE motif index's they lack (category, confidence, filter flag, allmodelcluster)
     def export_atlas_motif_index(motif_index_df, path):
         own_cols = list(pd.read_csv(path, sep="\t", nrows=0).columns) if os.path.exists(path) else []
         missing_cols = [col for col in own_cols if col not in motif_index_df.columns]
@@ -2134,13 +2134,13 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
     for atlas, motif_index_heads in motif_index_atlas.items():
         export_atlas_motif_index(
             pd.concat(motif_index_heads, axis=0).reset_index(drop=True),
-            os.path.join(paths.mc_dirs[atlas]['combined'], "metadata", "motifcompendium_modelcluster_motif_index.tsv"),
+            os.path.join(paths.mc_dirs[atlas]['all-heads'], "metadata", "motifcompendium_modelcluster_motif_index.tsv"),
         )
 
     # MotifCompendium objects
     mc_alls = {
         'TF': {
-            'combined': mc_modelcluster_tf,
+            'all-heads': mc_modelcluster_tf,
             'counts': {
                 'contribcluster': mc_contribcluster_counts_tf,
                 'cluster': mc_cluster_counts_tf,
@@ -2153,7 +2153,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
             },
         },
         'Chrom': {
-            'combined': mc_modelcluster_chrom,
+            'all-heads': mc_modelcluster_chrom,
             'counts': {
                 'contribcluster': mc_contribcluster_counts_chrom,
                 'cluster': mc_cluster_counts_chrom,
@@ -2166,7 +2166,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
             },
         },
         'ProCap': {
-            'combined': mc_modelcluster_procap,
+            'all-heads': mc_modelcluster_procap,
             'counts': {
                 'contribcluster': mc_contribcluster_counts_procap,
                 'cluster': mc_cluster_counts_procap,
@@ -2186,14 +2186,14 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
         'motif': EncodeCombineArgs.suffix_motif,
     }
     mc_suffixs = {
-        atlas: {'combined': EncodeCombineArgs.suffix_modelcluster, 'counts': level_suffixs, 'profile': level_suffixs}
+        atlas: {'all-heads': EncodeCombineArgs.suffix_modelcluster, 'counts': level_suffixs, 'profile': level_suffixs}
         for atlas in mc_alls
     }
 
     # Clean up
     for atlas, atlas_dict in mc_alls.items():
         # Combined
-        mc_combined = atlas_dict['combined']
+        mc_combined = atlas_dict['all-heads']
         mc_combined.metadata = mc_combined.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore')
 
         # Head
@@ -2216,7 +2216,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
 
     for atlas, atlas_dict in mc_alls.items():
         # Combined (modelcluster) level
-        level = 'combined'
+        level = 'all-heads'
         mc_level = atlas_dict[level]
         for suffix_flag, flag_bool in EncodeCombineArgs.flags:
             if flag_bool is True and not getattr(args, "save_all", False):
@@ -2228,7 +2228,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
                 mc_level_suffix=mc_suffixs[atlas][level],
                 suffix_flag=suffix_flag,
                 level=level,
-                column_desc_dict=html_column_desc_dict_crosscluster,
+                column_desc_dict=html_column_desc_dict_allmodelcluster,
             )
 
         # Head: counts, profile
@@ -2244,7 +2244,7 @@ def export_crosscluster_constituents(args, mc_crosscluster, mc_modelcluster_comb
                         mc_level_suffix=mc_suffixs[atlas][head][level],
                         suffix_flag=suffix_flag,
                         level=level,
-                        column_desc_dict=html_column_desc_dict_crosscluster,
+                        column_desc_dict=html_column_desc_dict_allmodelcluster,
                     )
 
 
@@ -2270,11 +2270,11 @@ def _draw_missing_logos(mc, what):
 def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_column_desc_dict,
                                mc_encodecluster_removed=None):
     """
-    The encodecluster level (C5: pipeline_encode_composite.py's singles and merged composites) as an crosscluster level, in
-    <composite-dir> (cpaths): motifcompendium_encode_filtered (.mc, HTML, metadata TSV, MEME), with --save-all its removed
-    compendium, motifcompendium_encode_removed (mc_encodecluster_removed: the combine's filtered crossclusters, C4, it
+    The encodecluster level (C6: pipeline_encode_composite.py's singles and merged composites) as an allmodelcluster level, in
+    <composite-dir> (cpaths): motifcompendium_encodecluster_filtered (.mc, HTML, metadata TSV, MEME), with --save-all its removed
+    compendium, motifcompendium_encodecluster_removed (mc_encodecluster_removed: the combine's filtered allmodelclusters, C5, it
     leaves out; the same files; HTML with their flag type and ISM evidence; None: none left out, an earlier run's
-    removed files are deleted), and the membership of the crossclusters (one row per C4 crosscluster: its
+    removed files are deleted), and the membership of the allmodelclusters (one row per C5 allmodelcluster: its
     encodecluster, or why it has none). The levels below: export_encodecluster_constituents().
     """
     name_col, flag_col = MetadataCols.name_col, FilterArgs.filter_flag_col
@@ -2305,7 +2305,7 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
         cpaths.metadata_encodecluster_filtered_path, sep="\t", index=False)
     save_replace(mc_encodecluster, cpaths.mc_encodecluster_filtered_path)
 
-    #### The removed encodeclusters (--save-all): the crossclusters the level leaves out ---------------------------
+    #### The removed encodeclusters (--save-all): the allmodelclusters the level leaves out ---------------------------
     removed_paths = (cpaths.mc_encodecluster_removed_path, cpaths.html_encodecluster_removed_path,
                      cpaths.metadata_encodecluster_removed_path, cpaths.meme_encodecluster_removed_path)
     if getattr(args, "save_all", False) and mc_encodecluster_removed is not None:
@@ -2338,9 +2338,9 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
         for path in removed_paths:  # none left out: an earlier run's
             if os.path.exists(path):
                 os.remove(path)
-        logging.info("Encodecluster level: no crosscluster left out (no removed compendium)")
+        logging.info("Encodecluster level: no allmodelcluster left out (no removed compendium)")
 
-    # Membership: each crosscluster (C4), with its encodecluster (or why it has none)
+    # Membership: each allmodelcluster (C5), with its encodecluster (or why it has none)
     os.makedirs(os.path.dirname(cpaths.metadata_encodecluster_membership_path), exist_ok=True)
     membership.to_csv(cpaths.metadata_encodecluster_membership_path, sep="\t", index=False)
 
@@ -2348,27 +2348,27 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
 def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership):
     """
     The encodecluster level (export_encodecluster_level()) added to every level below, as
-    export_crosscluster_constituents() adds the crossclusters, but keeping theirs (--update-constituents only: on its own,
-    from the level's saved outputs, run_encodecluster_constituents()): the crossclusters (C4, <output-dir>) get the
+    export_allmodelcluster_constituents() adds the allmodelclusters, but keeping theirs (--update-constituents only: on its own,
+    from the level's saved outputs, run_encodecluster_constituents()): the allmodelclusters (C5, <output-dir>) get the
     number, name and filter flag (True when in no encodecluster) of their encodecluster
-    (VisualizeArgs.encodecluster_{cluster,name,flag}_col); every atlas level (by its crosscluster) and the motif
-    indexes its name and filter flag (each level's crosscluster: export_crosscluster_constituents()). Every one of
+    (VisualizeArgs.encodecluster_{cluster,name,flag}_col); every atlas level (by its allmodelcluster) and the motif
+    indexes its name and filter flag (each level's allmodelcluster: export_allmodelcluster_constituents()). Every one of
     them, at every level, also gets its encodecluster's labels (encodecluster_label_values(): encodecluster_composite,
-    _label, _label_core, _label_flank, _simple_name), so a C5 composite's "core::flank" label reaches all its
+    _label, _label_core, _label_flank, _simple_name), so a C6 composite's "core::flank" label reaches all its
     subclusters; each level's own label columns stay its own (columns about another level are named after it).
-    C5's filter, on every atlas level and the atlas pipelines' motif indexes: a row whose crosscluster the combine kept
-    but that is in no encodecluster (C5 left it out: no-synergy, composite-unannotated) is removed too (filter flag True,
+    C6's filter, on every atlas level and the atlas pipelines' motif indexes: a row whose allmodelcluster the combine kept
+    but that is in no encodecluster (C6 left it out: no-synergy, composite-unannotated) is removed too (filter flag True,
     flag type: why, confidence: flag; apply_encodecluster_filter()), so each atlas level's _filtered holds exactly its
-    rows in the final C5. Each level's _all (export_crosscluster_constituents(): every row) is split again and its
-    _filtered, _removed (--save-all) and _all written as export_crosscluster_constituents() writes them
-    (export_level_flag(): MEME, metadata TSV, HTML but at the motif level, .mc). The crossclusters (C4) and the ENCODE
-    motif index (<output-dir>, the crosscluster level's) keep the combine's filter: C5 is made from them. Names, MCIDs
+    rows in the final C6. Each level's _all (export_allmodelcluster_constituents(): every row) is split again and its
+    _filtered, _removed (--save-all) and _all written as export_allmodelcluster_constituents() writes them
+    (export_level_flag(): MEME, metadata TSV, HTML but at the motif level, .mc). The allmodelclusters (C5) and the ENCODE
+    motif index (<output-dir>, the allmodelcluster level's) keep the combine's filter: C6 is made from them. Names, MCIDs
     and the other confidences are those of the ENCODE stage. Then the motif index of the encodecluster level (the hits
     annotation's) and the motifs per level (export_motif_counts(): motif_counts.yaml). Rerunnable after the
-    crossclusters' update (it only adds removals).
-    membership: one row per crosscluster (its MCID and name; export_encodecluster_level()).
+    allmodelclusters' update (it only adds removals).
+    membership: one row per allmodelcluster (its MCID and name; export_encodecluster_level()).
     """
-    paths = crosscluster_paths(args)
+    paths = allmodelcluster_paths(args)
     name_col, id_col, flag_col = MetadataCols.name_col, MetadataCols.unique_id_col, FilterArgs.filter_flag_col
     flag_type_col = FilterArgs.filter_flag_type_col
     encodecluster_name_col = VisualizeArgs.encodecluster_name_col
@@ -2377,12 +2377,12 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     encodecluster_flag_type_col = VisualizeArgs.encodecluster_flag_type_col
     in_encodecluster = membership[encodecluster_cluster_col].notna()
     membership_by_id = membership.set_index(id_col)
-    encodecluster_name_by_crosscluster_name = dict(zip(membership.loc[in_encodecluster, name_col],
+    encodecluster_name_by_allmodelcluster_name = dict(zip(membership.loc[in_encodecluster, name_col],
                                                       membership.loc[in_encodecluster, encodecluster_name_col]))
-    # Why a crosscluster of the combine is in no encodecluster, when the combine kept it (left out of C5)
+    # Why an allmodelcluster of the combine is in no encodecluster, when the combine kept it (left out of C6)
     left_out = ~in_encodecluster & membership[encodecluster_flag_type_col].isin(
         [CompositeArgs.flag_type_no_synergy, CompositeArgs.flag_type_unannotated])
-    left_out_type_by_crosscluster_name = dict(zip(membership.loc[left_out, name_col],
+    left_out_type_by_allmodelcluster_name = dict(zip(membership.loc[left_out, name_col],
                                             membership.loc[left_out, encodecluster_flag_type_col]))
     # Its encodecluster's labels, by the encodecluster's name: composite (bool), label ("core::flank" for a composite),
     # core and flank labels, simple name (encodecluster_label_values())
@@ -2394,38 +2394,38 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
         for col, values in label_values_by_encodecluster_name.items():
             target[col] = encodecluster_names.map(values).to_numpy(dtype=object)
 
-    def add_encodecluster_cols(metadata_df, by_crosscluster_name_col):
-        """Its encodecluster's name, filter flag (True: none) and labels, by its crosscluster's name."""
-        metadata_df[encodecluster_name_col] = metadata_df[by_crosscluster_name_col].map(encodecluster_name_by_crosscluster_name)
+    def add_encodecluster_cols(metadata_df, by_allmodelcluster_name_col):
+        """Its encodecluster's name, filter flag (True: none) and labels, by its allmodelcluster's name."""
+        metadata_df[encodecluster_name_col] = metadata_df[by_allmodelcluster_name_col].map(encodecluster_name_by_allmodelcluster_name)
         metadata_df[encodecluster_flag_col] = metadata_df[encodecluster_name_col].isna()
         add_label_cols(metadata_df, metadata_df[encodecluster_name_col])
         return metadata_df
 
-    # C5's filter on a level below: why each crosscluster is in no encodecluster (the membership's flag type)
-    not_in_encodecluster_type_by_crosscluster_name = dict(zip(membership.loc[~in_encodecluster, name_col],
+    # C6's filter on a level below: why each allmodelcluster is in no encodecluster (the membership's flag type)
+    not_in_encodecluster_type_by_allmodelcluster_name = dict(zip(membership.loc[~in_encodecluster, name_col],
                                                              membership.loc[~in_encodecluster, encodecluster_flag_type_col]))
 
-    def apply_encodecluster_filter(metadata_df, by_crosscluster_name_col):
+    def apply_encodecluster_filter(metadata_df, by_allmodelcluster_name_col):
         """
-        C5's filter (after add_encodecluster_cols()): a row the combine kept (filter flag False) whose crosscluster is in
+        C6's filter (after add_encodecluster_cols()): a row the combine kept (filter flag False) whose allmodelcluster is in
         no encodecluster is removed: filter flag True, flag type why (no-synergy, composite-unannotated; the
         membership's), confidence flag; a kept row has no flag type. Only adds removals: run after
-        export_crosscluster_constituents() (the propagate's order); rows an earlier C5 removed that this one keeps are
+        export_allmodelcluster_constituents() (the propagate's order); rows an earlier C6 removed that this one keeps are
         reported. Returns: the rows it removed (bool array).
         """
         flag = _as_flag(metadata_df[flag_col])
         in_c5 = ~metadata_df[encodecluster_flag_col].to_numpy(dtype=bool)
         stale = flag & in_c5
         if stale.any():
-            logging.warning(f"{int(stale.sum())} rows removed but in an encodecluster (an earlier C5's removal?): rerun "
-                            "the crossclusters' update (export_crosscluster_constituents()) first")
+            logging.warning(f"{int(stale.sum())} rows removed but in an encodecluster (an earlier C6's removal?): rerun "
+                            "the allmodelclusters' update (export_allmodelcluster_constituents()) first")
         newly = ~flag & ~in_c5
         removed = flag | newly
         metadata_df[flag_col] = removed
         flag_type = (metadata_df[flag_type_col].to_numpy(dtype=object, copy=True) if flag_type_col in metadata_df.columns
                      else np.full(len(metadata_df), None, dtype=object))
         if newly.any():
-            why = metadata_df[by_crosscluster_name_col].map(not_in_encodecluster_type_by_crosscluster_name)
+            why = metadata_df[by_allmodelcluster_name_col].map(not_in_encodecluster_type_by_allmodelcluster_name)
             flag_type[newly] = why[newly].fillna(CompositeArgs.flag_type_unannotated).to_numpy(dtype=object)
         metadata_df[flag_type_col] = np.where(removed, flag_type, None)
         if not newly.any():
@@ -2435,41 +2435,41 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
             metadata_df.loc[newly, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
         return newly
 
-    #### The crossclusters (C4): the number, name and flag of their encodecluster -------
-    logging.info(f"crossclusters (C4), with their encodecluster: {args.output_dir}")
-    for mc_path, metadata_path in ((paths.mc_crosscluster_path, paths.metadata_crosscluster_path),
-                                   (paths.mc_crosscluster_filtered_path, paths.metadata_crosscluster_filtered_path),
-                                   (paths.mc_crosscluster_removed_path, paths.metadata_crosscluster_removed_path)):
+    #### The allmodelclusters (C5): the number, name and flag of their encodecluster -------
+    logging.info(f"allmodelclusters (C5), with their encodecluster: {args.output_dir}")
+    for mc_path, metadata_path in ((paths.mc_allmodelcluster_path, paths.metadata_allmodelcluster_path),
+                                   (paths.mc_allmodelcluster_filtered_path, paths.metadata_allmodelcluster_filtered_path),
+                                   (paths.mc_allmodelcluster_removed_path, paths.metadata_allmodelcluster_removed_path)):
         if not os.path.exists(mc_path):  # the removed ones: --save-all
             continue
         mc_level = MotifCompendium.load(mc_path, safe=args.safe)
-        crosscluster_ids = mc_level[id_col].astype(str)
-        if not crosscluster_ids.isin(membership_by_id.index).all():
-            raise ValueError(f"{mc_path}: crossclusters not in the membership, e.g. "
-                             f"{crosscluster_ids[~crosscluster_ids.isin(membership_by_id.index)].tolist()[:3]}")
-        numbers = crosscluster_ids.map(membership_by_id[encodecluster_cluster_col])
+        allmodelcluster_ids = mc_level[id_col].astype(str)
+        if not allmodelcluster_ids.isin(membership_by_id.index).all():
+            raise ValueError(f"{mc_path}: allmodelclusters not in the membership, e.g. "
+                             f"{allmodelcluster_ids[~allmodelcluster_ids.isin(membership_by_id.index)].tolist()[:3]}")
+        numbers = allmodelcluster_ids.map(membership_by_id[encodecluster_cluster_col])
         mc_level[encodecluster_cluster_col] = np.array([None if pd.isna(n) else int(n) for n in numbers], dtype=object)
-        mc_level[encodecluster_name_col] = crosscluster_ids.map(membership_by_id[encodecluster_name_col]).to_numpy()
+        mc_level[encodecluster_name_col] = allmodelcluster_ids.map(membership_by_id[encodecluster_name_col]).to_numpy()
         mc_level[encodecluster_flag_col] = numbers.isna().to_numpy()
-        add_label_cols(mc_level, crosscluster_ids.map(membership_by_id[encodecluster_name_col]))
+        add_label_cols(mc_level, allmodelcluster_ids.map(membership_by_id[encodecluster_name_col]))
         mc_level.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(metadata_path, sep="\t", index=False)
         save_replace(mc_level, mc_path)
-    # The modelclusters the crossclusters were combined from
+    # The modelclusters the allmodelclusters were combined from
     mc_level = MotifCompendium.load(paths.mc_modelcluster_combined_path, safe=args.safe)
-    add_encodecluster_cols(mc_level.metadata, VisualizeArgs.crosscluster_name_col)
+    add_encodecluster_cols(mc_level.metadata, VisualizeArgs.allmodelcluster_name_col)
     mc_level.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_modelcluster_combined_path, sep="\t", index=False)
     save_replace(mc_level, paths.mc_modelcluster_combined_path)
 
-    #### Every atlas level, by its crosscluster: its encodecluster, and C5's filter --------
-    #   From each level's _all (every row); written as export_crosscluster_constituents() writes them, file names
+    #### Every atlas level, by its allmodelcluster: its encodecluster, and C6's filter --------
+    #   From each level's _all (every row); written as export_allmodelcluster_constituents() writes them, file names
     #   {file_general}{level_suffix}{flag_suffix}{suffix}{filetype}
-    logging.info("Atlas levels, with their encodecluster and C5's filter...")
+    logging.info("Atlas levels, with their encodecluster and C6's filter...")
     html_column_desc_dict = pd.read_csv(args.column_desc_tsv, sep="\t", header=0).set_index('column_name')['column_desc'].to_dict()
     suffix_all = [suffix_flag for suffix_flag, flag_bool in EncodeCombineArgs.flags if flag_bool is None][0]
     level_suffixs = {'contribcluster': EncodeCombineArgs.suffix_contribcluster, 'cluster': EncodeCombineArgs.suffix_cluster,
                      'motif': EncodeCombineArgs.suffix_motif}
     for atlas, atlas_dirs in paths.mc_dirs.items():
-        levels = [('combined', atlas_dirs['combined'], EncodeCombineArgs.suffix_modelcluster)] + [
+        levels = [('all-heads', atlas_dirs['all-heads'], EncodeCombineArgs.suffix_modelcluster)] + [
             (level, atlas_dirs[head], level_suffix) for head in ('counts', 'profile') for level, level_suffix in level_suffixs.items()]
         for level, level_dir, level_suffix in levels:
             mc_path = os.path.join(level_dir, "mc", EncodeCombineArgs.file_general + level_suffix + suffix_all + ".mc")
@@ -2477,11 +2477,11 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
                 logging.warning(f"Not found (skipped): {mc_path}")
                 continue
             mc_level = MotifCompendium.load(mc_path, safe=args.safe)
-            add_encodecluster_cols(mc_level.metadata, VisualizeArgs.crosscluster_name_col)
-            newly = apply_encodecluster_filter(mc_level.metadata, VisualizeArgs.crosscluster_name_col)
+            add_encodecluster_cols(mc_level.metadata, VisualizeArgs.allmodelcluster_name_col)
+            newly = apply_encodecluster_filter(mc_level.metadata, VisualizeArgs.allmodelcluster_name_col)
             flags = mc_level.metadata[flag_col].to_numpy(dtype=bool)
             logging.info(f"  {atlas} {os.path.basename(os.path.normpath(level_dir))} {level_suffix.lstrip('_')}: {len(mc_level)} rows, "
-                         f"{int((~flags).sum())} filtered ({int(newly.sum())} removed by C5)")
+                         f"{int((~flags).sum())} filtered ({int(newly.sum())} removed by C6)")
             html_columns_level = [col for col in VisualizeArgs.html_columns if col in (mc_level.columns() + mc_level.images())]
             column_desc_dict = {col: html_column_desc_dict.get(col, col) for col in html_columns_level}
             for suffix_flag, flag_bool in EncodeCombineArgs.flags:
@@ -2501,36 +2501,36 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
 
     #### Motif indexes: the ENCODE one and the atlas pipelines', with their encodecluster --
     motif_index_df = pd.read_csv(paths.metadata_motif_index_path, sep="\t", keep_default_na=False, na_values=[""], low_memory=False)
-    add_encodecluster_cols(motif_index_df, VisualizeArgs.crosscluster_name_col).to_csv(paths.metadata_motif_index_path, sep="\t", index=False)
-    # The atlas pipelines' motif indexes: also C5's filter (their category with it: the kept crossclusters' names)
-    in_encodecluster_crosscluster_names = membership.loc[in_encodecluster, name_col]
+    add_encodecluster_cols(motif_index_df, VisualizeArgs.allmodelcluster_name_col).to_csv(paths.metadata_motif_index_path, sep="\t", index=False)
+    # The atlas pipelines' motif indexes: also C6's filter (their category with it: the kept allmodelclusters' names)
+    in_encodecluster_allmodelcluster_names = membership.loc[in_encodecluster, name_col]
     for atlas, atlas_dirs in paths.mc_dirs.items():
         for atlas_index_path in [os.path.join(atlas_dirs[head], "metadata", "motifcompendium_motif_index.tsv") for head in ('counts', 'profile')] + [
-                os.path.join(atlas_dirs['combined'], "metadata", "motifcompendium_modelcluster_motif_index.tsv")]:
+                os.path.join(atlas_dirs['all-heads'], "metadata", "motifcompendium_modelcluster_motif_index.tsv")]:
             if os.path.exists(atlas_index_path):
                 atlas_index_df = pd.read_csv(atlas_index_path, sep="\t", keep_default_na=False, na_values=[""], low_memory=False)
-                add_encodecluster_cols(atlas_index_df, VisualizeArgs.crosscluster_name_col)
-                newly = apply_encodecluster_filter(atlas_index_df, VisualizeArgs.crosscluster_name_col)
+                add_encodecluster_cols(atlas_index_df, VisualizeArgs.allmodelcluster_name_col)
+                newly = apply_encodecluster_filter(atlas_index_df, VisualizeArgs.allmodelcluster_name_col)
                 if newly.any() and DirectTypeArgs.category_type_col in atlas_index_df.columns:
-                    category = motif_category_types(atlas_index_df, VisualizeArgs.crosscluster_name_col, flag_col,
-                                                    in_encodecluster_crosscluster_names)
+                    category = motif_category_types(atlas_index_df, VisualizeArgs.allmodelcluster_name_col, flag_col,
+                                                    in_encodecluster_allmodelcluster_names)
                     atlas_index_df[DirectTypeArgs.category_type_col] = atlas_index_df[DirectTypeArgs.category_type_col].astype(object)
                     atlas_index_df.loc[newly, DirectTypeArgs.category_type_col] = category[newly]
                 atlas_index_df.to_csv(atlas_index_path, sep="\t", index=False)
-                logging.info(f"  {atlas_index_path}: {int(newly.sum())} motifs removed by C5")
+                logging.info(f"  {atlas_index_path}: {int(newly.sum())} motifs removed by C6")
 
     # The encodecluster level's motif index: each motif with its encodecluster (encodecluster_name; by
     # it the hits annotation, pipeline_encode_hits.py) and the encodecluster's filter flag, confidence, simple name,
-    # flag type and category in the motif index's columns (crosscluster_name: its crosscluster, as in the ENCODE motif
-    # index). A motif in no encodecluster keeps its crosscluster's simple name and flag type (the combine's
-    # removed ones), or gets why its crosscluster was left out (no-synergy, composite-unannotated): its hits' name
+    # flag type and category in the motif index's columns (allmodelcluster_name: its allmodelcluster, as in the ENCODE motif
+    # index). A motif in no encodecluster keeps its allmodelcluster's simple name and flag type (the combine's
+    # removed ones), or gets why its allmodelcluster was left out (no-synergy, composite-unannotated): its hits' name
     encodecluster_metadata = mc_encodecluster.metadata.set_index(name_col)
     encodecluster_names = motif_index_df[encodecluster_name_col]
     motif_index_encodecluster_df = motif_index_df.copy()
     motif_index_encodecluster_df[flag_col] = motif_index_df[encodecluster_flag_col]
     motif_index_encodecluster_df[LabelCols.label_conf_col] = encodecluster_names.map(
         encodecluster_metadata[LabelCols.label_conf_col]).fillna(LabelCols.label_confs[-1])
-    left_out_type = motif_index_df[VisualizeArgs.crosscluster_name_col].map(left_out_type_by_crosscluster_name)
+    left_out_type = motif_index_df[VisualizeArgs.allmodelcluster_name_col].map(left_out_type_by_allmodelcluster_name)
     motif_index_encodecluster_df[MetadataCols.simple_name_col] = encodecluster_names.map(
         encodecluster_metadata[MetadataCols.simple_name_col]).fillna(left_out_type).fillna(motif_index_df[MetadataCols.simple_name_col])
     motif_index_encodecluster_df[flag_type_col] = np.where(  # A motif in an encodecluster: none
@@ -2539,7 +2539,7 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     motif_index_encodecluster_df[DirectTypeArgs.category_type_col] = motif_category_types(
         motif_index_encodecluster_df, encodecluster_name_col, flag_col, mc_encodecluster[name_col])
     index_cols = list(VisualizeArgs.motif_index_cols)
-    index_cols.insert(index_cols.index(VisualizeArgs.crosscluster_name_col) + 1, encodecluster_name_col)
+    index_cols.insert(index_cols.index(VisualizeArgs.allmodelcluster_name_col) + 1, encodecluster_name_col)
     motif_index_encodecluster_df[index_cols].to_csv(cpaths.metadata_encodecluster_motif_index_path, sep="\t", index=False)
     logging.info(f"Motif index (encodecluster): {cpaths.metadata_encodecluster_motif_index_path}")
 
@@ -2553,13 +2553,13 @@ MOTIF_COUNTS_SCORES = {"counts": "Counts", "profile": "Profile"}
 
 
 def _as_flag(values):
-    """A filter flag column as bool (True/False, their strings, 1/0; missing: True, as no crosscluster)."""
+    """A filter flag column as bool (True/False, their strings, 1/0; missing: True, as no allmodelcluster)."""
     return values.map(lambda v: True if pd.isna(v) else str(v).strip().lower() in ("true", "1", "1.0")).to_numpy(dtype=bool)
 
 
 def encodecluster_label_values(encodecluster_metadata):
     """
-    The labels export_encodecluster_constituents() gives every level below its encodecluster (C5), by the
+    The labels export_encodecluster_constituents() gives every level below its encodecluster (C6), by the
     encodecluster's name: {VisualizeArgs.encodecluster_*_col: Series (index: encodecluster name)} for composite (bool:
     True, "True", 1), label ("core::flank" for a composite), core and flank labels and simple name. A label column the
     encodecluster level lacks gives no values (missing at every level).
@@ -2599,20 +2599,20 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     <composite-dir>/metadata/motif_counts.yaml, next to the encodecluster level's motif index (the propagate's last
     output, export_encodecluster_constituents()): how many motifs each level of the hierarchy holds, per model (atlas:
     BPNet, ChromBPNet, ProCapNet), score (head: Counts, Profile) and class, from the levels' saved metadata:
-      stage_5   encodecluster (C5): the final compendium's clusters
-      stage_4   crosscluster (C4): its rows in the final C5 (the combine's filtered crossclusters in an encodecluster)
-      stage_3   modelcluster (C3), per model: its _filtered (its rows in the final C5)
-      stage_2   contribcluster (C2), per model and score: its _filtered
-      stage_1   cluster (C1), per model, score and class: its _filtered, by the category of the encodecluster level's
+      stage_6   encodecluster (C6): the final compendium's clusters
+      stage_5   allmodelcluster (C5): its rows in the final C6 (the combine's filtered allmodelclusters in an encodecluster)
+      stage_4   modelcluster (C4), per model: its _filtered (its rows in the final C6)
+      stage_3   contribcluster (C3), per model and score: its _filtered
+      stage_2   cluster (C2), per model, score and class: its _filtered, by the category of the encodecluster level's
                 motif index (motif_category_types() on the encodeclusters; TF: direct, by direct type A, B = B-NZ + B-Z,
                 C; indirect; unvalidated. Chrom, ProCap: validated, unvalidated)
-      stage_0   motif (C0), per model and score: every motif (_all: the TF-MoDISco motifs the atlases start from)
-      stage_B1  hits, per model and score: the FiNeMo hits of every motif (num_hits, _all)
-    Then levels: each level's all / filtered / removed (C4: also those in an encodecluster; cluster: by direct type;
+      stage_1   motif (C1), per model and score: every motif (_all: the TF-MoDISco motifs the atlases start from)
+      stage_0   hits (C0), per model and score: the FiNeMo hits of every motif (num_hits, _all)
+    Then levels: each level's all / filtered / removed (C5: also those in an encodecluster; cluster: by direct type;
     motif: hits of the filtered too). A level whose files are missing: null.
-    encodecluster_metadata: the encodecluster level's (C5) metadata; membership: export_encodecluster_level()'s.
+    encodecluster_metadata: the encodecluster level's (C6) metadata; membership: export_encodecluster_level()'s.
     """
-    paths = crosscluster_paths(args)
+    paths = allmodelcluster_paths(args)
     name_col, flag_col, id_col = MetadataCols.name_col, FilterArgs.filter_flag_col, MetadataCols.unique_id_col
     encodecluster_names = encodecluster_metadata[name_col]
     suffix_all = [suffix_flag for suffix_flag, flag_bool in EncodeCombineArgs.flags if flag_bool is None][0]
@@ -2639,44 +2639,44 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
 
     stages = {}
     levels = {}
-    # C5, C4
+    # C6, C5
     removed_path = getattr(cpaths, "metadata_encodecluster_removed_path", None)
-    n_c5_removed = (len(pd.read_csv(removed_path, sep="\t", usecols=[0])) if removed_path and os.path.exists(removed_path)
+    n_c6_removed = (len(pd.read_csv(removed_path, sep="\t", usecols=[0])) if removed_path and os.path.exists(removed_path)
                     else None)
-    stages["stage_5"] = {"level": "encodecluster (C5)", "motifs": len(encodecluster_metadata)}
-    levels["encodecluster"] = {"filtered": len(encodecluster_metadata), "removed": n_c5_removed}
-    c4 = pd.read_csv(paths.metadata_crosscluster_path, sep="\t", usecols=[id_col, flag_col], keep_default_na=False, na_values=[""])
-    c4_flag = _as_flag(c4[flag_col])
+    stages["stage_6"] = {"level": "encodecluster (C6)", "motifs": len(encodecluster_metadata)}
+    levels["encodecluster"] = {"filtered": len(encodecluster_metadata), "removed": n_c6_removed}
+    c5 = pd.read_csv(paths.metadata_allmodelcluster_path, sep="\t", usecols=[id_col, flag_col], keep_default_na=False, na_values=[""])
+    c5_flag = _as_flag(c5[flag_col])
     in_encodecluster = membership[VisualizeArgs.encodecluster_cluster_col].notna()
-    # Its rows in the final C5, as stages 3 to 1 (its filtered ones also hold the composites C5 removes: levels)
-    stages["stage_4"] = {"level": "crosscluster (C4)", "motifs": int(in_encodecluster.sum())}
-    levels["crosscluster"] = {"all": len(c4), "filtered": int((~c4_flag).sum()), "removed": int(c4_flag.sum()),
+    # Its rows in the final C6, as stages 3 to 1 (its filtered ones also hold the composites C6 removes: levels)
+    stages["stage_5"] = {"level": "allmodelcluster (C5)", "motifs": int(in_encodecluster.sum())}
+    levels["allmodelcluster"] = {"all": len(c5), "filtered": int((~c5_flag).sum()), "removed": int(c5_flag.sum()),
                               "in_encodecluster": int(in_encodecluster.sum())}
 
     # The atlas levels
-    stage_3, stage_2, stage_1, stage_0, stage_b1 = ({"level": level} for level in (
-        "modelcluster (C3)", "contribcluster (C2)", "cluster (C1)", "motif (C0)", "hits"))
+    stage_4, stage_3, stage_2, stage_1, stage_0 = ({"level": level} for level in (
+        "modelcluster (C4)", "contribcluster (C3)", "cluster (C2)", "motif (C1)", "hits (C0)"))
     levels.update({level: {} for level in level_suffixs})
     for atlas, model in MOTIF_COUNTS_MODELS.items():
         if atlas not in paths.mc_dirs:
             continue
-        df = level_metadata(atlas, "combined", "modelcluster")
+        df = level_metadata(atlas, "all-heads", "modelcluster")
         levels["modelcluster"][model] = all_filtered_removed(df)
-        stage_3[model] = None if df is None else int((~df[flag_col]).sum())
+        stage_4[model] = None if df is None else int((~df[flag_col]).sum())
         for level in ("contribcluster", "cluster", "motif"):
             levels[level][model] = {}
-        for stage in (stage_2, stage_1, stage_0, stage_b1):
+        for stage in (stage_3, stage_2, stage_1, stage_0):
             stage[model] = {}
         for head, score in MOTIF_COUNTS_SCORES.items():
-            # C2
+            # C3
             df = level_metadata(atlas, head, "contribcluster")
             levels["contribcluster"][model][score] = all_filtered_removed(df)
-            stage_2[model][score] = None if df is None else int((~df[flag_col]).sum())
-            # C1: by class
+            stage_3[model][score] = None if df is None else int((~df[flag_col]).sum())
+            # C2: by class
             df = level_metadata(atlas, head, "cluster")
             levels["cluster"][model][score] = all_filtered_removed(df)
             if df is None:
-                stage_1[model][score] = None
+                stage_2[model][score] = None
             else:
                 if DirectTypeArgs.direct_type_col not in df.columns:
                     df[DirectTypeArgs.direct_type_col] = DirectTypeArgs.direct_types[-1]
@@ -2705,30 +2705,30 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
                 if n_other:  # Filtered, but in no encodecluster or not classed: shown, not hidden
                     logging.warning(f"motif_counts: {model} {score} clusters: {n_other} filtered ones {DirectTypeArgs.category_types[4]}")
                     classes[DirectTypeArgs.category_types[4]] = n_other
-                stage_1[model][score] = classes
+                stage_2[model][score] = classes
                 if atlas == EncodeCombineArgs.tfatlas_id:  # The direct ones by direct type (B: B-NZ + B-Z)
                     levels["cluster"][model][score]["direct_types"] = {
                         t: int((is_direct & (direct_type == t)).sum()) for t in DirectTypeArgs.direct_types[:4]}
-            # C0, hits
+            # C1, hits
             df = level_metadata(atlas, head, "motif")
             levels["motif"][model][score] = all_filtered_removed(df)
-            stage_0[model][score] = None if df is None else len(df)
+            stage_1[model][score] = None if df is None else len(df)
             if df is None or MetadataCols.num_hits_col not in df.columns:
-                stage_b1[model][score] = None
+                stage_0[model][score] = None
             else:
                 hits = pd.to_numeric(df[MetadataCols.num_hits_col], errors="coerce").fillna(0)
-                stage_b1[model][score] = int(hits.sum())
+                stage_0[model][score] = int(hits.sum())
                 levels["motif"][model][score]["hits_all"] = int(hits.sum())
                 levels["motif"][model][score]["hits_filtered"] = int(hits[~df[flag_col]].sum())
-    stages.update({"stage_3": stage_3, "stage_2": stage_2, "stage_1": stage_1, "stage_0": stage_0, "stage_B1": stage_b1})
+    stages.update({"stage_4": stage_4, "stage_3": stage_3, "stage_2": stage_2, "stage_1": stage_1, "stage_0": stage_0})
 
     out_path = os.path.join(os.path.dirname(cpaths.metadata_encodecluster_motif_index_path), "motif_counts.yaml")
     run_name = os.path.basename(os.path.dirname(os.path.normpath(args.output_dir)))
     header = [
         "# Motifs per level of the ENCODE MotifCompendium hierarchy (pipeline_encode.export_motif_counts(), the propagate's",
-        "# last step): stage_5 encodecluster (C5, the final compendium); stage_4 crosscluster (C4), stage_3 modelcluster (C3),",
-        "# stage_2 contribcluster (C2), stage_1 cluster (C1, by class): each its rows in the final C5 (C4: levels in_encodecluster,",
-        "# C3-C1: _filtered); stage_0 every motif (C0, _all) and stage_B1 their FiNeMo hits. Per model (BPNet: TF atlas,",
+        "# last step): stage_6 encodecluster (C6, the final compendium); stage_5 allmodelcluster (C5), stage_4 modelcluster (C4),",
+        "# stage_3 contribcluster (C3), stage_2 cluster (C2, by class): each its rows in the final C6 (C5: levels in_encodecluster,",
+        "# C4-C2: _filtered); stage_1 every motif (C1, _all) and stage_0 their FiNeMo hits. Per model (BPNet: TF atlas,",
         "# ChromBPNet: chromatin, ProCapNet: ProCap), score (Counts, Profile) and class (TF: direct by direct type A,",
         "# B = B-NZ + B-Z, C; indirect; unvalidated. Chrom, ProCap: validated, unvalidated). levels: all / filtered / removed.",
     ]
@@ -2740,9 +2740,9 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     return content
 
 
-def run_crosscluster_constituents(args):
-    """--update-constituents only: the crossclusters propagated to every level below (export_crosscluster_constituents()), from the
-    combine's saved outputs (<output-dir>/mc: motifcompendium_crosscluster_all.mc, motifcompendium_modelcluster_combined.mc)."""
+def run_allmodelcluster_constituents(args):
+    """--update-constituents only: the allmodelclusters propagated to every level below (export_allmodelcluster_constituents()), from the
+    combine's saved outputs (<output-dir>/mc: motifcompendium_allmodelcluster_all.mc, motifcompendium_modelcluster_combined.mc)."""
     log_dir = os.path.join(args.output_dir, "logs")
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(
@@ -2756,7 +2756,7 @@ def run_crosscluster_constituents(args):
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
         handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(log_path)]
     )
-    logging.info(f"Run started (the levels below the crossclusters only): {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
+    logging.info(f"Run started (the levels below the allmodelclusters only): {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
     logging.info(f"Writing run log to: {log_path}")
     MotifCompendium.set_compute_options(
         max_chunk=args.max_chunk,
@@ -2765,18 +2765,18 @@ def run_crosscluster_constituents(args):
         ic_scale=args.ic,
         fast_plotting=args.fast_plot,
     )
-    paths = crosscluster_paths(args)
-    mc_crosscluster = MotifCompendium.load(paths.mc_crosscluster_path, safe=args.safe)
-    mc_crosscluster[FilterArgs.filter_flag_col] = mc_crosscluster[FilterArgs.filter_flag_col].astype(bool)
+    paths = allmodelcluster_paths(args)
+    mc_allmodelcluster = MotifCompendium.load(paths.mc_allmodelcluster_path, safe=args.safe)
+    mc_allmodelcluster[FilterArgs.filter_flag_col] = mc_allmodelcluster[FilterArgs.filter_flag_col].astype(bool)
     mc_modelcluster_combined = MotifCompendium.load(paths.mc_modelcluster_combined_path, safe=args.safe)
     html_column_desc_dict = pd.read_csv(args.column_desc_tsv, sep="\t", header=0).set_index('column_name')['column_desc'].to_dict()
-    export_crosscluster_constituents(
+    export_allmodelcluster_constituents(
         args,
-        mc_crosscluster,
+        mc_allmodelcluster,
         mc_modelcluster_combined,
-        dict(zip(mc_crosscluster[ClusterArgs.source_cluster_col], mc_crosscluster[MetadataCols.name_col])),
-        dict(zip(mc_crosscluster[ClusterArgs.source_cluster_col], mc_crosscluster[MetadataCols.simple_name_col])),
-        crosscluster_cluster_col_name(),
+        dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.name_col])),
+        dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.simple_name_col])),
+        allmodelcluster_cluster_col_name(),
         html_column_desc_dict,
     )
     logging.info(f"Completed run: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}")
@@ -2785,7 +2785,7 @@ def run_crosscluster_constituents(args):
 def run_encodecluster_constituents(args):
     """--update-constituents only (pipeline_encode_composite.py): the encodecluster level added to every level below
     (export_encodecluster_constituents()), from its saved outputs (<composite-dir>: the level's .mc and the
-    membership of the crossclusters)."""
+    membership of the allmodelclusters)."""
     log_dir = os.path.join(args.output_dir, "logs")
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(
@@ -2816,7 +2816,7 @@ def run_encodecluster_constituents(args):
 
 
 def run_encode_combine(args):
-    """ENCODE: combine the TF, Chromatin and ProCap modelclusters into crossclusters"""
+    """ENCODE: combine the TF, Chromatin and ProCap modelclusters into allmodelclusters"""
 
 
     ### OPTIONS -----------------------------------------------------------------
@@ -2865,31 +2865,31 @@ def run_encode_combine(args):
 
     ### PATHS --------------------------------------------------------------------
     ## Derived identifiers
-    unique_id_initial = f'{MetadataCols.unique_id_col}.{args.mcid_version}'
+    unique_id_initial = configs.mcid_root(MetadataCols.unique_id_col, args.mcid_version)
 
     ## Derived clustering column names
-    crosscluster_cluster_col = crosscluster_cluster_col_name()
+    allmodelcluster_cluster_col = allmodelcluster_cluster_col_name()
 
     ## HTML column descriptions
     html_column_desc_df = pd.read_csv(args.column_desc_tsv, sep="\t", header=0)
     html_column_desc_dict = html_column_desc_df.set_index('column_name')['column_desc'].to_dict()
 
 
-    ## Inputs and outputs (crosscluster_paths())
-    paths = crosscluster_paths(args)
+    ## Inputs and outputs (allmodelcluster_paths())
+    paths = allmodelcluster_paths(args)
     mc_modelcluster_filtered_tf_path = paths.mc_modelcluster_filtered_tf_path
     mc_modelcluster_filtered_chrom_path = paths.mc_modelcluster_filtered_chrom_path
     mc_modelcluster_filtered_procap_path = paths.mc_modelcluster_filtered_procap_path
     args_json_path = paths.args_json_path
 
     # --metadata-edited: a sheet of another run (none of its MCIDs this run's) is refused now, not after the clustering
-    mcid_prefix = f"{unique_id_initial}.C4.TF_Chrom_ProCap.counts_profile."
+    mcid_prefix = unique_id_initial + configs.mcid_level(5, "all-models", "TF_Chrom_ProCap", "counts_profile")
     if args.metadata_edited:
         if MetadataCols.unique_id_col not in pd.read_csv(args.metadata_edited, nrows=0).columns:
             raise ValueError(f"Edited metadata {args.metadata_edited}: no '{MetadataCols.unique_id_col}' column (its rows are matched by it).")
         edited_ids = pd.read_csv(args.metadata_edited, usecols=[MetadataCols.unique_id_col])[MetadataCols.unique_id_col].astype(str)
         if not edited_ids.str.startswith(mcid_prefix).any():
-            raise edited_sheet_error(args.metadata_edited, edited_ids, mcid_prefix.rstrip("."), paths.metadata_crosscluster_filtered_path)
+            raise edited_sheet_error(args.metadata_edited, edited_ids, mcid_prefix.rstrip("."), paths.metadata_allmodelcluster_filtered_path)
         del edited_ids
 
     # ## Combine modelcluster
@@ -2908,9 +2908,9 @@ def run_encode_combine(args):
         (mc_modelcluster_filtered_chrom, mc_modelcluster_filtered_chrom_path),
         (mc_modelcluster_filtered_procap, mc_modelcluster_filtered_procap_path),
     ):
-        if VisualizeArgs.crosscluster_name_col in mc_input.columns():
+        if VisualizeArgs.allmodelcluster_name_col in mc_input.columns():
             raise ValueError(
-                f"{mc_input_path} holds the final flags of an earlier ENCODE combine ({VisualizeArgs.crosscluster_name_col}), "
+                f"{mc_input_path} holds the final flags of an earlier ENCODE combine ({VisualizeArgs.allmodelcluster_name_col}), "
                 "not its atlas's own selection: rerun that atlas (its per-head and combine stages) before this stage."
             )
 
@@ -2928,7 +2928,7 @@ def run_encode_combine(args):
                 mc[col] = None
 
     # Number of FiNeMo hits: NaN, not None, for an atlas without FiNeMo paths (e.g. ProCap), so that the
-    # crosscluster sums stay numeric (see the crosscluster num_hits below).
+    # allmodelcluster sums stay numeric (see the allmodelcluster num_hits below).
     if MetadataCols.num_hits_col in all_metadata_cols:
         for mc in [mc_modelcluster_filtered_tf, mc_modelcluster_filtered_chrom, mc_modelcluster_filtered_procap]:
             mc[MetadataCols.num_hits_col] = pd.to_numeric(mc[MetadataCols.num_hits_col], errors="coerce")
@@ -3017,13 +3017,13 @@ def run_encode_combine(args):
     )
 
 
-    # #### Cluster: crossclusters
-    logging.info("Force-clustering TF, Chromatin and ProCap modelclusters into crossclusters...")
+    # #### Cluster: allmodelclusters
+    logging.info("Force-clustering TF, Chromatin and ProCap modelclusters into allmodelclusters...")
     # Force-cluster
     mc_modelcluster_combined.cluster(
         algorithm=ClusterArgs.cluster_algorithm_force,
         similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-        save_name=crosscluster_cluster_col,
+        save_name=allmodelcluster_cluster_col,
         largest_clusters_first=True,
         density=ClusterArgs.cluster_force_density,
         seed=ClusterArgs.seeds[0],
@@ -3031,15 +3031,15 @@ def run_encode_combine(args):
     # Reassign: K-means
     mc_modelcluster_combined.cluster(
         algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        save_name=crosscluster_cluster_col,
+        save_name=allmodelcluster_cluster_col,
         largest_clusters_first=True,
-        init_clustering_col=crosscluster_cluster_col,
+        init_clustering_col=allmodelcluster_cluster_col,
         weight_col=ClusterArgs.average_weight_col,
         assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
         n_iterations=ClusterArgs.n_iterations,
     )
-    membership_crosscluster = mc_modelcluster_combined[crosscluster_cluster_col]
-    logging.info(f"Unique clusters: {len(set(membership_crosscluster))}")
+    membership_allmodelcluster = mc_modelcluster_combined[allmodelcluster_cluster_col]
+    logging.info(f"Unique clusters: {len(set(membership_allmodelcluster))}")
 
     # Cluster: Recursively
     for i in range(ClusterArgs.cluster_max_iter_force):
@@ -3049,9 +3049,9 @@ def run_encode_combine(args):
         mc_modelcluster_combined.cluster(
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=crosscluster_cluster_col,
+            cluster_on=allmodelcluster_cluster_col,
             cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=crosscluster_cluster_col,
+            save_name=allmodelcluster_cluster_col,
             largest_clusters_first=True,
             density=ClusterArgs.cluster_force_density,
             seed=ClusterArgs.seeds[0],
@@ -3059,75 +3059,75 @@ def run_encode_combine(args):
         # Reassign: K-means
         mc_modelcluster_combined.cluster(
             algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=crosscluster_cluster_col,
+            save_name=allmodelcluster_cluster_col,
             largest_clusters_first=True,
-            init_clustering_col=crosscluster_cluster_col,
+            init_clustering_col=allmodelcluster_cluster_col,
             weight_col=ClusterArgs.average_weight_col,
             assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
             n_iterations=ClusterArgs.n_iterations,
         )
 
         # Check convergence
-        new_membership_crosscluster = mc_modelcluster_combined[crosscluster_cluster_col]
+        new_membership_allmodelcluster = mc_modelcluster_combined[allmodelcluster_cluster_col]
         if args.verbose:
-            logging.info(f"  Unique clusters: {len(set(new_membership_crosscluster))}")
-        if np.array_equal(membership_crosscluster, new_membership_crosscluster):
-            logging.info(f"Final unique clusters: {len(set(new_membership_crosscluster))}")
+            logging.info(f"  Unique clusters: {len(set(new_membership_allmodelcluster))}")
+        if np.array_equal(membership_allmodelcluster, new_membership_allmodelcluster):
+            logging.info(f"Final unique clusters: {len(set(new_membership_allmodelcluster))}")
             break
         else:
-            membership_crosscluster = new_membership_crosscluster
+            membership_allmodelcluster = new_membership_allmodelcluster
 
 
     # # ENCODE Atlas
 
     # #### Average
     # Average MotifCompendium
-    aggregations_crosscluster = []
+    aggregations_allmodelcluster = []
     for (agg_col_in, agg, agg_col_out) in ClusterArgs.aggregations:
         if agg_col_in in mc_modelcluster_combined.columns():
-            aggregations_crosscluster.append((agg_col_in, agg, agg_col_out))
+            aggregations_allmodelcluster.append((agg_col_in, agg, agg_col_out))
 
-    mc_crosscluster = mc_modelcluster_combined.cluster_averages(
-        clustering=crosscluster_cluster_col,
-        aggregations=aggregations_crosscluster,
+    mc_allmodelcluster = mc_modelcluster_combined.cluster_averages(
+        clustering=allmodelcluster_cluster_col,
+        aggregations=aggregations_allmodelcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
     )
 
-    # Number of FiNeMo hits: NaN, not 0, for a crosscluster without hits information (only modelclusters of
+    # Number of FiNeMo hits: NaN, not 0, for an allmodelcluster without hits information (only modelclusters of
     # an atlas without FiNeMo paths, e.g. ProCap; cluster_averages() sums the non-NaN values, so 0), so that
     # 1_minhits does not flag it. A mixed cluster sums the hits of its modelclusters that have them.
-    if MetadataCols.num_hits_col in mc_crosscluster.columns():
-        num_hits_crosscluster = mc_modelcluster_combined.metadata.groupby(crosscluster_cluster_col)[MetadataCols.num_hits_col].sum(min_count=1)
-        mc_crosscluster[MetadataCols.num_hits_col] = mc_crosscluster[ClusterArgs.source_cluster_col].map(num_hits_crosscluster)
+    if MetadataCols.num_hits_col in mc_allmodelcluster.columns():
+        num_hits_allmodelcluster = mc_modelcluster_combined.metadata.groupby(allmodelcluster_cluster_col)[MetadataCols.num_hits_col].sum(min_count=1)
+        mc_allmodelcluster[MetadataCols.num_hits_col] = mc_allmodelcluster[ClusterArgs.source_cluster_col].map(num_hits_allmodelcluster)
 
     # Weighted aggregations
-    weighted_aggregations_crosscluster = []
+    weighted_aggregations_allmodelcluster = []
     for (agg_col_in, agg, agg_col_out) in ClusterArgs.weighted_aggregations:
         if agg_col_in in mc_modelcluster_combined.columns():
-            weighted_aggregations_crosscluster.append((agg_col_in, agg, agg_col_out))
+            weighted_aggregations_allmodelcluster.append((agg_col_in, agg, agg_col_out))
 
-    for (agg_col_old, _, agg_col_new) in weighted_aggregations_crosscluster:
+    for (agg_col_old, _, agg_col_new) in weighted_aggregations_allmodelcluster:
         aggregate_weighted_avg(
             mc=mc_modelcluster_combined,
-            mc_cluster=mc_crosscluster,
-            cluster_col=crosscluster_cluster_col,
+            mc_cluster=mc_allmodelcluster,
+            cluster_col=allmodelcluster_cluster_col,
             agg_col=agg_col_old,
             new_col=agg_col_new,
             weight_col=ClusterArgs.average_weight_col,
         )
 
     # Merge aggregations
-    merge_aggregations_crosscluster = []
+    merge_aggregations_allmodelcluster = []
     for i, aggregate in enumerate(ClusterArgs.merge_aggregations):
         (agg_col_old, action, agg_col_new) = aggregate
-        if agg_col_old in mc_crosscluster.columns():
-            merge_aggregations_crosscluster.append(aggregate)
-        if agg_col_new not in mc_crosscluster.columns():
-            mc_crosscluster.metadata[agg_col_new] = None
+        if agg_col_old in mc_allmodelcluster.columns():
+            merge_aggregations_allmodelcluster.append(aggregate)
+        if agg_col_new not in mc_allmodelcluster.columns():
+            mc_allmodelcluster.metadata[agg_col_new] = None
 
-    for (agg_col_old, _, agg_col_new) in merge_aggregations_crosscluster:
-        mc_crosscluster.metadata[agg_col_new] = mc_crosscluster.metadata[[agg_col_old, agg_col_new]].apply(
+    for (agg_col_old, _, agg_col_new) in merge_aggregations_allmodelcluster:
+        mc_allmodelcluster.metadata[agg_col_new] = mc_allmodelcluster.metadata[[agg_col_old, agg_col_new]].apply(
             lambda row: ",".join(dict.fromkeys(
                 part
                 for agg in row
@@ -3141,31 +3141,31 @@ def run_encode_combine(args):
 
     # #### Calculations
     ## Calculations
-    mc_crosscluster[MetadataCols.total_contrib_score_ratio_col] = mc_crosscluster[MetadataCols.total_contrib_score_col] / mc_crosscluster[MetadataCols.group_total_contrib_score_col]  # Contribution score
-    mc_crosscluster[MetadataCols.posneg_col] = utils_motif.motif_posneg_sum(mc_crosscluster.get_standard_motif_stack())  # Positive / negative
+    mc_allmodelcluster[MetadataCols.total_contrib_score_ratio_col] = mc_allmodelcluster[MetadataCols.total_contrib_score_col] / mc_allmodelcluster[MetadataCols.group_total_contrib_score_col]  # Contribution score
+    mc_allmodelcluster[MetadataCols.posneg_col] = utils_motif.motif_posneg_sum(mc_allmodelcluster.get_standard_motif_stack())  # Positive / negative
     # Composite: when any constituent modelcluster is (its weighted average > 0); none known (NaN): not
-    mc_crosscluster[MetadataCols.composite_col] = (mc_crosscluster[MetadataCols.composite_col].notna()
-                                                   & mc_crosscluster[MetadataCols.composite_col].astype(bool))
+    mc_allmodelcluster[MetadataCols.composite_col] = (mc_allmodelcluster[MetadataCols.composite_col].notna()
+                                                   & mc_allmodelcluster[MetadataCols.composite_col].astype(bool))
 
-    mc_crosscluster.sort(by=[MetadataCols.posneg_col, MetadataCols.num_seqlet_col], ascending=False, inplace=True)  # Sort by pos/neg, num_seqlets
-    # mc_crosscluster.sort(by=[direct_type_col, composite_col], ascending=True, inplace=True)  # Sort by direct type, composite
-    mc_crosscluster.add_motif_strings(
+    mc_allmodelcluster.sort(by=[MetadataCols.posneg_col, MetadataCols.num_seqlet_col], ascending=False, inplace=True)  # Sort by pos/neg, num_seqlets
+    # mc_allmodelcluster.sort(by=[direct_type_col, composite_col], ascending=True, inplace=True)  # Sort by direct type, composite
+    mc_allmodelcluster.add_motif_strings(
         name=VisualizeArgs.motif_string_col,
         importance=VisualizeArgs.motif_string_importance,
         specificity=VisualizeArgs.motif_string_specificity
     )  # Add strings
 
     ## Add: Unique ID
-    mc_crosscluster[MetadataCols.unique_id_col] = mcid_prefix + mc_crosscluster.metadata.index.map('{:08d}'.format)
+    mc_allmodelcluster[MetadataCols.unique_id_col] = mcid_prefix + mc_allmodelcluster.metadata.index.map('{:08d}'.format)
 
     ### Aggregate: Annotations
     mc_tfatlas_metadata_updates = []
-    mc_tfatlas_images_updated = pd.DataFrame(index=mc_crosscluster[MetadataCols.unique_id_col])
-    mc_tfatlas_images_existing = set(mc_crosscluster.images())
+    mc_tfatlas_images_updated = pd.DataFrame(index=mc_allmodelcluster[MetadataCols.unique_id_col])
+    mc_tfatlas_images_existing = set(mc_allmodelcluster.images())
 
-    for i, row in mc_crosscluster.metadata.iterrows():
+    for i, row in mc_allmodelcluster.metadata.iterrows():
         # MotifCompendium: Subset
-        mc_tfatlas_i = mc_crosscluster[[i]]
+        mc_tfatlas_i = mc_allmodelcluster[[i]]
         ref_name_constituents_i = row[ReferenceMatchCols.ref_name_constit_all_col].split(",") if pd.notna(row[ReferenceMatchCols.ref_name_constit_all_col]) else []
         direct_ref_name_constituents_i = row[ReferenceMatchCols.direct_ref_name_constit_all_col].split(",") if pd.notna(row[ReferenceMatchCols.direct_ref_name_constit_all_col]) else []
         tf_i = row[DirectTypeArgs.tf_direct_col].split(",") if pd.notna(row[DirectTypeArgs.tf_direct_col]) else []
@@ -3232,13 +3232,13 @@ def run_encode_combine(args):
 
     # Apply updates: Metadata (every column, None and NaN included), Images
     mc_tfatlas_metadata_updates_df = pd.concat(mc_tfatlas_metadata_updates)
-    mc_crosscluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_crosscluster.metadata = assign_rows(mc_crosscluster.metadata.combine_first(mc_tfatlas_metadata_updates_df), mc_tfatlas_metadata_updates_df)
-    mc_crosscluster.metadata.reset_index(inplace=True)
+    mc_allmodelcluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+    mc_allmodelcluster.metadata = assign_rows(mc_allmodelcluster.metadata.combine_first(mc_tfatlas_metadata_updates_df), mc_tfatlas_metadata_updates_df)
+    mc_allmodelcluster.metadata.reset_index(inplace=True)
     del mc_tfatlas_metadata_updates, mc_tfatlas_metadata_updates_df
 
     for image_col in mc_tfatlas_images_updated.columns:
-        mc_crosscluster.set_images(
+        mc_allmodelcluster.set_images(
             image_name=image_col,
             images=mc_tfatlas_images_updated[image_col].where(
                 pd.notna(mc_tfatlas_images_updated[image_col]), None).to_list()
@@ -3250,16 +3250,16 @@ def run_encode_combine(args):
     # ### Annotate: Contribclusters
     # Initialize
     # Experiment: Determined by motif; Composite: Determined by cluster
-    mc_crosscluster[LabelCols.label_col] = MetadataCols.name_unknown  # Initial readable name: Unknown
-    # mc_crosscluster[direct_label_col] = None  # Inherit TF Atlas
-    mc_crosscluster[LabelCols.label_core_col] = None
-    mc_crosscluster[LabelCols.direct_label_core_col] = None
-    mc_crosscluster[LabelCols.label_flank_col] = None
-    # mc_crosscluster[ref_readable_name_col] = None
+    mc_allmodelcluster[LabelCols.label_col] = MetadataCols.name_unknown  # Initial readable name: Unknown
+    # mc_allmodelcluster[direct_label_col] = None  # Inherit TF Atlas
+    mc_allmodelcluster[LabelCols.label_core_col] = None
+    mc_allmodelcluster[LabelCols.direct_label_core_col] = None
+    mc_allmodelcluster[LabelCols.label_flank_col] = None
+    # mc_allmodelcluster[ref_readable_name_col] = None
 
     ## [General] Label contribclusters
     utils_analysis.assign_label_from_other_compendium(
-        assign_to_mc=mc_crosscluster,
+        assign_to_mc=mc_allmodelcluster,
         assign_from_mc=mc_ref_qc,
         from_label_col=MetadataCols.name_col,
         save_col_prefix=ReferenceMatchCols.ref_col,
@@ -3275,47 +3275,47 @@ def run_encode_combine(args):
     ref_readable_name_cols = [f'{ReferenceMatchCols.ref_readable_col}_name{i}' for i in range(MotifMatchArgs.max_submotifs)]
     ref_score_cols = [f'{ReferenceMatchCols.ref_col}_score{i}' for i in range(MotifMatchArgs.max_submotifs)]
     for i, (ref_readable_name_col, ref_score_col) in enumerate(zip(ref_readable_name_cols, ref_score_cols)):    
-        mc_crosscluster[ref_readable_name_col] = mc_crosscluster[f'{ReferenceMatchCols.ref_col}_name{i}'].map(mc_ref_qc_hr_dict)
+        mc_allmodelcluster[ref_readable_name_col] = mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_name{i}'].map(mc_ref_qc_hr_dict)
 
     # cateogory: Mask
-    mask_direct_crosscluster = mc_crosscluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
-    mask_nondirect_crosscluster = ~mask_direct_crosscluster
-    mask_monomer_crosscluster_nondirect = (
-        mask_nondirect_crosscluster
-        & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
-        & ~(mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
-        & ~(mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
+    mask_direct_allmodelcluster = mc_allmodelcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
+    mask_nondirect_allmodelcluster = ~mask_direct_allmodelcluster
+    mask_monomer_allmodelcluster_nondirect = (
+        mask_nondirect_allmodelcluster
+        & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
+        & ~(mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
+        & ~(mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
     )
-    mask_dimer_crosscluster_nondirect = (
-        mask_nondirect_crosscluster
-        & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
-        & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
-        & ~(mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
+    mask_dimer_allmodelcluster_nondirect = (
+        mask_nondirect_allmodelcluster
+        & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
+        & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
+        & ~(mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
     )
-    mask_trimer_crosscluster_nondirect = (
-        mask_nondirect_crosscluster
-        & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
-        & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
-        & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
+    mask_trimer_allmodelcluster_nondirect = (
+        mask_nondirect_allmodelcluster
+        & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
+        & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
+        & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
     )
-    mask_multimer_crosscluster_nondirect = (
-        mask_dimer_crosscluster_nondirect | mask_trimer_crosscluster_nondirect
+    mask_multimer_allmodelcluster_nondirect = (
+        mask_dimer_allmodelcluster_nondirect | mask_trimer_allmodelcluster_nondirect
     )
     mask_matched_modelcluster_nondirect = (
-        mask_monomer_crosscluster_nondirect | mask_dimer_crosscluster_nondirect | mask_trimer_crosscluster_nondirect
+        mask_monomer_allmodelcluster_nondirect | mask_dimer_allmodelcluster_nondirect | mask_trimer_allmodelcluster_nondirect
     )
 
     # Dimer-style notation
-    mc_crosscluster.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_col] = mc_crosscluster.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
-    mc_crosscluster.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_readable_col] = mc_crosscluster.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
-    mc_crosscluster.metadata.loc[mask_dimer_crosscluster_nondirect, LabelCols.label_flank_col] = mc_crosscluster.metadata.loc[mask_dimer_crosscluster_nondirect, ref_readable_name_cols[1]]
-    mc_crosscluster.metadata.loc[mask_trimer_crosscluster_nondirect, LabelCols.label_flank_col] = mc_crosscluster.metadata.loc[mask_trimer_crosscluster_nondirect, ref_readable_name_cols[1]] + "::" + mc_crosscluster.metadata.loc[mask_trimer_crosscluster_nondirect, ref_readable_name_cols[2]]
-    # mc_crosscluster.metadata.loc[mask_dimer_crosscluster_nondirect, num_subunit_col] = 2  # Composite: Determined with clusters
-    # mc_crosscluster.metadata.loc[mask_trimer_crosscluster_nondirect, num_subunit_col] = 3
-    # mc_crosscluster.metadata[composite_col] = mc_crosscluster.metadata[num_subunit_col] > min_composite_subunit
+    mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_col] = mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
+    mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_readable_col] = mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
+    mc_allmodelcluster.metadata.loc[mask_dimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_allmodelcluster.metadata.loc[mask_dimer_allmodelcluster_nondirect, ref_readable_name_cols[1]]
+    mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[1]] + "::" + mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[2]]
+    # mc_allmodelcluster.metadata.loc[mask_dimer_allmodelcluster_nondirect, num_subunit_col] = 2  # Composite: Determined with clusters
+    # mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, num_subunit_col] = 3
+    # mc_allmodelcluster.metadata[composite_col] = mc_allmodelcluster.metadata[num_subunit_col] > min_composite_subunit
 
     # # Trimer-style notation
-    # mc_crosscluster[ref_readable_name_col] = mc_crosscluster.metadata[
+    # mc_allmodelcluster[ref_readable_name_col] = mc_allmodelcluster.metadata[
     #     [
     #         f'{ref_readable_col}_name{submotif_i}' 
     #         for submotif_i in range(max_submotifs)
@@ -3325,7 +3325,7 @@ def run_encode_combine(args):
     # )
 
     # Concatenate all unique annotations
-    mc_crosscluster[ReferenceMatchCols.ref_name_col] = mc_crosscluster.metadata[
+    mc_allmodelcluster[ReferenceMatchCols.ref_name_col] = mc_allmodelcluster.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
         lambda x: ",".join(pd.unique(x.dropna().astype(str))),
@@ -3335,9 +3335,9 @@ def run_encode_combine(args):
 
     # #### Filter
     # Calculate filters
-    mc_crosscluster[FilterArgs.filter_flag_col] = False
+    mc_allmodelcluster[FilterArgs.filter_flag_col] = False
     utils_analysis.calculate_filters(
-        mc=mc_crosscluster,
+        mc=mc_allmodelcluster,
         metric_list=MotifFilterArgs.motif_metrics,
         trim_importance=FilterArgs.filter_trim_importance,
         trim_length=FilterArgs.filter_trim_length,
@@ -3345,7 +3345,7 @@ def run_encode_combine(args):
 
     # Apply filters
     apply_filter_clusters(
-        mc=mc_crosscluster,
+        mc=mc_allmodelcluster,
         motif_filter_args=MotifFilterArgs,
         filter_flag_col=FilterArgs.filter_flag_col,
         filter_flag_type_col=FilterArgs.filter_flag_type_col,
@@ -3354,24 +3354,24 @@ def run_encode_combine(args):
     # ENCODE filter: Unvalidated (the centroid matches no QC reference, by the centroid annotation's thresholds above:
     # one submotif over min_single_score, or two or more over min_composite_score), Indirect, from only one experiment
     # with under 250 seqlets
-    mask_matched_crosscluster = (
-        (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
-        | ((mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
-           & (mc_crosscluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score))
+    mask_matched_allmodelcluster = (
+        (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
+        | ((mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
+           & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score))
     )
-    crosscluster_filter_mask = (
-        ~mask_matched_crosscluster  # Unvalidated
-        & ~(mc_crosscluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False))  # Keep all Direct TFs A, B-NZ, regardless of QC score
-        & ~(mc_crosscluster[MetadataCols.model_col].str.contains(","))  # From only one model
-        & (mc_crosscluster[MetadataCols.num_seqlet_col] < 250)
+    allmodelcluster_filter_mask = (
+        ~mask_matched_allmodelcluster  # Unvalidated
+        & ~(mc_allmodelcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False))  # Keep all Direct TFs A, B-NZ, regardless of QC score
+        & ~(mc_allmodelcluster[MetadataCols.model_col].str.contains(","))  # From only one model
+        & (mc_allmodelcluster[MetadataCols.num_seqlet_col] < 250)
     )
     # Flag type: unvalidated, unless an earlier filter removed it with its own
-    if FilterArgs.filter_flag_type_col not in mc_crosscluster.columns():
-        mc_crosscluster[FilterArgs.filter_flag_type_col] = None
-    mask_flag_type = crosscluster_filter_mask & (
-        ~mc_crosscluster[FilterArgs.filter_flag_col] | mc_crosscluster[FilterArgs.filter_flag_type_col].isna())
-    mc_crosscluster.metadata.loc[crosscluster_filter_mask, FilterArgs.filter_flag_col] = True
-    mc_crosscluster.metadata.loc[mask_flag_type, FilterArgs.filter_flag_type_col] = MetadataCols.name_unknown
+    if FilterArgs.filter_flag_type_col not in mc_allmodelcluster.columns():
+        mc_allmodelcluster[FilterArgs.filter_flag_type_col] = None
+    mask_flag_type = allmodelcluster_filter_mask & (
+        ~mc_allmodelcluster[FilterArgs.filter_flag_col] | mc_allmodelcluster[FilterArgs.filter_flag_type_col].isna())
+    mc_allmodelcluster.metadata.loc[allmodelcluster_filter_mask, FilterArgs.filter_flag_col] = True
+    mc_allmodelcluster.metadata.loc[mask_flag_type, FilterArgs.filter_flag_type_col] = MetadataCols.name_unknown
 
 
     # #### Filter: QC - Remove
@@ -3391,7 +3391,7 @@ def run_encode_combine(args):
 
         # Assign label: From QC Removed
         utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_crosscluster,
+            assign_to_mc=mc_allmodelcluster,
             assign_from_mc=mc_qc_removed[~(
                 (mc_qc_removed[LabelCols.label_readable_col] == FilterArgs.filter_flag_types[-1])
                 & (mc_qc_removed[MetadataCols.num_seqlet_col] < 250)
@@ -3415,39 +3415,39 @@ def run_encode_combine(args):
         )
 
         # Assign QC name: simple name, readable label, filter type
-        mask_qc = (mc_crosscluster[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_removed)
-        mc_crosscluster.metadata.loc[mask_qc, LabelCols.label_readable_col] = mc_crosscluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_crosscluster.metadata.loc[mask_qc, LabelCols.label_col] = mc_crosscluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_crosscluster.metadata.loc[mask_qc, FilterArgs.filter_flag_type_col] = mc_crosscluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_crosscluster.metadata.loc[mask_qc, MetadataCols.checked_col] = True
+        mask_qc = (mc_allmodelcluster[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_removed)
+        mc_allmodelcluster.metadata.loc[mask_qc, LabelCols.label_readable_col] = mc_allmodelcluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
+        mc_allmodelcluster.metadata.loc[mask_qc, LabelCols.label_col] = mc_allmodelcluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
+        mc_allmodelcluster.metadata.loc[mask_qc, FilterArgs.filter_flag_type_col] = mc_allmodelcluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
+        mc_allmodelcluster.metadata.loc[mask_qc, MetadataCols.checked_col] = True
 
         # Filter:
         mask_filter = (
-            mc_crosscluster[FilterArgs.filter_flag_col] | 
-            ((mc_crosscluster[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_removed) &  # Flag if matches to removed motifs
-            ~(mc_crosscluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False)))  # Keep all Direct TFs A, B-NZ, regardless of QC score
+            mc_allmodelcluster[FilterArgs.filter_flag_col] | 
+            ((mc_allmodelcluster[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_removed) &  # Flag if matches to removed motifs
+            ~(mc_allmodelcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False)))  # Keep all Direct TFs A, B-NZ, regardless of QC score
         )
-        mc_crosscluster.metadata.loc[mask_filter, FilterArgs.filter_flag_col] = True
+        mc_allmodelcluster.metadata.loc[mask_filter, FilterArgs.filter_flag_col] = True
 
         # Update: Filter type (the QC match's; else the label, the placeholder, unless an earlier filter gave one), Core
         # (Direct), Core, Flank, Label confidence
-        mask_filter_type = mask_filter & (mask_qc | mc_crosscluster[FilterArgs.filter_flag_type_col].isna())
-        mc_crosscluster.metadata.loc[mask_filter_type, FilterArgs.filter_flag_type_col] = mc_crosscluster.metadata.loc[mask_filter_type, LabelCols.label_col]
-        mc_crosscluster.metadata.loc[mask_filter, LabelCols.direct_label_core_col] = None
-        mc_crosscluster.metadata.loc[mask_filter, LabelCols.label_core_col] = None
-        mc_crosscluster.metadata.loc[mask_filter, LabelCols.label_flank_col] = None
-        mc_crosscluster.metadata.loc[mask_filter, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
+        mask_filter_type = mask_filter & (mask_qc | mc_allmodelcluster[FilterArgs.filter_flag_type_col].isna())
+        mc_allmodelcluster.metadata.loc[mask_filter_type, FilterArgs.filter_flag_type_col] = mc_allmodelcluster.metadata.loc[mask_filter_type, LabelCols.label_col]
+        mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.direct_label_core_col] = None
+        mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_core_col] = None
+        mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_flank_col] = None
+        mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
 
     # Remove flagged clusters
-    mc_crosscluster_filtered = mc_crosscluster[~mc_crosscluster[FilterArgs.filter_flag_col]]
-    mc_crosscluster_removed = mc_crosscluster[mc_crosscluster[FilterArgs.filter_flag_col]]
+    mc_allmodelcluster_filtered = mc_allmodelcluster[~mc_allmodelcluster[FilterArgs.filter_flag_col]]
+    mc_allmodelcluster_removed = mc_allmodelcluster[mc_allmodelcluster[FilterArgs.filter_flag_col]]
 
 
     # #### Clustering (for sorting only)
     ## Cluster: For sorting only
     # Cluster: Leiden CPM
-    logging.info("Clustering crossclusters (for sorting only)...")
-    mc_crosscluster_filtered.cluster(
+    logging.info("Clustering allmodelclusters (for sorting only)...")
+    mc_allmodelcluster_filtered.cluster(
         algorithm=ClusterArgs.cluster_algorithm_main,
         similarity_threshold=ClusterArgs.cluster_sim_threshold,
         save_name=VisualizeArgs.sort_col,
@@ -3457,7 +3457,7 @@ def run_encode_combine(args):
     )
 
     # Reassign: K-means
-    mc_crosscluster_filtered.cluster(
+    mc_allmodelcluster_filtered.cluster(
         algorithm=ClusterArgs.cluster_algorithm_kmeans,
         save_name=VisualizeArgs.sort_col,
         largest_clusters_first=True,
@@ -3466,7 +3466,7 @@ def run_encode_combine(args):
         assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
         n_iterations=ClusterArgs.n_iterations,
     )
-    membership_cluster = mc_crosscluster_filtered[VisualizeArgs.sort_col]
+    membership_cluster = mc_allmodelcluster_filtered[VisualizeArgs.sort_col]
     logging.info(f"Unique clusters: {len(set(membership_cluster))}")
 
 
@@ -3475,7 +3475,7 @@ def run_encode_combine(args):
         if args.verbose:
             logging.info(f"Recursively clustering: {i}")
         # Cluster: Leiden CPM
-        mc_crosscluster_filtered.cluster(
+        mc_allmodelcluster_filtered.cluster(
             algorithm=ClusterArgs.cluster_algorithm_main,
             similarity_threshold=ClusterArgs.cluster_sim_threshold,
             cluster_on=VisualizeArgs.sort_col,
@@ -3486,7 +3486,7 @@ def run_encode_combine(args):
             seeds=ClusterArgs.seeds,
         )
         # Reassign: K-means
-        mc_crosscluster_filtered.cluster(
+        mc_allmodelcluster_filtered.cluster(
             algorithm=ClusterArgs.cluster_algorithm_kmeans,
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
@@ -3497,7 +3497,7 @@ def run_encode_combine(args):
         )
 
         # Check convergence
-        new_membership_cluster = mc_crosscluster_filtered[VisualizeArgs.sort_col]
+        new_membership_cluster = mc_allmodelcluster_filtered[VisualizeArgs.sort_col]
         if args.verbose:
             logging.info(f"Unique clusters: {len(set(new_membership_cluster))}")
         if np.array_equal(membership_cluster, new_membership_cluster):
@@ -3511,7 +3511,7 @@ def run_encode_combine(args):
         if args.verbose:
             logging.info(f"Recursively clustering: {i}")
         # Cluster: DCC
-        mc_crosscluster_filtered.cluster(
+        mc_allmodelcluster_filtered.cluster(
             algorithm=ClusterArgs.cluster_algorithm_force,
             similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
             cluster_on=VisualizeArgs.sort_col,
@@ -3522,7 +3522,7 @@ def run_encode_combine(args):
             seed=ClusterArgs.seeds[0],
         )
         # Reassign: K-means
-        mc_crosscluster_filtered.cluster(
+        mc_allmodelcluster_filtered.cluster(
             algorithm=ClusterArgs.cluster_algorithm_kmeans,
             save_name=VisualizeArgs.sort_col,
             largest_clusters_first=True,
@@ -3533,7 +3533,7 @@ def run_encode_combine(args):
         )
     
         # Check convergence
-        new_membership_cluster = mc_crosscluster_filtered[VisualizeArgs.sort_col]
+        new_membership_cluster = mc_allmodelcluster_filtered[VisualizeArgs.sort_col]
         if args.verbose:
             logging.info(f"Unique clusters: {len(set(new_membership_cluster))}")
         if np.array_equal(membership_cluster, new_membership_cluster):
@@ -3560,7 +3560,7 @@ def run_encode_combine(args):
     # Core: Direct: Monomer
     mc_modelcluster_core_readable_direct_monomer_pivot = pd.pivot_table(
         mc_modelcluster_explode_core_readable_direct.loc[~mc_modelcluster_explode_core_readable_direct[MetadataCols.composite_col]],
-        index=crosscluster_cluster_col,
+        index=allmodelcluster_cluster_col,
         columns=LabelCols.direct_label_core_readable_col_set,
         values=MetadataCols.total_contrib_score_col,
         aggfunc='sum',
@@ -3572,7 +3572,7 @@ def run_encode_combine(args):
     # Core: Direct: All
     mc_modelcluster_core_readable_direct_pivot = pd.pivot_table(
         mc_modelcluster_explode_core_readable_direct,
-        index=crosscluster_cluster_col,
+        index=allmodelcluster_cluster_col,
         columns=LabelCols.direct_label_core_readable_col_set,
         values=MetadataCols.total_contrib_score_col,
         aggfunc='sum',
@@ -3584,7 +3584,7 @@ def run_encode_combine(args):
     # Core: All
     mc_modelcluster_core_readable_pivot = pd.pivot_table(
         mc_modelcluster_explode_core_readable,
-        index=crosscluster_cluster_col,
+        index=allmodelcluster_cluster_col,
         columns=LabelCols.label_core_readable_col_set,
         values=MetadataCols.total_contrib_score_col,
         aggfunc='sum',
@@ -3596,7 +3596,7 @@ def run_encode_combine(args):
     # Composite
     mc_modelcluster_flank_pivot = pd.pivot_table(
         mc_modelcluster_explode_flank,
-        index=crosscluster_cluster_col,
+        index=allmodelcluster_cluster_col,
         columns=LabelCols.label_flank_col_set,
         values=MetadataCols.total_contrib_score_col,
         aggfunc='sum',
@@ -3829,19 +3829,19 @@ def run_encode_combine(args):
         LabelCols.direct_label_core_col, LabelCols.direct_label_core_readable_col, LabelCols.direct_label_col,
         LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_col,
     ]
-    mc_crosscluster_filtered.metadata[label_cols] = pd.DataFrame(
-        mc_crosscluster_filtered.metadata.apply(assign_labels, axis=1).tolist(),
-        index=mc_crosscluster_filtered.metadata.index,
+    mc_allmodelcluster_filtered.metadata[label_cols] = pd.DataFrame(
+        mc_allmodelcluster_filtered.metadata.apply(assign_labels, axis=1).tolist(),
+        index=mc_allmodelcluster_filtered.metadata.index,
         columns=label_cols,
     )
     # Name: Contribcluster - Removed
-    mc_crosscluster_removed[LabelCols.label_col] = mc_crosscluster_removed[FilterArgs.filter_flag_type_col]
+    mc_allmodelcluster_removed[LabelCols.label_col] = mc_allmodelcluster_removed[FilterArgs.filter_flag_type_col]
 
 
     # #### Name
     ## Label readable
-    mc_crosscluster_filtered[LabelCols.label_readable_col] = mc_crosscluster_filtered[LabelCols.label_col]
-    mc_crosscluster_removed[LabelCols.label_readable_col] = mc_crosscluster_removed[LabelCols.label_col]
+    mc_allmodelcluster_filtered[LabelCols.label_readable_col] = mc_allmodelcluster_filtered[LabelCols.label_col]
+    mc_allmodelcluster_removed[LabelCols.label_readable_col] = mc_allmodelcluster_removed[LabelCols.label_col]
 
 
     # #### Apply: QC - Passed
@@ -3861,7 +3861,7 @@ def run_encode_combine(args):
 
         # Assign label: From QC Filtered
         utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_crosscluster_filtered,
+            assign_to_mc=mc_allmodelcluster_filtered,
             assign_from_mc=mc_qc_passed,
             from_label_col=LabelCols.label_readable_col,  # After v21: Change to label_readable_col
             save_col_prefix=MetadataCols.qc_col,
@@ -3882,16 +3882,16 @@ def run_encode_combine(args):
         )
 
         # Update label
-        mask_qc = mc_crosscluster_filtered[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_filtered
-        mc_crosscluster_filtered.metadata.loc[mask_qc, LabelCols.label_readable_col] = mc_crosscluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_crosscluster_filtered.metadata.loc[mask_qc, LabelCols.label_col] = mc_crosscluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_crosscluster_filtered[LabelCols.label_col] = mc_crosscluster_filtered[LabelCols.label_col].str.replace("-like", "", regex=True)
+        mask_qc = mc_allmodelcluster_filtered[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_filtered
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc, LabelCols.label_readable_col] = mc_allmodelcluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc, LabelCols.label_col] = mc_allmodelcluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
+        mc_allmodelcluster_filtered[LabelCols.label_col] = mc_allmodelcluster_filtered[LabelCols.label_col].str.replace("-like", "", regex=True)
 
-        mc_crosscluster_filtered.metadata.loc[mask_qc, MetadataCols.composite_col] = mc_crosscluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0'].str.contains("::")
-        mask_qc_composite = (mask_qc) & (mc_crosscluster_filtered[MetadataCols.composite_col])
-        mc_crosscluster_filtered.metadata.loc[mask_qc_composite, MetadataCols.num_subunit_col] = 2
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc, MetadataCols.composite_col] = mc_allmodelcluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0'].str.contains("::")
+        mask_qc_composite = (mask_qc) & (mc_allmodelcluster_filtered[MetadataCols.composite_col])
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc_composite, MetadataCols.num_subunit_col] = 2
 
-        mc_crosscluster_filtered.metadata.loc[mask_qc, MetadataCols.checked_col] = True
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc, MetadataCols.checked_col] = True
 
 
     # #### Final Update: Manual
@@ -3905,57 +3905,57 @@ def run_encode_combine(args):
     # - Composite
     if args.metadata_edited:
         # Load edited metadata
-        mc_crosscluster_metadata_edited = pd.read_csv(args.metadata_edited, index_col=0)
+        mc_allmodelcluster_metadata_edited = pd.read_csv(args.metadata_edited, index_col=0)
 
         # ``label`` is the canonical editable QC field.  Accept
         # ``label_readable`` only for legacy curated metadata exports, such
         # as the v23 sheet used for this run.
-        if LabelCols.label_col in mc_crosscluster_metadata_edited.columns:
+        if LabelCols.label_col in mc_allmodelcluster_metadata_edited.columns:
             edited_label_col = LabelCols.label_col
-        elif LabelCols.label_readable_col in mc_crosscluster_metadata_edited.columns:
+        elif LabelCols.label_readable_col in mc_allmodelcluster_metadata_edited.columns:
             edited_label_col = LabelCols.label_readable_col
-            mc_crosscluster_metadata_edited[LabelCols.label_col] = mc_crosscluster_metadata_edited[edited_label_col]
+            mc_allmodelcluster_metadata_edited[LabelCols.label_col] = mc_allmodelcluster_metadata_edited[edited_label_col]
         else:
             raise ValueError(
                 "Edited metadata must contain the canonical "
                 f"'{LabelCols.label_col}' column."
             )
         for col in (MetadataCols.unique_id_col, MetadataCols.num_seqlet_col):
-            if col not in mc_crosscluster_metadata_edited.columns:
+            if col not in mc_allmodelcluster_metadata_edited.columns:
                 raise ValueError(f"Edited metadata {args.metadata_edited}: no '{col}' column (its rows are matched by it).")
 
         # Apply Filter: Removed
-        mc_crosscluster_metadata_edited[FilterArgs.filter_flag_col] = mc_crosscluster_metadata_edited[edited_label_col].isin(FilterArgs.filter_flag_types[:-1])
+        mc_allmodelcluster_metadata_edited[FilterArgs.filter_flag_col] = mc_allmodelcluster_metadata_edited[edited_label_col].isin(FilterArgs.filter_flag_types[:-1])
 
         ## Update metadata: From flag_remove, label
         # Filtered: Filter type, Core, Flank, Composite, num_subunit
-        mask_filtered = ~mc_crosscluster_metadata_edited[FilterArgs.filter_flag_col]
-        mc_crosscluster_metadata_edited.loc[mask_filtered, FilterArgs.filter_flag_type_col] = None
-        mc_crosscluster_metadata_edited.loc[mask_filtered, LabelCols.label_core_col] = mc_crosscluster_metadata_edited.loc[mask_filtered, LabelCols.label_col].str.split("::").str[0]
+        mask_filtered = ~mc_allmodelcluster_metadata_edited[FilterArgs.filter_flag_col]
+        mc_allmodelcluster_metadata_edited.loc[mask_filtered, FilterArgs.filter_flag_type_col] = None
+        mc_allmodelcluster_metadata_edited.loc[mask_filtered, LabelCols.label_core_col] = mc_allmodelcluster_metadata_edited.loc[mask_filtered, LabelCols.label_col].str.split("::").str[0]
 
         # Composite (a single: no flank)
-        mc_crosscluster_metadata_edited[MetadataCols.num_subunit_col] = mc_crosscluster_metadata_edited[LabelCols.label_col].str.split("::").str.len()
-        mc_crosscluster_metadata_edited[MetadataCols.composite_col] = (mc_crosscluster_metadata_edited[MetadataCols.num_subunit_col] > 1)
-        masK_composite = mc_crosscluster_metadata_edited[MetadataCols.composite_col] & mask_filtered
-        mc_crosscluster_metadata_edited[LabelCols.label_flank_col] = None
-        mc_crosscluster_metadata_edited.loc[masK_composite, LabelCols.label_flank_col] = mc_crosscluster_metadata_edited.loc[masK_composite, LabelCols.label_col].str.split("::").str[1]
+        mc_allmodelcluster_metadata_edited[MetadataCols.num_subunit_col] = mc_allmodelcluster_metadata_edited[LabelCols.label_col].str.split("::").str.len()
+        mc_allmodelcluster_metadata_edited[MetadataCols.composite_col] = (mc_allmodelcluster_metadata_edited[MetadataCols.num_subunit_col] > 1)
+        masK_composite = mc_allmodelcluster_metadata_edited[MetadataCols.composite_col] & mask_filtered
+        mc_allmodelcluster_metadata_edited[LabelCols.label_flank_col] = None
+        mc_allmodelcluster_metadata_edited.loc[masK_composite, LabelCols.label_flank_col] = mc_allmodelcluster_metadata_edited.loc[masK_composite, LabelCols.label_col].str.split("::").str[1]
 
         # Removed: Filter type, Core (Direct), Core, Flank, Label confidence
-        mask_removed = mc_crosscluster_metadata_edited[FilterArgs.filter_flag_col]
-        mc_crosscluster_metadata_edited.loc[mask_removed, FilterArgs.filter_flag_type_col] = mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.label_col]
-        mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.direct_label_core_col] = None
-        mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.label_core_col] = None
-        mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.label_flank_col] = None
-        mc_crosscluster_metadata_edited.loc[mask_removed, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
+        mask_removed = mc_allmodelcluster_metadata_edited[FilterArgs.filter_flag_col]
+        mc_allmodelcluster_metadata_edited.loc[mask_removed, FilterArgs.filter_flag_type_col] = mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_col]
+        mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.direct_label_core_col] = None
+        mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_core_col] = None
+        mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_flank_col] = None
+        mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
 
         # The readable label follows ``label``, the canonical field for all QC updates (as in the run, above)
-        mc_crosscluster_metadata_edited[LabelCols.label_readable_col] = mc_crosscluster_metadata_edited[LabelCols.label_col]
+        mc_allmodelcluster_metadata_edited[LabelCols.label_readable_col] = mc_allmodelcluster_metadata_edited[LabelCols.label_col]
 
-        # Match: a row is applied to the filtered crosscluster of its MCID only when that is the same crosscluster
+        # Match: a row is applied to the filtered allmodelcluster of its MCID only when that is the same allmodelcluster
         # (num_seqlets equal, and motif_string when both have one): an MCID is a position in this run's sort
-        run_metadata = mc_crosscluster_filtered.metadata
+        run_metadata = mc_allmodelcluster_filtered.metadata
         run_ids = run_metadata[MetadataCols.unique_id_col].astype(str)
-        edited_ids = mc_crosscluster_metadata_edited[MetadataCols.unique_id_col].astype(str)
+        edited_ids = mc_allmodelcluster_metadata_edited[MetadataCols.unique_id_col].astype(str)
         if edited_ids.duplicated().any():
             raise ValueError(f"Edited metadata {args.metadata_edited}: MCIDs listed more than once, e.g. "
                              f"{edited_ids[edited_ids.duplicated()].tolist()[:3]}")
@@ -3964,27 +3964,27 @@ def run_encode_combine(args):
         same = np.zeros(len(edited_ids), dtype=bool)
         if in_run.any():
             same_in_run = (pd.to_numeric(run_metadata[MetadataCols.num_seqlet_col], errors="coerce").to_numpy(dtype=float)[run_rows]
-                           == pd.to_numeric(mc_crosscluster_metadata_edited[MetadataCols.num_seqlet_col], errors="coerce").to_numpy(dtype=float)[in_run])
-            if VisualizeArgs.motif_string_col in mc_crosscluster_metadata_edited.columns and VisualizeArgs.motif_string_col in run_metadata.columns:
+                           == pd.to_numeric(mc_allmodelcluster_metadata_edited[MetadataCols.num_seqlet_col], errors="coerce").to_numpy(dtype=float)[in_run])
+            if VisualizeArgs.motif_string_col in mc_allmodelcluster_metadata_edited.columns and VisualizeArgs.motif_string_col in run_metadata.columns:
                 run_strings = run_metadata[VisualizeArgs.motif_string_col].to_numpy(dtype=object)[run_rows]
-                edited_strings = mc_crosscluster_metadata_edited[VisualizeArgs.motif_string_col].to_numpy(dtype=object)[in_run]
+                edited_strings = mc_allmodelcluster_metadata_edited[VisualizeArgs.motif_string_col].to_numpy(dtype=object)[in_run]
                 both = ~pd.isna(run_strings) & ~pd.isna(edited_strings)
                 same_in_run &= ~both | (run_strings.astype(str) == edited_strings.astype(str))
             same[in_run] = same_in_run
         matched = in_run & same
-        n_unmatched_removed = int(edited_ids[~in_run].isin(mc_crosscluster_removed[MetadataCols.unique_id_col].astype(str)).sum())
+        n_unmatched_removed = int(edited_ids[~in_run].isin(mc_allmodelcluster_removed[MetadataCols.unique_id_col].astype(str)).sum())
         logging.info(f"Edited metadata {args.metadata_edited}: {int(matched.sum())} of {len(edited_ids)} rows matched and applied; "
-                     f"{int((~in_run).sum())} unmatched (MCID not among this run's filtered crossclusters; {n_unmatched_removed} "
-                     f"of them among its removed ones), {int((in_run & ~same).sum())} identity-mismatched (another crosscluster "
+                     f"{int((~in_run).sum())} unmatched (MCID not among this run's filtered allmodelclusters; {n_unmatched_removed} "
+                     f"of them among its removed ones), {int((in_run & ~same).sum())} identity-mismatched (another allmodelcluster "
                      "under their MCID: num_seqlets or motif_string differ), not applied")
         if not matched.any():
-            raise edited_sheet_error(args.metadata_edited, edited_ids, run_ids.str.rsplit(".", n=1).str[0].iloc[0] if len(run_ids) else "(none)",
-                                     paths.metadata_crosscluster_filtered_path)
+            raise edited_sheet_error(args.metadata_edited, edited_ids, run_ids.str.rsplit(configs.MCID_SEP, n=1).str[0].iloc[0] if len(run_ids) else "(none)",
+                                     paths.metadata_allmodelcluster_filtered_path)
 
         # Update MotifCompendium metadata: the matched rows' curated fields only, by assignment (None clears): label,
         # readable label, filter flag and type, core and flank labels, composite, number of subunits; the removed ones
         # also their direct core label and confidence (flag)
-        edited_matched = mc_crosscluster_metadata_edited[matched].set_index(MetadataCols.unique_id_col)
+        edited_matched = mc_allmodelcluster_metadata_edited[matched].set_index(MetadataCols.unique_id_col)
         edited_matched.index = edited_matched.index.astype(str)
         run_metadata = run_metadata.set_index(run_ids.to_numpy())
         run_metadata = assign_rows(run_metadata, edited_matched[[
@@ -3993,101 +3993,101 @@ def run_encode_combine(args):
         edited_matched_removed = edited_matched[edited_matched[FilterArgs.filter_flag_col].to_numpy(dtype=bool)]
         if len(edited_matched_removed):
             run_metadata = assign_rows(run_metadata, edited_matched_removed[[LabelCols.direct_label_core_col, LabelCols.label_conf_col]])
-        mc_crosscluster_filtered.metadata = run_metadata.reset_index(drop=True)
+        mc_allmodelcluster_filtered.metadata = run_metadata.reset_index(drop=True)
 
 
     # #### Manual: Rules
     ## Manage: Prename, simple name, label readable
     # Swap "high-GC/AT", "ETV-NFAT"
-    mc_crosscluster_filtered[LabelCols.label_readable_col] = mc_crosscluster_filtered[LabelCols.label_readable_col].str.replace("GC/AT-bias", "high-GC/AT", regex=True)
-    mc_crosscluster_filtered[LabelCols.label_readable_col] = mc_crosscluster_filtered[LabelCols.label_readable_col].str.replace("ETV-NFAT", "ETV-ETS", regex=True)
+    mc_allmodelcluster_filtered[LabelCols.label_readable_col] = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.replace("GC/AT-bias", "high-GC/AT", regex=True)
+    mc_allmodelcluster_filtered[LabelCols.label_readable_col] = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.replace("ETV-NFAT", "ETV-ETS", regex=True)
 
     ## Label: TF names only
     # Remove "{TF}-like" from readable label
-    mc_crosscluster_filtered[LabelCols.label_col] = mc_crosscluster_filtered[LabelCols.label_col].str.replace("-like", "", regex=True)
+    mc_allmodelcluster_filtered[LabelCols.label_col] = mc_allmodelcluster_filtered[LabelCols.label_col].str.replace("-like", "", regex=True)
     # Substitute: AP1 to JUN-FOS
-    mc_crosscluster_filtered[LabelCols.label_col] = mc_crosscluster_filtered[LabelCols.label_col].str.replace("AP1", "JUN-FOS", regex=True)
+    mc_allmodelcluster_filtered[LabelCols.label_col] = mc_allmodelcluster_filtered[LabelCols.label_col].str.replace("AP1", "JUN-FOS", regex=True)
     # Remove: HD/
-    mc_crosscluster_filtered[LabelCols.label_col] = mc_crosscluster_filtered[LabelCols.label_col].str.replace("HD/", "", regex=True)
+    mc_allmodelcluster_filtered[LabelCols.label_col] = mc_allmodelcluster_filtered[LabelCols.label_col].str.replace("HD/", "", regex=True)
     # Remove: Non-canonical
     for filter_flag_type in FilterArgs.filter_flag_types:
-        mc_crosscluster_filtered[LabelCols.label_col] = mc_crosscluster_filtered[LabelCols.label_col].str.replace(filter_flag_type, "", regex=True)
+        mc_allmodelcluster_filtered[LabelCols.label_col] = mc_allmodelcluster_filtered[LabelCols.label_col].str.replace(filter_flag_type, "", regex=True)
 
     # Remove: Delimiters
-    mc_crosscluster_filtered[LabelCols.label_col] = mc_crosscluster_filtered[LabelCols.label_col].str.replace(r'(::|/|-|_)$', '', regex=True)
+    mc_allmodelcluster_filtered[LabelCols.label_col] = mc_allmodelcluster_filtered[LabelCols.label_col].str.replace(r'(::|/|-|_)$', '', regex=True)
 
     # CpG
-    mask_cpg = mc_crosscluster_filtered[LabelCols.label_readable_col].str.contains("/CpG", na=False)
-    mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.label_readable_col] = np.where(
-        mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col].notna()
-        & (mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col] != ""),
-        mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col] + "/CpG",
+    mask_cpg = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.contains("/CpG", na=False)
+    mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.label_readable_col] = np.where(
+        mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col].notna()
+        & (mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col] != ""),
+        mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col] + "/CpG",
         "CpG"
     )
 
-    mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.label_col] = np.where(
-        mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col].notna()
-        & (mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col] != ""),
-        mc_crosscluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col],
+    mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.label_col] = np.where(
+        mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col].notna()
+        & (mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col] != ""),
+        mc_allmodelcluster_filtered.metadata.loc[mask_cpg, LabelCols.direct_label_col],
         "CpG"
     )
 
     # Filter:
     mask_filter = (
-        mc_crosscluster_filtered[FilterArgs.filter_flag_col] | 
-        # mc_crosscluster_filtered[direct_type_col].isin(filter_flag_types[:-1]) |
-        mc_crosscluster_filtered[LabelCols.label_readable_col].isin(FilterArgs.filter_flag_types[:-1])
+        mc_allmodelcluster_filtered[FilterArgs.filter_flag_col] | 
+        # mc_allmodelcluster_filtered[direct_type_col].isin(filter_flag_types[:-1]) |
+        mc_allmodelcluster_filtered[LabelCols.label_readable_col].isin(FilterArgs.filter_flag_types[:-1])
     )
-    mc_crosscluster_filtered.metadata.loc[mask_filter, FilterArgs.filter_flag_col] = True
-    mc_crosscluster_filtered.metadata.loc[mask_filter, FilterArgs.filter_flag_type_col] = mc_crosscluster_filtered.metadata.loc[mask_filter, LabelCols.label_readable_col]
+    mc_allmodelcluster_filtered.metadata.loc[mask_filter, FilterArgs.filter_flag_col] = True
+    mc_allmodelcluster_filtered.metadata.loc[mask_filter, FilterArgs.filter_flag_type_col] = mc_allmodelcluster_filtered.metadata.loc[mask_filter, LabelCols.label_readable_col]
 
     # Remove flagged clusters
-    mc_crosscluster_filtered_removed = mc_crosscluster_filtered[mc_crosscluster_filtered[FilterArgs.filter_flag_col]]
-    mc_crosscluster_filtered = mc_crosscluster_filtered[~mc_crosscluster_filtered[FilterArgs.filter_flag_col]]
+    mc_allmodelcluster_filtered_removed = mc_allmodelcluster_filtered[mc_allmodelcluster_filtered[FilterArgs.filter_flag_col]]
+    mc_allmodelcluster_filtered = mc_allmodelcluster_filtered[~mc_allmodelcluster_filtered[FilterArgs.filter_flag_col]]
 
-    mc_crosscluster_filtered_removed.metadata = mc_crosscluster_filtered_removed.metadata[mc_crosscluster_removed.columns()]
-    for img in mc_crosscluster_filtered_removed.images():
-        if img not in mc_crosscluster_removed.images():
-            mc_crosscluster_filtered_removed.delete_images(img)
+    mc_allmodelcluster_filtered_removed.metadata = mc_allmodelcluster_filtered_removed.metadata[mc_allmodelcluster_removed.columns()]
+    for img in mc_allmodelcluster_filtered_removed.images():
+        if img not in mc_allmodelcluster_removed.images():
+            mc_allmodelcluster_filtered_removed.delete_images(img)
 
     # Removed: Combine
-    mc_crosscluster_removed = MotifCompendium.combine(
-        [mc_crosscluster_removed, mc_crosscluster_filtered_removed],
+    mc_allmodelcluster_removed = MotifCompendium.combine(
+        [mc_allmodelcluster_removed, mc_allmodelcluster_filtered_removed],
         safe=args.safe,
     )
 
 
     # #### Annotate: Best label
     ### Annotate: Best label
-    mc_crosscluster_filtered_metadata_updated = mc_crosscluster_filtered.metadata.set_index(MetadataCols.unique_id_col)
-    mc_crosscluster_filtered_images_updated = pd.DataFrame(index=mc_crosscluster_filtered_metadata_updated.index)
-    mc_crosscluster_filtered_images_existing = set(mc_crosscluster_filtered.images())
-    mc_crosscluster_filtered_metadata_updates = []
+    mc_allmodelcluster_filtered_metadata_updated = mc_allmodelcluster_filtered.metadata.set_index(MetadataCols.unique_id_col)
+    mc_allmodelcluster_filtered_images_updated = pd.DataFrame(index=mc_allmodelcluster_filtered_metadata_updated.index)
+    mc_allmodelcluster_filtered_images_existing = set(mc_allmodelcluster_filtered.images())
+    mc_allmodelcluster_filtered_metadata_updates = []
 
     # Update Core, Core (Direct), Flank
-    mc_crosscluster_filtered[LabelCols.label_core_col] = np.where(
-        mc_crosscluster_filtered[LabelCols.label_col].str.contains("::", na=False),
-        mc_crosscluster_filtered[LabelCols.label_col].str.split("::").str[0],
-        mc_crosscluster_filtered[LabelCols.label_col]
+    mc_allmodelcluster_filtered[LabelCols.label_core_col] = np.where(
+        mc_allmodelcluster_filtered[LabelCols.label_col].str.contains("::", na=False),
+        mc_allmodelcluster_filtered[LabelCols.label_col].str.split("::").str[0],
+        mc_allmodelcluster_filtered[LabelCols.label_col]
     )
-    mc_crosscluster_filtered[LabelCols.direct_label_core_col] = np.where(
-        mc_crosscluster_filtered[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False),
+    mc_allmodelcluster_filtered[LabelCols.direct_label_core_col] = np.where(
+        mc_allmodelcluster_filtered[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False),
         np.where(
-            mc_crosscluster_filtered[LabelCols.label_col].str.contains("::", na=False),
-            mc_crosscluster_filtered[LabelCols.label_col].str.split("::").str[0],
-            mc_crosscluster_filtered[LabelCols.label_col]
+            mc_allmodelcluster_filtered[LabelCols.label_col].str.contains("::", na=False),
+            mc_allmodelcluster_filtered[LabelCols.label_col].str.split("::").str[0],
+            mc_allmodelcluster_filtered[LabelCols.label_col]
         ),
         None
     )
-    mc_crosscluster_filtered[LabelCols.label_flank_col] = np.where(
-        mc_crosscluster_filtered[LabelCols.label_col].str.contains("::", na=False),
-        mc_crosscluster_filtered[LabelCols.label_col].str.split("::").str[1],
+    mc_allmodelcluster_filtered[LabelCols.label_flank_col] = np.where(
+        mc_allmodelcluster_filtered[LabelCols.label_col].str.contains("::", na=False),
+        mc_allmodelcluster_filtered[LabelCols.label_col].str.split("::").str[1],
         None
     )
 
-    for i, row in mc_crosscluster_filtered.metadata.iterrows():
+    for i, row in mc_allmodelcluster_filtered.metadata.iterrows():
         # MotifCompendium: Subset
-        mc_crosscluster_filtered_i = mc_crosscluster_filtered[[i]]
+        mc_allmodelcluster_filtered_i = mc_allmodelcluster_filtered[[i]]
         label_core_i = re.split(r'[-/]', row[LabelCols.label_core_col]) if pd.notna(row[LabelCols.label_core_col]) else []
         direct_label_core_i = re.split(r'[-/]', row[LabelCols.direct_label_core_col]) if pd.notna(row[LabelCols.direct_label_core_col]) else []
         label_flank_i = re.split(r'[-/]', row[LabelCols.label_flank_col]) if pd.notna(row[LabelCols.label_flank_col]) else []
@@ -4115,7 +4115,7 @@ def run_encode_combine(args):
         # Annotate with name references
         if len(mc_ref_core_i) > 0:
             assign_direct_composite(
-                target_mc=mc_crosscluster_filtered_i,
+                target_mc=mc_allmodelcluster_filtered_i,
                 direct_reference_mc=mc_ref_core_i,
                 indirect_reference_mc=mc_ref_composite_i,
                 save_col_prefix=LabelCols.best_label_ref_col,
@@ -4127,56 +4127,56 @@ def run_encode_combine(args):
             )
     
         ## Update: Metadata (applied after the loop), Images
-        mc_crosscluster_filtered_metadata_updates.append(mc_crosscluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
-        new_image_cols = [image_col for image_col in mc_crosscluster_filtered_i.images() if image_col.startswith(LabelCols.best_label_ref_col)]
-        mc_crosscluster_filtered_i_new_images = pd.DataFrame({
+        mc_allmodelcluster_filtered_metadata_updates.append(mc_allmodelcluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col))
+        new_image_cols = [image_col for image_col in mc_allmodelcluster_filtered_i.images() if image_col.startswith(LabelCols.best_label_ref_col)]
+        mc_allmodelcluster_filtered_i_new_images = pd.DataFrame({
             image_col: pd.Series(
-                mc_crosscluster_filtered_i.get_images(image_col),
-                index=mc_crosscluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col).index,
+                mc_allmodelcluster_filtered_i.get_images(image_col),
+                index=mc_allmodelcluster_filtered_i.metadata.set_index(MetadataCols.unique_id_col).index,
             )
             for image_col in new_image_cols
         })
-        mc_crosscluster_filtered_images_updated = mc_crosscluster_filtered_images_updated.combine_first(mc_crosscluster_filtered_i_new_images)
-        mc_crosscluster_filtered_images_updated.update(mc_crosscluster_filtered_i_new_images)
+        mc_allmodelcluster_filtered_images_updated = mc_allmodelcluster_filtered_images_updated.combine_first(mc_allmodelcluster_filtered_i_new_images)
+        mc_allmodelcluster_filtered_images_updated.update(mc_allmodelcluster_filtered_i_new_images)
 
     # Apply updates: Metadata (every column, None and NaN included), Images
-    if mc_crosscluster_filtered_metadata_updates:
-        mc_crosscluster_filtered_metadata_updates_df = pd.concat(mc_crosscluster_filtered_metadata_updates)
-        mc_crosscluster_filtered_metadata_updated = assign_rows(
-            mc_crosscluster_filtered_metadata_updated.combine_first(mc_crosscluster_filtered_metadata_updates_df),
-            mc_crosscluster_filtered_metadata_updates_df)
-        del mc_crosscluster_filtered_metadata_updates_df
-    del mc_crosscluster_filtered_metadata_updates
-    mc_crosscluster_filtered.metadata = mc_crosscluster_filtered_metadata_updated.reset_index()
-    for image_col in mc_crosscluster_filtered_images_updated.columns:
-        mc_crosscluster_filtered.set_images(
+    if mc_allmodelcluster_filtered_metadata_updates:
+        mc_allmodelcluster_filtered_metadata_updates_df = pd.concat(mc_allmodelcluster_filtered_metadata_updates)
+        mc_allmodelcluster_filtered_metadata_updated = assign_rows(
+            mc_allmodelcluster_filtered_metadata_updated.combine_first(mc_allmodelcluster_filtered_metadata_updates_df),
+            mc_allmodelcluster_filtered_metadata_updates_df)
+        del mc_allmodelcluster_filtered_metadata_updates_df
+    del mc_allmodelcluster_filtered_metadata_updates
+    mc_allmodelcluster_filtered.metadata = mc_allmodelcluster_filtered_metadata_updated.reset_index()
+    for image_col in mc_allmodelcluster_filtered_images_updated.columns:
+        mc_allmodelcluster_filtered.set_images(
             image_name=image_col,
             images=[x if pd.notna(x) else None 
-                for x in mc_crosscluster_filtered_images_updated[image_col]],
+                for x in mc_allmodelcluster_filtered_images_updated[image_col]],
         )
-    del mc_crosscluster_filtered_metadata_updated, mc_crosscluster_filtered_images_updated, mc_crosscluster_filtered_images_existing
+    del mc_allmodelcluster_filtered_metadata_updated, mc_allmodelcluster_filtered_images_updated, mc_allmodelcluster_filtered_images_existing
 
 
     # #### Label confidence
     # Final rules
-    mc_crosscluster_filtered[MetadataCols.composite_col] = mc_crosscluster_filtered[LabelCols.label_readable_col].str.contains("::")
+    mc_allmodelcluster_filtered[MetadataCols.composite_col] = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.contains("::")
 
     ## Set label readable type
     # Filtered
     label_conf_conditions = [
-        mc_crosscluster_filtered[DirectTypeArgs.direct_type_col].str.contains(DirectTypeArgs.direct_types[0], na=False),  # High: A
-        mc_crosscluster_filtered[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[1:3]), na=False),  # Medium: B-NZ, B-Z
-        ~mc_crosscluster_filtered[FilterArgs.filter_flag_col], # Low: Not flagged
-        mc_crosscluster_filtered[FilterArgs.filter_flag_col],   # Flagged: Flagged
+        mc_allmodelcluster_filtered[DirectTypeArgs.direct_type_col].str.contains(DirectTypeArgs.direct_types[0], na=False),  # High: A
+        mc_allmodelcluster_filtered[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[1:3]), na=False),  # Medium: B-NZ, B-Z
+        ~mc_allmodelcluster_filtered[FilterArgs.filter_flag_col], # Low: Not flagged
+        mc_allmodelcluster_filtered[FilterArgs.filter_flag_col],   # Flagged: Flagged
     ]
-    mc_crosscluster_filtered[LabelCols.label_conf_col] = np.select(
+    mc_allmodelcluster_filtered[LabelCols.label_conf_col] = np.select(
         label_conf_conditions,  # High, Medium, low, Flagged
         LabelCols.label_confs, # High, Medium, low, Flagged
         default=LabelCols.label_confs[-1]  # Remaining: Flagged
     )
 
     # Removed
-    mc_crosscluster_removed[LabelCols.label_conf_col] = LabelCols.label_confs[-1]
+    mc_allmodelcluster_removed[LabelCols.label_conf_col] = LabelCols.label_confs[-1]
 
 
     # #### Apply: QC - Low quality
@@ -4196,7 +4196,7 @@ def run_encode_combine(args):
 
         # Assign label: From QC Filtered
         utils_analysis.assign_label_from_other_compendium(
-            assign_to_mc=mc_crosscluster_filtered,
+            assign_to_mc=mc_allmodelcluster_filtered,
             assign_from_mc=mc_qc_lowq,
             from_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
             save_col_prefix=MetadataCols.qc_col,
@@ -4217,179 +4217,179 @@ def run_encode_combine(args):
         )
 
         # Update label
-        mask_qc = mc_crosscluster_filtered[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_filtered
-        mc_crosscluster_filtered.metadata.loc[mask_qc, MetadataCols.checked_col] = True
-        mc_crosscluster_filtered.metadata.loc[mask_qc, LabelCols.label_conf_col] = LabelCols.label_confs[2]
+        mask_qc = mc_allmodelcluster_filtered[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_filtered
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc, MetadataCols.checked_col] = True
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc, LabelCols.label_conf_col] = LabelCols.label_confs[2]
 
 
 
     # #### Naming
     ## Simple name: ({+_-})_{prename}_{H_M_L}
-    sign = np.where(mc_crosscluster_filtered[MetadataCols.posneg_col] == "pos", "pos", "neg")
+    sign = np.where(mc_allmodelcluster_filtered[MetadataCols.posneg_col] == "pos", "pos", "neg")
     conf = np.select([
-        mc_crosscluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[0],
-        mc_crosscluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[1],
-        mc_crosscluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[2],
+        mc_allmodelcluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[0],
+        mc_allmodelcluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[1],
+        mc_allmodelcluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[2],
         ],
         LabelCols.label_confs_simple[:-1],
         default=LabelCols.label_confs_simple[2],
     )
 
-    mc_crosscluster_filtered[MetadataCols.prename_col] = np.where(
-        ~mc_crosscluster_filtered[LabelCols.label_readable_col].isin(FilterArgs.filter_flag_types),
-        (mc_crosscluster_filtered[LabelCols.label_readable_col]
+    mc_allmodelcluster_filtered[MetadataCols.prename_col] = np.where(
+        ~mc_allmodelcluster_filtered[LabelCols.label_readable_col].isin(FilterArgs.filter_flag_types),
+        (mc_allmodelcluster_filtered[LabelCols.label_readable_col]
             + "_" + sign
             + "_" + conf),
-        mc_crosscluster_filtered[LabelCols.label_readable_col],
+        mc_allmodelcluster_filtered[LabelCols.label_readable_col],
     )
 
-    mc_crosscluster_removed[LabelCols.label_readable_col] = mc_crosscluster_removed[FilterArgs.filter_flag_type_col]
-    mc_crosscluster_removed[MetadataCols.prename_col] = mc_crosscluster_removed[FilterArgs.filter_flag_type_col]
+    mc_allmodelcluster_removed[LabelCols.label_readable_col] = mc_allmodelcluster_removed[FilterArgs.filter_flag_type_col]
+    mc_allmodelcluster_removed[MetadataCols.prename_col] = mc_allmodelcluster_removed[FilterArgs.filter_flag_type_col]
 
     #### Update original MotifCompendium
-    logging.info("Propagating crosscluster labels to all levels...")
-    ### (5) crosscluster:
+    logging.info("Propagating allmodelcluster labels to all levels...")
+    ### (5) allmodelcluster:
     # Combine: Update columns
-    mc_crossclusters = [mc_crosscluster_filtered, mc_crosscluster_removed]
+    mc_allmodelclusters = [mc_allmodelcluster_filtered, mc_allmodelcluster_removed]
 
-    mc_crosscluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
-    mc_crosscluster_images_updated = pd.DataFrame(index=mc_crosscluster.metadata.index)
-    mc_crosscluster_images_existing = set(mc_crosscluster.images())
+    mc_allmodelcluster.metadata.set_index(MetadataCols.unique_id_col, inplace=True)
+    mc_allmodelcluster_images_updated = pd.DataFrame(index=mc_allmodelcluster.metadata.index)
+    mc_allmodelcluster_images_existing = set(mc_allmodelcluster.images())
 
     # Build updates: Metadata (every column of each, None and NaN included), Images
-    for mc_crosscluster_i in mc_crossclusters:
+    for mc_allmodelcluster_i in mc_allmodelclusters:
         # Metadata
-        mc_crosscluster_i_metadata = mc_crosscluster_i.metadata.set_index(MetadataCols.unique_id_col)
-        mc_crosscluster.metadata = assign_rows(mc_crosscluster.metadata.combine_first(mc_crosscluster_i_metadata), mc_crosscluster_i_metadata)
+        mc_allmodelcluster_i_metadata = mc_allmodelcluster_i.metadata.set_index(MetadataCols.unique_id_col)
+        mc_allmodelcluster.metadata = assign_rows(mc_allmodelcluster.metadata.combine_first(mc_allmodelcluster_i_metadata), mc_allmodelcluster_i_metadata)
         # Images
-        new_image_cols = [image_col for image_col in mc_crosscluster_i.images() if image_col not in mc_crosscluster_images_existing]
-        mc_crosscluster_i_new_images = pd.DataFrame({
+        new_image_cols = [image_col for image_col in mc_allmodelcluster_i.images() if image_col not in mc_allmodelcluster_images_existing]
+        mc_allmodelcluster_i_new_images = pd.DataFrame({
             image_col: pd.Series(
-                mc_crosscluster_i.get_images(image_col),
-                index=mc_crosscluster_i[MetadataCols.unique_id_col],
+                mc_allmodelcluster_i.get_images(image_col),
+                index=mc_allmodelcluster_i[MetadataCols.unique_id_col],
             )
             for image_col in new_image_cols
         })
-        mc_crosscluster_images_updated = mc_crosscluster_images_updated.combine_first(mc_crosscluster_i_new_images)
-        mc_crosscluster_images_updated.update(mc_crosscluster_i_new_images)
+        mc_allmodelcluster_images_updated = mc_allmodelcluster_images_updated.combine_first(mc_allmodelcluster_i_new_images)
+        mc_allmodelcluster_images_updated.update(mc_allmodelcluster_i_new_images)
 
     # Apply updates: Metadata, Images
-    mc_crosscluster.metadata.reset_index(inplace=True)
-    # Flag type: none for a kept crosscluster (a filter's that an override undid, a QC match's of a direct TF)
-    mc_crosscluster.metadata.loc[~mc_crosscluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool), FilterArgs.filter_flag_type_col] = None
-    for image_col in mc_crosscluster_images_updated.columns:
-        mc_crosscluster.set_images(
+    mc_allmodelcluster.metadata.reset_index(inplace=True)
+    # Flag type: none for a kept allmodelcluster (a filter's that an override undid, a QC match's of a direct TF)
+    mc_allmodelcluster.metadata.loc[~mc_allmodelcluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool), FilterArgs.filter_flag_type_col] = None
+    for image_col in mc_allmodelcluster_images_updated.columns:
+        mc_allmodelcluster.set_images(
             image_name=image_col,
             images=[x if pd.notna(x) else None 
-                for x in mc_crosscluster_images_updated[image_col]],
+                for x in mc_allmodelcluster_images_updated[image_col]],
         )
-    del mc_crosscluster_images_updated, mc_crosscluster_images_existing
+    del mc_allmodelcluster_images_updated, mc_allmodelcluster_images_existing
 
     # # Share columns
     # metadata_cols = []
     # image_cols = []
-    # for mc_crosscluster_i in mc_crossclusters:
-    #     metadata_cols = list(set(metadata_cols + mc_crosscluster_i.columns()))
-    #     image_cols = list(set(image_cols + mc_crosscluster_i.images()))
-    # for mc_crosscluster_i in mc_crossclusters:
+    # for mc_allmodelcluster_i in mc_allmodelclusters:
+    #     metadata_cols = list(set(metadata_cols + mc_allmodelcluster_i.columns()))
+    #     image_cols = list(set(image_cols + mc_allmodelcluster_i.images()))
+    # for mc_allmodelcluster_i in mc_allmodelclusters:
     #     for metadata_col in metadata_cols:
-    #         if metadata_col not in mc_crosscluster_i.columns():
-    #             mc_crosscluster_i.metadata[metadata_col] = None
+    #         if metadata_col not in mc_allmodelcluster_i.columns():
+    #             mc_allmodelcluster_i.metadata[metadata_col] = None
     #     for logo_i in ['logo (fwd)', 'logo (rev)']:
-    #         mc_crosscluster_i.add_logos(
-    #             motifs=mc_crosscluster_i.motifs,
+    #         mc_allmodelcluster_i.add_logos(
+    #             motifs=mc_allmodelcluster_i.motifs,
     #             image_name=logo_i,
     #             trim=0,
     #         )
     #     for image_col in image_cols:
-    #         if image_col not in mc_crosscluster_i.images():
-    #             mc_crosscluster_i.add_logos(
-    #                 motifs=np.zeros_like(mc_crosscluster_i.get_standard_motif_stack()),
+    #         if image_col not in mc_allmodelcluster_i.images():
+    #             mc_allmodelcluster_i.add_logos(
+    #                 motifs=np.zeros_like(mc_allmodelcluster_i.get_standard_motif_stack()),
     #                 image_name=image_col,
     #                 trim=False,
     #             )
 
     # # Update original MotifCompendium: Contribcluster
-    # mc_crosscluster = MotifCompendium.combine(mc_crossclusters, safe=safe)
+    # mc_allmodelcluster = MotifCompendium.combine(mc_allmodelclusters, safe=safe)
 
 
     # #### Assign name
     ## Rename: {prename_col}_{counter}
     # Counter: an int; a row without a prename (none expected: no label, no flag type) gets no name, and 0, not NaN,
     # which would make every counter a float ("_0.0")
-    n_no_prename = int(mc_crosscluster[MetadataCols.prename_col].isna().sum())
+    n_no_prename = int(mc_allmodelcluster[MetadataCols.prename_col].isna().sum())
     if n_no_prename:
-        logging.warning(f"{n_no_prename} crossclusters without a prename (no label or flag type): no name")
-    mc_crosscluster.metadata[MetadataCols.counter_col] = (
-        mc_crosscluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
-        .reindex(mc_crosscluster.metadata.index).fillna(0).astype(int))
-    mc_crosscluster.metadata[MetadataCols.name_new_col] = mc_crosscluster.metadata[MetadataCols.prename_col] + "_" + mc_crosscluster.metadata[MetadataCols.counter_col].astype(str)
-    mc_crosscluster.metadata[MetadataCols.name_col] = mc_crosscluster.metadata[MetadataCols.name_new_col]
-    mc_crosscluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
+        logging.warning(f"{n_no_prename} allmodelclusters without a prename (no label or flag type): no name")
+    mc_allmodelcluster.metadata[MetadataCols.counter_col] = (
+        mc_allmodelcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
+        .reindex(mc_allmodelcluster.metadata.index).fillna(0).astype(int))
+    mc_allmodelcluster.metadata[MetadataCols.name_new_col] = mc_allmodelcluster.metadata[MetadataCols.prename_col] + "_" + mc_allmodelcluster.metadata[MetadataCols.counter_col].astype(str)
+    mc_allmodelcluster.metadata[MetadataCols.name_col] = mc_allmodelcluster.metadata[MetadataCols.name_new_col]
+    mc_allmodelcluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
 
     # Simple name = Prename
-    mc_crosscluster[MetadataCols.simple_name_col] = mc_crosscluster[MetadataCols.prename_col]
+    mc_allmodelcluster[MetadataCols.simple_name_col] = mc_allmodelcluster[MetadataCols.prename_col]
 
-    # Map: Modelcluster to crosscluster
-    modelcluster2crosscluster_name_map = dict(zip(mc_crosscluster[ClusterArgs.source_cluster_col], mc_crosscluster[MetadataCols.name_col]))
-    modelcluster2crosscluster_simple_map = dict(zip(mc_crosscluster[ClusterArgs.source_cluster_col], mc_crosscluster[MetadataCols.simple_name_col]))
+    # Map: Modelcluster to allmodelcluster
+    modelcluster2allmodelcluster_name_map = dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.name_col]))
+    modelcluster2allmodelcluster_simple_map = dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.simple_name_col]))
 
-    mc_modelcluster_combined[VisualizeArgs.crosscluster_name_col] = mc_modelcluster_combined[crosscluster_cluster_col].map(modelcluster2crosscluster_name_map)
-    mc_modelcluster_combined[MetadataCols.simple_name_col] = mc_modelcluster_combined[crosscluster_cluster_col].map(modelcluster2crosscluster_simple_map).fillna(mc_modelcluster_combined[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
+    mc_modelcluster_combined[VisualizeArgs.allmodelcluster_name_col] = mc_modelcluster_combined[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_name_map)
+    mc_modelcluster_combined[MetadataCols.simple_name_col] = mc_modelcluster_combined[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_simple_map).fillna(mc_modelcluster_combined[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
 
 
     # #### Composites: Modified Bellman-Ford
-    # The last step of the filtered crossclusters, before they are exported to every level below: decompose each into
+    # The last step of the filtered allmodelclusters, before they are exported to every level below: decompose each into
     # direct reference monomers. Below medium confidence, the decomposition decides whether it is a composite, with
-    # its core and flank labels (composite/identify_composite_motifs.ipynb). Written back into mc_crosscluster as is.
+    # its core and flank labels (composite/identify_composite_motifs.ipynb). Written back into mc_allmodelcluster as is.
     # The annotations recompiled first (biosamples, cell types: sanitized, each once), as the composites take them
-    recompile_crosscluster_metadata(args, mc_crosscluster)
-    logging.info("Composites: decomposing the filtered crossclusters into reference monomers (modified Bellman-Ford)...")
+    recompile_allmodelcluster_metadata(args, mc_allmodelcluster)
+    logging.info("Composites: decomposing the filtered allmodelclusters into reference monomers (modified Bellman-Ford)...")
     mc_ref_composite, mc_ref_qc_cluster_name_dict, _ = prepare_composite_reference(mc_ref_direct, args.ref_clustered_hr_metadata)
-    filtered_mask = ~mc_crosscluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool)
+    filtered_mask = ~mc_allmodelcluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool)
     filtered_rows = np.flatnonzero(filtered_mask)
     # By mask: none filtered gives an empty compendium (v1's MotifCompendium refuses an empty list of positions)
-    mc_crosscluster_filtered = mc_crosscluster[filtered_mask.tolist()]
-    assign_mbf_composites(mc_crosscluster_filtered, mc_ref_composite, ic_scale=args.ic, verbose=args.verbose)
+    mc_allmodelcluster_filtered = mc_allmodelcluster[filtered_mask.tolist()]
+    assign_mbf_composites(mc_allmodelcluster_filtered, mc_ref_composite, ic_scale=args.ic, verbose=args.verbose)
     write_back_rows(
-        mc_crosscluster, mc_crosscluster_filtered, filtered_rows,
+        mc_allmodelcluster, mc_allmodelcluster_filtered, filtered_rows,
         columns=[
             CompositeArgs.bellman_score_col, CompositeArgs.bellman_sim_col, CompositeArgs.bellman_orient_col,
             CompositeArgs.bellman_align_col, CompositeArgs.bellman_name_col, CompositeArgs.bellman_label_col,
             MetadataCols.composite_col, MetadataCols.num_subunit_col,
             LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_col,
-        ] + ([LabelCols.direct_label_col] if LabelCols.direct_label_col in mc_crosscluster_filtered.columns() else []),  # demote_to_own_core()
+        ] + ([LabelCols.direct_label_col] if LabelCols.direct_label_col in mc_allmodelcluster_filtered.columns() else []),  # demote_to_own_core()
         image_names=[CompositeArgs.bellman_logo_col],
     )
 
     # #### Composites: Identify
-    # The composites of the filtered crossclusters, with their reference subunits: the inputs of the ISM
+    # The composites of the filtered allmodelclusters, with their reference subunits: the inputs of the ISM
     # cooperativity runs (pipeline_encode_composite_ism.py), in --composite-dir. A core or flank label without a short
     # enough monomer in the composite reference takes its long ones (mc_ref_composite_all)
-    logging.info("Composites: identifying the composite crossclusters and their reference subunits...")
+    logging.info("Composites: identifying the composite allmodelclusters and their reference subunits...")
     composite_paths_ns = composite_paths(getattr(args, "composite_dir", None) or default_composite_dir(args.output_dir))
     mc_ref_composite_all, _, _ = prepare_composite_reference(mc_ref_direct, args.ref_clustered_hr_metadata, length_filter=False)
-    mc_encode_composite = identify_composites(mc_crosscluster_filtered, mc_ref_composite, mc_ref_qc_cluster_name_dict, mc_ref_composite_all,
+    mc_encode_composite = identify_composites(mc_allmodelcluster_filtered, mc_ref_composite, mc_ref_qc_cluster_name_dict, mc_ref_composite_all,
                                               ic_scale=args.ic)
     del mc_ref_composite_all
-    export_composites(mc_crosscluster_filtered, mc_encode_composite, composite_paths_ns, getattr(args, "all_paths_tsv", None), html_column_desc_dict)
+    export_composites(mc_allmodelcluster_filtered, mc_encode_composite, composite_paths_ns, getattr(args, "all_paths_tsv", None), html_column_desc_dict)
     del mc_encode_composite
 
 
     # #### Export: the ENCODE compendia; every level below and the motif indexes (--update-constituents now)
-    export_crosscluster_level(args, mc_crosscluster, mc_modelcluster_combined, html_column_desc_dict)
+    export_allmodelcluster_level(args, mc_allmodelcluster, mc_modelcluster_combined, html_column_desc_dict)
     if args.update_constituents == "now":
-        export_crosscluster_constituents(
+        export_allmodelcluster_constituents(
             args,
-            mc_crosscluster,
+            mc_allmodelcluster,
             mc_modelcluster_combined,
-            modelcluster2crosscluster_name_map,
-            modelcluster2crosscluster_simple_map,
-            crosscluster_cluster_col,
+            modelcluster2allmodelcluster_name_map,
+            modelcluster2allmodelcluster_simple_map,
+            allmodelcluster_cluster_col,
             html_column_desc_dict,
         )
     else:
-        logging.info("The levels below the crossclusters: not updated (--update-constituents defer; later: --update-constituents only)")
+        logging.info("The levels below the allmodelclusters: not updated (--update-constituents defer; later: --update-constituents only)")
 
     # Args JSON
     args_record = {
@@ -4400,13 +4400,13 @@ def run_encode_combine(args):
         "previous_args": collect_previous_args([
             ("tf_counts", args.tf_counts_dir),
             ("tf_profile", args.tf_profile_dir),
-            ("tf_combined", args.tf_combined_dir),
+            ("tf_combined", args.tf_all_heads_dir),
             ("chrom_counts", args.chrom_counts_dir),
             ("chrom_profile", args.chrom_profile_dir),
-            ("chrom_combined", args.chrom_combined_dir),
+            ("chrom_combined", args.chrom_all_heads_dir),
             ("procap_counts", args.procap_counts_dir),
             ("procap_profile", args.procap_profile_dir),
-            ("procap_combined", args.procap_combined_dir),
+            ("procap_combined", args.procap_all_heads_dir),
             ("previous_run_this_output_dir", args.output_dir),
         ]),
         # Every dataclass in configs.py as used by this run
@@ -4553,7 +4553,7 @@ def run_encode_combine(args):
         "cluster_sim_assignment_threshold_kmeans": ClusterArgs.cluster_sim_assignment_threshold_kmeans,
         "cluster_max_iter_main": ClusterArgs.cluster_max_iter_main,
         "cluster_max_iter_force": ClusterArgs.cluster_max_iter_force,
-        "crosscluster_cluster_col": crosscluster_cluster_col,
+        "allmodelcluster_cluster_col": allmodelcluster_cluster_col,
         "average_weight_col": ClusterArgs.average_weight_col,
         "source_cluster_col": ClusterArgs.source_cluster_col,
         "n_iterations": ClusterArgs.n_iterations,
@@ -4569,7 +4569,7 @@ def run_encode_combine(args):
         "cluster_name_col": VisualizeArgs.cluster_name_col,
         "contribcluster_name_col": VisualizeArgs.contribcluster_name_col,
         "modelcluster_name_col": VisualizeArgs.modelcluster_name_col,
-        "crosscluster_name_col": VisualizeArgs.crosscluster_name_col,
+        "allmodelcluster_name_col": VisualizeArgs.allmodelcluster_name_col,
         "atlas_col": VisualizeArgs.atlas_col,
         "sort_col": VisualizeArgs.sort_col,
         "max_major_family_frac": VisualizeArgs.max_major_family_frac,
@@ -4619,7 +4619,7 @@ if __name__ == "__main__":
     if args.time:
         start_time = time.time()
     if args.update_constituents == "only":
-        run_crosscluster_constituents(stage_args(args, **stage_dir_args))
+        run_allmodelcluster_constituents(stage_args(args, **stage_dir_args))
     else:
         run_encode_combine(stage_args(args, **stage_dir_args))
     if args.time:
