@@ -2,19 +2,19 @@
 """Motif x TF-family matrix of the TF atlas (BPNet) of an ENCODE run.
 
 From tfatlas/encode/src/eval/eval_motif-tf_matrix.ipynb, on the run's level names: the columns are the atlas's
-motifs (its modelclusters, C3: <combined-dir>/mc/motifcompendium_modelcluster_filtered.mc), the rows the TF
-families of its per-head clusters (C1: <counts-dir>, <profile-dir> /mc/motifcompendium_cluster_filtered.mc). A cell
+motifs (its modelclusters, C4: <all-heads-dir>/mc/motifcompendium_modelcluster_filtered.mc), the rows the TF
+families of its per-head clusters (C2: <counts-dir>, <profile-dir> /mc/motifcompendium_cluster_filtered.mc). A cell
 is grey when a cluster of that family belongs to the motif (its modelcluster_name), red when one of them is direct
 (direct_type A, B-NZ or B-Z). Columns: the single motifs (left), then, past a gap, the composite ones (right: "::" in
 their name), each half by hierarchical clustering (weighted Euclidean, average linkage) into --n-col-clusters groups,
 ordered by their mean fill, then by a clustering within each group. Row labels: at the column labels' font size, every
 k-th family, k the smallest at which they do not overlap. Only the compendiums' metadata is read.
 
-Outputs (--output-dir, by default <combined-dir>/eval):
+Outputs (--output-dir, by default <all-heads-dir>/eval):
   motif-tf_matrix.svg, motif-tf_matrix.png
   motif-tf_matrix.tsv: the matrix as plotted (0: no cluster, 1: clusters, 2: a direct cluster), columns by name
 
-  python matrix_tf.py --combined-dir <run>/bpnet/combined
+  python matrix_tf.py --all-heads-dir <run>/bpnet/all-heads
 """
 import argparse
 import logging
@@ -33,14 +33,14 @@ from matplotlib.colors import ListedColormap  # noqa: E402
 import seaborn as sns  # noqa: E402
 from scipy.cluster.hierarchy import fcluster, leaves_list, linkage  # noqa: E402
 
-C1_FILE = os.path.join("mc", "motifcompendium_cluster_filtered.mc")
-C3_FILE = os.path.join("mc", "motifcompendium_modelcluster_filtered.mc")
+C2_FILE = os.path.join("mc", "motifcompendium_cluster_filtered.mc")
+C4_FILE = os.path.join("mc", "motifcompendium_modelcluster_filtered.mc")
 DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf"
 
 NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
 FAMILY_COL = "family"
-MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
+MODELCLUSTER_NAME_COL = "modelcluster_name"  # C2 -> its C4 (the notebook's atlascluster_name)
 DIRECT_TYPE_COL = "direct_type"
 DIRECT_TYPES = ["A", "B-NZ", "B-Z"]  # of "A", "B-NZ", "B-Z", "C", "X"
 
@@ -126,11 +126,11 @@ def fit_ytick_labels(ax, labels: list, size: float) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--combined-dir", required=True,
-                        help="The TF atlas's combine directory (<run>/bpnet/combined): its motifs (C3)")
-    parser.add_argument("--counts-dir", help="Counts head directory (C1); default: <combined-dir>/../counts")
-    parser.add_argument("--profile-dir", help="Profile head directory (C1); default: <combined-dir>/../profile")
-    parser.add_argument("--output-dir", help="Default: <combined-dir>/eval")
+    parser.add_argument("--all-heads-dir", "--combined-dir", required=True,
+                        help="The TF atlas's combine directory (<run>/bpnet/all-heads): its motifs (C4)")
+    parser.add_argument("--counts-dir", help="Counts head directory (C2); default: <all-heads-dir>/../counts")
+    parser.add_argument("--profile-dir", help="Profile head directory (C2); default: <all-heads-dir>/../profile")
+    parser.add_argument("--output-dir", help="Default: <all-heads-dir>/eval")
     parser.add_argument("--n-col-clusters", type=int, default=15, help="Column groups (default: 15)")
     parser.add_argument("--xtick-every", type=int, default=15,
                         help="A motif label every n columns of each half (default: 15)")
@@ -141,30 +141,30 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    atlas_dir = os.path.dirname(os.path.abspath(args.combined_dir))
+    atlas_dir = os.path.dirname(os.path.abspath(args.all_heads_dir))
     counts_dir = args.counts_dir or os.path.join(atlas_dir, "counts")
     profile_dir = args.profile_dir or os.path.join(atlas_dir, "profile")
-    output_dir = args.output_dir or os.path.join(args.combined_dir, "eval")
+    output_dir = args.output_dir or os.path.join(args.all_heads_dir, "eval")
 
-    # C1 (both heads) and C3
-    c1 = pd.concat([read_metadata(os.path.join(d, C1_FILE)) for d in (counts_dir, profile_dir)], ignore_index=True)
-    c3 = read_metadata(os.path.join(args.combined_dir, C3_FILE))
-    not_c3 = ~c1[MODELCLUSTER_NAME_COL].isin(c3[NAME_COL])
+    # C2 (both heads) and C4
+    c2 = pd.concat([read_metadata(os.path.join(d, C2_FILE)) for d in (counts_dir, profile_dir)], ignore_index=True)
+    c4 = read_metadata(os.path.join(args.all_heads_dir, C4_FILE))
+    not_c3 = ~c2[MODELCLUSTER_NAME_COL].isin(c4[NAME_COL])
     if not_c3.any():
-        logging.warning(f"{not_c3.sum()} of {len(c1)} clusters are not in a motif of {C3_FILE} "
-                        f"(e.g. {c1.loc[not_c3, MODELCLUSTER_NAME_COL].iloc[0]}): left out")
-        c1 = c1[~not_c3]
-    logging.info(f"{len(c1)} clusters, {c1[FAMILY_COL].nunique()} families, "
-                 f"{c1[MODELCLUSTER_NAME_COL].nunique()} of the {len(c3)} motifs")
+        logging.warning(f"{not_c3.sum()} of {len(c2)} clusters are not in a motif of {C4_FILE} "
+                        f"(e.g. {c2.loc[not_c3, MODELCLUSTER_NAME_COL].iloc[0]}): left out")
+        c2 = c2[~not_c3]
+    logging.info(f"{len(c2)} clusters, {c2[FAMILY_COL].nunique()} families, "
+                 f"{c2[MODELCLUSTER_NAME_COL].nunique()} of the {len(c4)} motifs")
 
     # Family x motif: any cluster, any direct cluster
-    binary = (pd.crosstab(c1[FAMILY_COL], c1[MODELCLUSTER_NAME_COL]) > 0).astype(int)
-    c1_direct = c1[c1[DIRECT_TYPE_COL].isin(DIRECT_TYPES)]
+    binary = (pd.crosstab(c2[FAMILY_COL], c2[MODELCLUSTER_NAME_COL]) > 0).astype(int)
+    c1_direct = c2[c2[DIRECT_TYPE_COL].isin(DIRECT_TYPES)]
     binary_direct = (pd.crosstab(c1_direct[FAMILY_COL], c1_direct[MODELCLUSTER_NAME_COL]) > 0).astype(int)
     binary_direct = binary_direct.reindex(index=binary.index, columns=binary.columns, fill_value=0)
 
     # Columns: single motifs, then composite ones, each half ordered
-    halves = ordered_halves(binary, composite_by_name(c3), args.n_col_clusters)
+    halves = ordered_halves(binary, composite_by_name(c4), args.n_col_clusters)
     column_order = [c for _, cols in halves for c in cols]
     binary = binary.loc[:, column_order]
     binary_direct = binary_direct.loc[:, column_order]
@@ -177,7 +177,7 @@ def main() -> None:
     logging.info(f"Saved {tsv_path}")
 
     # Motif labels: simple_name without posneg, confidence
-    simplest = dict(zip(c3[NAME_COL], c3[SIMPLE_NAME_COL].astype(str).str.split("_").str[0]))
+    simplest = dict(zip(c4[NAME_COL], c4[SIMPLE_NAME_COL].astype(str).str.split("_").str[0]))
 
     # Plot: one heatmap per half (widths as their columns, a gap between), grey layer, red overlay where direct
     set_plot_style(args.font_path)

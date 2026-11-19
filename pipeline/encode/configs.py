@@ -1,5 +1,36 @@
+import re
 from dataclasses import dataclass, field, asdict
 from typing import List, Optional, Tuple, Union
+
+
+## MCID: THE MOTIFCOMPENDIUM IDS OF EVERY LEVEL -----------------------------------------------------------------------
+# MCID_<version>_C<level>_<field>_..._<number>, e.g. MCID_V1_C1_TF_counts_00000001; C2 also its cluster's group after
+# the number, MCID_V1_C2_TF_counts_00000001_CTCF_A (the number right after the level's fields: a level's MCIDs sort in
+# their rows' order). "_" between the fields; within a field, "_", "." and whitespace become "-". Levels: C0 hits (no
+# MCIDs), C1 motif,
+# C2 cluster, C3 contribcluster, C4 modelcluster, C5 allmodelcluster, C6 encodecluster.
+MCID_SEP = "_"
+_MCID_FIELD_SUB = r"[\s_.]+"
+
+
+def mcid_field(value) -> str:
+    """One MCID field: runs of "_", "." and whitespace replaced by "-"."""
+    return re.sub(_MCID_FIELD_SUB, "-", str(value))
+
+
+def mcid_fields(values):
+    """mcid_field() of each value of a pandas Series (its index kept)."""
+    return values.astype(str).str.replace(_MCID_FIELD_SUB, "-", regex=True)
+
+
+def mcid_root(unique_id_col: str, mcid_version: str) -> str:
+    """The start of every MCID: <unique_id_col>_<version>, e.g. MCID_V1."""
+    return unique_id_col + MCID_SEP + mcid_field(mcid_version)
+
+
+def mcid_level(level: int, *fields) -> str:
+    """A level's part of its MCIDs between the root and the number: _C<level>_<field>_..._, e.g. _C1_TF_counts_."""
+    return MCID_SEP + MCID_SEP.join([f"C{level}"] + [mcid_field(field) for field in fields]) + MCID_SEP
 
 
 ## SHARED ---------------------------------------------------------------------------------------------------
@@ -813,13 +844,13 @@ class Encode_VisualizeArgs:
     motif_string_importance: float = 1 / 50
     motif_string_specificity: float = 0.55
 
-    # Hierarchy: motif -> cluster -> contribcluster -> modelcluster -> crosscluster
+    # Hierarchy: motif -> cluster -> contribcluster -> modelcluster -> allmodelcluster
     cluster_name_col: str = 'cluster_name'
     contribcluster_name_col: str = 'contribcluster_name'
     modelcluster_name_col: str = 'modelcluster_name'
-    crosscluster_name_col: str = 'crosscluster_name'
-    # Its encodecluster (C5; pipeline_encode_composite.py): name and filter flag (True: in none) at every level below,
-    # number at the crossclusters (C4); MCID, simple name and why it has none in the membership of the crossclusters
+    allmodelcluster_name_col: str = 'allmodelcluster_name'
+    # Its encodecluster (C6; pipeline_encode_composite.py): name and filter flag (True: in none) at every level below,
+    # number at the allmodelclusters (C5); MCID, simple name and why it has none in the membership of the allmodelclusters
     encodecluster_name_col: str = 'encodecluster_name'
     encodecluster_flag_col: str = 'encodecluster_flag_remove'
     encodecluster_cluster_col: str = 'encodecluster_cluster'
@@ -896,7 +927,7 @@ class Encode_VisualizeArgs:
         Encode_VisualizeArgs.cluster_name_col,
         Encode_VisualizeArgs.contribcluster_name_col,
         Encode_VisualizeArgs.modelcluster_name_col,
-        Encode_VisualizeArgs.crosscluster_name_col,
+        Encode_VisualizeArgs.allmodelcluster_name_col,
         Encode_MetadataCols.simple_name_col,
     ])
 
@@ -1047,9 +1078,9 @@ class EncodeCombineArgs:
         ('_all', None),
     ])
 
-    # Level suffixes: combined (modelclusters), and per head
+    # Level suffixes: all-heads (modelclusters), and per head
     suffix_modelcluster: str = '_modelcluster'
-    suffix_encodecluster: str = '_encodecluster'  # The encodecluster level (C5), in <run>/encode
+    suffix_encodecluster: str = '_encodecluster'  # The encodecluster level (C6), in <run>/encode
     suffix_contribcluster: str = '_contribcluster'
     suffix_cluster: str = '_cluster'
     suffix_motif: str = '_motif'
@@ -1066,7 +1097,7 @@ class EncodeCombineArgs:
     ])
 
 ## COMPOSITE MOTIFS ------------------------------------------------------------------------------------------
-# Composite motifs of the crossclusters (composite/identify_composite_motifs.ipynb): the modified Bellman-Ford
+# Composite motifs of the allmodelclusters (composite/identify_composite_motifs.ipynb): the modified Bellman-Ford
 # decomposition into reference monomers (pipeline_encode.py), ISM cooperativity (pipeline_encode_composite_ism.py),
 # and the merge of duplicate and soft / no-synergy composites into the final ENCODE MotifCompendium
 # (pipeline_encode_composite.py).
@@ -1150,7 +1181,7 @@ class Encode_CompositeArgs:
 
     # Subunits: reference matches per composite
     composite_ref_col: str = "composite_reference"
-    max_submotifs_composite: int = 3  # Reference submotifs re-matched to the merged composites (C5); identify_composites(): 2 (core, flank)
+    max_submotifs_composite: int = 3  # Reference submotifs re-matched to the merged composites (C6); identify_composites(): 2 (core, flank)
     composite_error_prefix: str = "_"  # Composites with a core or flank label starting with it are dropped
     families: List[str] = field(default_factory=lambda: [
         'ARID', 'ARNT', 'BCL', 'BHLH', 'CEBP', 'CREB', 'CDX', 'DMRT', 'ESRR', 'ELS',
@@ -1208,12 +1239,12 @@ class Encode_CompositeArgs:
     soft_nosynergy_merge_cluster_col: str = 'soft_nosynergy_merge_cluster'
     soft_nosynergy_num_members_col: str = 'num_soft_nosynergy_members'
 
-    # Final ENCODE MotifCompendium (C5): the singles and the merged composites. Crossclusters left out of it
+    # Final ENCODE MotifCompendium (C6): the singles and the merged composites. Allmodelclusters left out of it
     # are removed, with these flag types: the no-synergy composites, and the composites without subunits (the
-    # level's removed compendium, motifcompendium_encode_removed: --save-all).
-    mcid_level: str = "C5.encode.TF_Chrom_ProCap.counts_profile"
-    # The encodecluster level (C5), in <run>/<composite_dir_name>: as a clustering, each encodecluster has a
-    # number (its source_cluster: 0, 1, ...), each crosscluster (C4) the number of its encodecluster; every level
+    # level's removed compendium, motifcompendium_encodecluster_removed: --save-all).
+    mcid_level: str = "C6_encode_TF-Chrom-ProCap_counts-profile"  # MCID_V1_C6_encode_TF-Chrom-ProCap_counts-profile_00000001
+    # The encodecluster level (C6), in <run>/<composite_dir_name>: as a clustering, each encodecluster has a
+    # number (its source_cluster: 0, 1, ...), each allmodelcluster (C5) the number of its encodecluster; every level
     # below its encodecluster's name and filter flag (VisualizeArgs.encodecluster_*_col)
     composite_dir_name: str = "encode"
     flag_type_no_synergy: str = 'no-synergy'

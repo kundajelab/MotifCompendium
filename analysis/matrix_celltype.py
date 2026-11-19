@@ -2,12 +2,12 @@
 """Motif x cell-type matrices of an ENCODE run: its ChromBPNet atlas, its ProCapNet atlas, and its final compendium.
 
 From chromatlas/src/eval/eval_motif-celltype_matrix.ipynb, on the run's level names. A cell is filled when a per-head
-cluster (C1: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of that cell type belongs to the motif:
-  chrombpnet  columns: the ChromBPNet atlas's motifs (C3: <chrombpnet-combined-dir>/mc/
+cluster (C2: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of that cell type belongs to the motif:
+  chrombpnet  columns: the ChromBPNet atlas's motifs (C4: <chrombpnet-all-heads-dir>/mc/
               motifcompendium_modelcluster_filtered.mc), via each cluster's modelcluster_name
   procapnet   the same for the ProCapNet atlas
   encode      columns: the final ENCODE motifs (--encode-mc) with a ChromBPNet or ProCapNet constituent, via each
-              cluster's C3 and its encodecluster_name; each cell coloured by the models it comes from: red ChromBPNet,
+              cluster's C4 and its encodecluster_name; each cell coloured by the models it comes from: red ChromBPNet,
               blue ProCapNet, black both (BPNet's motifs left out: its models have no cell types)
 Rows: the cell types of --organ-tsv, by system, then organ, then cell type, each system's rows ordered by a
 clustering; all other cell types (cell lines and the cell types the table does not have) collapsed into one row,
@@ -17,13 +17,13 @@ overlap), the systems' brackets left of them. Columns: the single motifs (left),
 --n-col-clusters groups, ordered by their mean fill, then by a clustering within each group (encode: on whether any
 model has the motif in the cell type). Only the compendiums' metadata is read.
 
-Outputs, per matrix (by default <chrombpnet-combined-dir>/eval, <procapnet-combined-dir>/eval and
+Outputs, per matrix (by default <chrombpnet-all-heads-dir>/eval, <procapnet-all-heads-dir>/eval and
 <--encode-mc's directory>/../eval):
   motif-celltype_matrix.svg, motif-celltype_matrix.png
   motif-celltype_matrix.tsv: the matrix as plotted, columns by name (0/1; encode: 1 ChromBPNet + 2 ProCapNet)
 
-  python matrix_celltype.py --chrombpnet-combined-dir <run>/chrombpnet/combined \\
-      --procapnet-combined-dir <run>/procapnet/combined --encode-mc <run>/encode/mc/motifcompendium_encode.mc
+  python matrix_celltype.py --chrombpnet-all-heads-dir <run>/chrombpnet/all-heads \\
+      --procapnet-all-heads-dir <run>/procapnet/all-heads --encode-mc <run>/encode/mc/motifcompendium_encodecluster_filtered.mc
 """
 import argparse
 import logging
@@ -43,16 +43,16 @@ from matplotlib.colors import ListedColormap  # noqa: E402
 import seaborn as sns  # noqa: E402
 from scipy.cluster.hierarchy import fcluster, leaves_list, linkage  # noqa: E402
 
-C1_FILE = os.path.join("mc", "motifcompendium_cluster_filtered.mc")
-C3_FILE = os.path.join("mc", "motifcompendium_modelcluster_filtered.mc")
+C2_FILE = os.path.join("mc", "motifcompendium_cluster_filtered.mc")
+C4_FILE = os.path.join("mc", "motifcompendium_modelcluster_filtered.mc")
 DEFAULT_ORGAN_TSV = "/oak/stanford/groups/akundaje/cmyun/motifcompendium/chromatlas/raw/annotations/organ_final.tsv"
 DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf"
 
 NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
 CELLTYPE_COL = "celltype"
-MODELCLUSTER_NAME_COL = "modelcluster_name"  # C1 -> its C3 (the notebook's atlascluster_name)
-ENCODECLUSTER_NAME_COL = "encodecluster_name"  # C3 -> its final ENCODE motif (NaN: none)
+MODELCLUSTER_NAME_COL = "modelcluster_name"  # C2 -> its C4 (the notebook's atlascluster_name)
+ENCODECLUSTER_NAME_COL = "encodecluster_name"  # C4 -> its final ENCODE motif (NaN: none)
 CELL_LINE = "cell-line"
 
 MATRICES = ["chrombpnet", "procapnet", "encode"]
@@ -67,18 +67,18 @@ def read_metadata(path: str) -> pd.DataFrame:
     return pd.read_hdf(path, key="metadata")
 
 
-def read_atlas(combined_dir: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """An atlas's C1 (both heads: <combined-dir>/../{counts,profile}) and C3; C1 restricted to the C3's motifs."""
-    atlas_dir = os.path.dirname(os.path.abspath(combined_dir))
-    c1 = pd.concat([read_metadata(os.path.join(atlas_dir, head, C1_FILE)) for head in ("counts", "profile")],
+def read_atlas(all_heads_dir: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """An atlas's C2 (both heads: <all-heads-dir>/../{counts,profile}) and C4; C2 restricted to the C4's motifs."""
+    atlas_dir = os.path.dirname(os.path.abspath(all_heads_dir))
+    c2 = pd.concat([read_metadata(os.path.join(atlas_dir, head, C2_FILE)) for head in ("counts", "profile")],
                    ignore_index=True)
-    c3 = read_metadata(os.path.join(combined_dir, C3_FILE))
-    not_c3 = ~c1[MODELCLUSTER_NAME_COL].isin(c3[NAME_COL])
+    c4 = read_metadata(os.path.join(all_heads_dir, C4_FILE))
+    not_c3 = ~c2[MODELCLUSTER_NAME_COL].isin(c4[NAME_COL])
     if not_c3.any():
-        logging.warning(f"{atlas_dir}: {not_c3.sum()} of {len(c1)} clusters are not in a motif of {C3_FILE} "
-                        f"(e.g. {c1.loc[not_c3, MODELCLUSTER_NAME_COL].iloc[0]}): left out")
-        c1 = c1[~not_c3]
-    return c1, c3
+        logging.warning(f"{atlas_dir}: {not_c3.sum()} of {len(c2)} clusters are not in a motif of {C4_FILE} "
+                        f"(e.g. {c2.loc[not_c3, MODELCLUSTER_NAME_COL].iloc[0]}): left out")
+        c2 = c2[~not_c3]
+    return c2, c4
 
 
 def set_plot_style(font_path: str) -> None:
@@ -262,18 +262,18 @@ def simplest_names(metadata: pd.DataFrame) -> dict:
 
 
 #### MATRICES -----------------------------------------------------------------------------------------------------
-def atlas_matrix(combined_dir: str, label: str, organ_df: pd.DataFrame, args, output_dir: str) -> None:
-    """Cell type x atlas motif (C3)."""
-    logging.info(f"== {label}: {combined_dir}")
-    c1, c3 = read_atlas(combined_dir)
-    binary = (pd.crosstab(c1[CELLTYPE_COL], c1[MODELCLUSTER_NAME_COL]) > 0).astype(int)
-    logging.info(f"{binary.shape[0]} cell types, {binary.shape[1]} of the {len(c3)} motifs")
+def atlas_matrix(all_heads_dir: str, label: str, organ_df: pd.DataFrame, args, output_dir: str) -> None:
+    """Cell type x atlas motif (C4)."""
+    logging.info(f"== {label}: {all_heads_dir}")
+    c2, c4 = read_atlas(all_heads_dir)
+    binary = (pd.crosstab(c2[CELLTYPE_COL], c2[MODELCLUSTER_NAME_COL]) > 0).astype(int)
+    logging.info(f"{binary.shape[0]} cell types, {binary.shape[1]} of the {len(c4)} motifs")
     rows, binary = collapse_rows(binary, organ_df)
     binary = binary.loc[order_rows(binary, rows)]
-    halves = ordered_halves(binary, composite_by_name(c3), args.n_col_clusters)
+    halves = ordered_halves(binary, composite_by_name(c4), args.n_col_clusters)
     binary = binary.loc[:, [c for _, cols in halves for c in cols]]
     logging.info(", ".join(f"{h}: {len(cols)}" for h, cols in halves))
-    plot_matrix(binary, ["white", "black"], rows, simplest_names(c3), f"ENCODE MotifCompendium: {label} motifs",
+    plot_matrix(binary, ["white", "black"], rows, simplest_names(c4), f"ENCODE MotifCompendium: {label} motifs",
                 output_dir, halves, args.bracket_x)
 
 
@@ -281,14 +281,14 @@ def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
     """Cell type x final ENCODE motif, each cell the models (bits) it comes from."""
     logging.info(f"== ENCODE: {args.encode_mc}")
     encode = read_metadata(args.encode_mc)
-    combined_dirs = {"chrombpnet": args.chrombpnet_combined_dir, "procapnet": args.procapnet_combined_dir}
+    all_heads_dirs = {"chrombpnet": args.chrombpnet_all_heads_dir, "procapnet": args.procapnet_all_heads_dir}
     binaries = {}
     for source, label, _ in SOURCES:
-        c1, c3 = read_atlas(combined_dirs[source])
-        c3_to_encode = c3.set_index(NAME_COL)[ENCODECLUSTER_NAME_COL]  # one name each (it may contain ",")
-        c1 = c1.assign(encode_name=c1[MODELCLUSTER_NAME_COL].map(c3_to_encode))
-        c1 = c1[c1["encode_name"].isin(encode[NAME_COL])]
-        binaries[source] = (pd.crosstab(c1[CELLTYPE_COL], c1["encode_name"]) > 0).astype(int)
+        c2, c4 = read_atlas(all_heads_dirs[source])
+        c3_to_encode = c4.set_index(NAME_COL)[ENCODECLUSTER_NAME_COL]  # one name each (it may contain ",")
+        c2 = c2.assign(encode_name=c2[MODELCLUSTER_NAME_COL].map(c3_to_encode))
+        c2 = c2[c2["encode_name"].isin(encode[NAME_COL])]
+        binaries[source] = (pd.crosstab(c2[CELLTYPE_COL], c2["encode_name"]) > 0).astype(int)
         logging.info(f"{label}: {binaries[source].shape[0]} cell types, {binaries[source].shape[1]} final motifs")
 
     # One frame: all cell types; the final motifs either model has, in the compendium's order
@@ -319,20 +319,20 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--matrices", nargs="+", choices=MATRICES, default=MATRICES,
                         help="Matrices to make (default: all)")
-    parser.add_argument("--chrombpnet-combined-dir", help="<run>/chrombpnet/combined (chrombpnet, encode)")
-    parser.add_argument("--procapnet-combined-dir", help="<run>/procapnet/combined (procapnet, encode)")
+    parser.add_argument("--chrombpnet-all-heads-dir", "--chrombpnet-combined-dir", help="<run>/chrombpnet/all-heads (chrombpnet, encode)")
+    parser.add_argument("--procapnet-all-heads-dir", "--procapnet-combined-dir", help="<run>/procapnet/all-heads (procapnet, encode)")
     parser.add_argument("--encode-mc", help="The final ENCODE compendium (encode)")
     parser.add_argument("--organ-tsv", default=DEFAULT_ORGAN_TSV, help="Cell type -> organ, system")
-    parser.add_argument("--chrombpnet-output-dir", help="Default: <chrombpnet-combined-dir>/eval")
-    parser.add_argument("--procapnet-output-dir", help="Default: <procapnet-combined-dir>/eval")
+    parser.add_argument("--chrombpnet-output-dir", help="Default: <chrombpnet-all-heads-dir>/eval")
+    parser.add_argument("--procapnet-output-dir", help="Default: <procapnet-all-heads-dir>/eval")
     parser.add_argument("--encode-output-dir", help="Default: <directory of --encode-mc>/../eval")
     parser.add_argument("--n-col-clusters", type=int, default=15, help="Column groups (default: 15)")
     parser.add_argument("--bracket-x", type=float, default=None,
                         help="The system brackets' x, in axes coordinates (default: just left of the row labels)")
     parser.add_argument("--font-path", default=DEFAULT_FONT)
     args = parser.parse_args()
-    needed = {"chrombpnet": ["chrombpnet_combined_dir"], "procapnet": ["procapnet_combined_dir"],
-              "encode": ["chrombpnet_combined_dir", "procapnet_combined_dir", "encode_mc"]}
+    needed = {"chrombpnet": ["chrombpnet_all_heads_dir"], "procapnet": ["procapnet_all_heads_dir"],
+              "encode": ["chrombpnet_all_heads_dir", "procapnet_all_heads_dir", "encode_mc"]}
     for matrix in args.matrices:
         missing = [f"--{a.replace('_', '-')}" for a in needed[matrix] if not getattr(args, a)]
         if missing:
@@ -346,11 +346,11 @@ def main() -> None:
     set_plot_style(args.font_path)
     organ_df = read_organs(args.organ_tsv)
     if "chrombpnet" in args.matrices:
-        atlas_matrix(args.chrombpnet_combined_dir, "ChromBPNet", organ_df, args,
-                     args.chrombpnet_output_dir or os.path.join(args.chrombpnet_combined_dir, "eval"))
+        atlas_matrix(args.chrombpnet_all_heads_dir, "ChromBPNet", organ_df, args,
+                     args.chrombpnet_output_dir or os.path.join(args.chrombpnet_all_heads_dir, "eval"))
     if "procapnet" in args.matrices:
-        atlas_matrix(args.procapnet_combined_dir, "ProCapNet", organ_df, args,
-                     args.procapnet_output_dir or os.path.join(args.procapnet_combined_dir, "eval"))
+        atlas_matrix(args.procapnet_all_heads_dir, "ProCapNet", organ_df, args,
+                     args.procapnet_output_dir or os.path.join(args.procapnet_all_heads_dir, "eval"))
     if "encode" in args.matrices:
         encode_matrix(args, organ_df, args.encode_output_dir or
                       os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(args.encode_mc))), "eval"))

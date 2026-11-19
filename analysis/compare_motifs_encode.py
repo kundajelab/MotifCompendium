@@ -5,7 +5,7 @@ From encode/src/analysis/all_eval_comparison_encode.ipynb, with the ProCap atlas
 each motif of A is labeled by its best match in B (MotifCompendium.analysis.annotation.annotate_from_compendium,
 per round, one submotif, unsigned), and A's motifs are counted by that similarity: > 0.95, 0.9 - 0.95, 0.85 - 0.9, 0.8 - 0.85,
 0.75 - 0.8, < 0.75. Sets: the final ENCODE compendium (--encode-mc), the TF (BPNet), chromatin (ChromBPNet) and
-ProCap (ProCapNet) atlases (their modelclusters, C3), JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20,
+ProCap (ProCapNet) atlases (their modelclusters, C4), JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20,
 CAP-SELEX (Taipale 2025), and JASPAR + HOCOMOCO + CIS-BP in one (--ref-encode). Motifs flagged in --filter-flag-col
 are left out; the databases' motifs are IC-scaled.
 
@@ -272,10 +272,10 @@ COUNT_LEGEND_BINS = [
 #### MAIN ---------------------------------------------------------------------------------------------------------
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--encode-mc", required=True, help="The final ENCODE compendium (C5)")
-    parser.add_argument("--tf-mc", required=True, help="The TF atlas's motifs (C3, modelcluster_filtered)")
-    parser.add_argument("--chrom-mc", required=True, help="The chromatin atlas's motifs (C3)")
-    parser.add_argument("--procap-mc", required=True, help="The ProCap atlas's motifs (C3)")
+    parser.add_argument("--encode-mc", required=True, help="The final ENCODE compendium (C6)")
+    parser.add_argument("--tf-mc", required=True, help="The TF atlas's motifs (C4, modelcluster_filtered)")
+    parser.add_argument("--chrom-mc", required=True, help="The chromatin atlas's motifs (C4)")
+    parser.add_argument("--procap-mc", required=True, help="The ProCap atlas's motifs (C4)")
     parser.add_argument("--ref-jaspar", required=True)
     parser.add_argument("--ref-hocomoco", required=True)
     parser.add_argument("--ref-cisbp", required=True)
