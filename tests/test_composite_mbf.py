@@ -178,7 +178,7 @@ def call_core(mod, sim, scale, M, **kwargs):
 
 def prepare(mod, motif, fingers, M):
     """The current preprocessing, so two DP cores can be fed byte-identical inputs."""
-    import cupy as cp
+    cp = mod.cp  # The composite's array backend (CuPy, or NumPy without a GPU)
     motif = np.abs(motif)
     motif_norm = motif / np.linalg.norm(motif, axis=(0, 1), keepdims=True)
     unrolled = mod._unroll_motif(motif_norm, M, np)
@@ -1497,10 +1497,11 @@ def test_masked_overlap(new, n_cases=96, n_pair_cases=24 * 5, seed=37):
     return n_bad
 
 
-def brute_force_sets(proj, starts, ends, vectors, N, member_cost=None):
-    """Best squared score over every set of N placements with distinct starts: B^2 / (B + 2X) of their
-    sum, minus member_cost(E, b) of each placement b after the first, by start, E the earlier ones'
-    furthest end; and the set."""
+def brute_force_sets(proj, starts, ends, vectors, N, member_cost=None, groups=None, collapse="sum_norm"):
+    """Best squared score over every set of N placements with distinct starts (groups, the group of each
+    placement: of N different groups only): B^2 / (B + 2X) of their sum (collapse="none": B, the b^2 summed),
+    minus member_cost(E, b) of each placement b after the first, by start, E the earlier ones' furthest end;
+    and the set."""
     K = len(proj)
     if K < N:
         return -np.inf, None
@@ -1509,13 +1510,15 @@ def brute_force_sets(proj, starts, ends, vectors, N, member_cost=None):
     combos = np.array(list(itertools.combinations(range(K), N)), dtype=int)
     st = starts[combos]
     ok = np.all(np.diff(np.sort(st, axis=1), axis=1) > 0, axis=1)
+    if groups is not None:  # N different groups
+        ok &= np.all(np.diff(np.sort(groups[combos], axis=1), axis=1) > 0, axis=1)
     combos = combos[ok]
     if len(combos) == 0:
         return -np.inf, None
     b = proj[combos]
     B = (b * b).sum(axis=1)
     X = sum(b[:, x] * b[:, y] * G[combos[:, x], combos[:, y]] for x in range(N) for y in range(x + 1, N))
-    val = B * B / np.maximum(B + 2 * X, 1e-300)
+    val = B * B / np.maximum(B + 2 * X, 1e-300) if collapse == "sum_norm" else B
     if member_cost is not None:
         by_start = np.take_along_axis(combos, np.argsort(starts[combos], axis=1), axis=1)
         reach = np.maximum.accumulate(ends[by_start], axis=1)
@@ -1534,7 +1537,7 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
     _best_collapsed_set() at scale (up to 90 placements, every set overlapping or not) is the best over
     every set; exact_profile=False (the default: N >= 3 searched only where N could be chosen) returns the same
     alignment as exact_profile=True; a planted 3-subunit composite is recovered; and
-    more than 2 subunits with sum_norm warns that it is much slower (not 2, not collapse="none")."""
+    more than 2 subunits with sum_norm warns that it is much slower (not 2, not collapse="none", not three groups)."""
     import warnings
     warnings.filterwarnings("ignore", message=r".*searches sets of 3 or more subunits.*")  # Checked below
     rng = np.random.default_rng(seed)
@@ -1682,13 +1685,15 @@ def test_sum_norm_sets(new, n_cases=72, seed=41):
         if len(out[3]) != 3:
             n_bad += 1
             print(f"  [FAIL] planted 3 subunits: matched {len(out[3])}")
-    # The slowness warning: sum_norm above 2 subunits, not 2, not collapse="none"
+    # The slowness warning: sum_norm above 2 subunits, not 2, not collapse="none", not three groups (one of each)
     target, stack = rng.normal(size=(8, 4)), np.abs(rng.normal(size=(2, 4, 4)))
     for kw_w, expected in ((dict(match_count_max=3), True), (dict(match_count_max=2), False),
-                           (dict(match_count_max=3, collapse="none"), False)):
+                           (dict(match_count_max=3, collapse="none"), False),
+                           (dict(match_count_max=3, subunit_groups=[0, 1, 2]), False)):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            new.run_modified_bellman_ford_composite(target, stack, **kw_w)
+            new.run_modified_bellman_ford_composite(target, stack if "subunit_groups" not in kw_w
+                                                    else np.concatenate([stack, stack[:1]]), **kw_w)
         warned = any("searches sets of 3 or more subunits" in str(w.message) for w in caught)
         n_runs += 1
         if warned != expected:
@@ -2173,11 +2178,16 @@ def test_ic_scale(new):
     return n_fail
 
 
-def test_subunit_groups(new, n_cases=24, seed=53):
+def test_subunit_groups(new, n_cases=24, n_group_cases=72, seed=53):
     '''o. subunit_groups: exactly two matches, one subunit of each group, and the best such pair: its score is
     the best over every pair of a group-0 and a group-1 subunit searched on their own (each collapse with a
-    pair search); subunit_trim_spans() is where the subunits are trimmed (the matched subunits' lengths);
-    bad groups are rejected.'''
+    pair search); subunit_trim_spans() is where the subunits are trimmed (the matched subunits' lengths).
+    Three groups (sum_norm, none; and two with none): exactly three matches, one subunit of each group, the
+    best over every set of one placement of each group (brute force, from scratch: overlapping, overhanging,
+    reverse complemented, a subunit repeated in two groups, with and without both overlap penalties), and
+    the profile below it the best of N different groups; the matches re-score to mbf_score, with their
+    scales; _best_collapsed_set() with groups at scale is the best over every set of one of each group; a
+    planted 3-subunit composite is recovered. Bad groups are rejected.'''
     rng = np.random.default_rng(seed)
     n_fail = n_runs = 0
     collapses = ["sum_norm", "lsq_norm", "max_norm"]
@@ -2228,18 +2238,188 @@ def test_subunit_groups(new, n_cases=24, seed=53):
                 if not np.array_equal(trimmed, scaled[f][spans[f][0]:spans[f][1]]):
                     n_fail += 1
                     print(f"  [FAIL] subunit_trim_spans case {case} ic {ic} subunit {f}: {spans[f].tolist()}")
-    # Bad groups
+    # Three groups (and two, with collapse="none"), from scratch: every set of one placement of each group, by brute force
+    import warnings
+    warnings.filterwarnings("ignore", message=r".*searches sets of 3 or more subunits.*")
+    n_group_runs = 0
+    for case in range(n_group_cases):
+        num_groups, collapse = ((3, "sum_norm"), (3, "none"), (3, "sum_norm"), (2, "none"))[case % 4]
+        penalty = (0.0, 0.5, 1.0)[(case // 4) % 3]
+        mpp = (0.0, 0.4)[(case // 12) % 2]
+        trim = (True, 0)[(case // 24) % 2]
+        sim_threshold = (0.0, 0.3)[case % 3 == 2]
+        F, M = int(rng.integers(num_groups, 6)), int(rng.integers(3, 6))
+        stack = np.zeros((F, M, 4))
+        for f in range(F):
+            m = int(rng.integers(2, M + 1))
+            stack[f, :m] = rng.random((m, 4)) ** 3 + 0.01
+        groups = np.concatenate([np.arange(num_groups), rng.integers(0, num_groups, F - num_groups)])
+        rng.shuffle(groups)
+        if case % 2 == 1:  # A subunit repeated in another group
+            f0 = int(rng.integers(F))
+            stack[int(rng.choice(np.flatnonzero(groups != groups[f0])))] = stack[f0]
+        L = int(rng.integers(5, 11))
+        target = rng.random((L, 4)) * 0.05
+        for f in rng.choice(F, num_groups, replace=False):  # Plant subunits anywhere: overlapping, overhanging
+            sub = stack[f][np.abs(stack[f]).sum(1) > 0]
+            sub = sub[::-1, ::-1] if rng.random() < 0.5 else sub
+            at = int(rng.integers(-len(sub) // 2, L))
+            lo, hi = max(at, 0), min(at + len(sub), L)
+            if hi > lo:
+                target[lo:hi] += sub[lo - at:hi - at] * (0.5 + rng.random())
+        kw = dict(collapse=collapse, match_count_max=num_groups, overlap_penalty_fraction=penalty, match_pos_penalty=mpp,
+                  sim_threshold=sim_threshold, subunit_motif_trim=trim, match_count_penalty=0.05, return_match_profile=True)
+        out = new.run_modified_bellman_ford_composite(target, stack, subunit_groups=groups, **kw)
+
+        # From scratch: Candidates (as given, reverse complemented), on the padded, normalized target
+        subunits = new._trim_subunits(np.abs(stack), trim)
+        candidates = [(s_[::-1, ::-1] if rc else s_) for s_ in subunits for rc in (0, 1)]
+        candidates = [c / np.linalg.norm(c) if np.linalg.norm(c) > 0 else c for c in candidates]
+        padded = np.pad(np.abs(target), ((M - 1, M - 1), (0, 0)))
+        target_norm = padded / np.linalg.norm(padded)
+        placements, proj, starts, ends, vectors, q = [], [], [], [], [], []
+        for c, cand in enumerate(candidates):
+            for l in range(len(target_norm) - len(cand) + 1):
+                window = target_norm[l:l + len(cand)]
+                per_position = (window * cand).sum(axis=1)
+                b_c = float(per_position.sum())
+                if (b_c / np.linalg.norm(window) if np.linalg.norm(window) > 0 else 0.0) > sim_threshold:
+                    placed = np.zeros_like(target_norm)
+                    placed[l:l + len(cand)] = cand
+                    placements.append((c, l)); proj.append(max(b_c, 0.0)); starts.append(l); ends.append(l + len(cand))
+                    vectors.append(placed); q.append(np.concatenate([[0.0], np.cumsum(per_position)]))
+        proj, starts, ends = np.array(proj), np.array(starts), np.array(ends)
+        place_group = groups[[c // 2 for c, _ in placements]]
+
+        def member_cost(E, b_k):  # Placements b_k, the earlier members reaching E at the furthest: both penalties
+            E, b_k = np.atleast_1d(E), np.atleast_1d(b_k)
+            j = np.minimum(E, ends[b_k]) - starts[b_k]
+            c = np.array([penalty * proj[k] * q[k][max(jj, 0)] + mpp ** 2 / L * max(jj, 0) for k, jj in zip(b_k, j)])
+            return np.where(j > 0, c, 0.0)
+
+        cost_fn = member_cost if penalty > 0 or mpp > 0 else None
+        expected = np.full(num_groups + 1, -np.inf)
+        expected[0] = 0.0
+        for N in range(1, num_groups + 1):  # N different groups (N = 1: any)
+            value, chosen = brute_force_sets(proj, starts, ends, vectors, N, cost_fn, groups=place_group,
+                                             collapse=collapse)
+            if chosen is not None:
+                expected[N] = np.sqrt(max(value, 0.0))
+        profile = out[7]
+        n_group_runs += 1
+        problems = []
+        if profile.shape != expected.shape or not np.allclose(profile, expected, rtol=0, atol=1e-9):
+            problems.append(f"profile {np.round(profile, 4)} vs from scratch {np.round(expected, 4)}")
+        elif len(out[3]) != num_groups or sorted(groups[out[3]].tolist()) != list(range(num_groups)):
+            problems.append(f"matches {list(out[3])} of groups {list(groups[out[3]])}")
+        elif not np.all(np.diff(out[5]) > 0):
+            problems.append(f"starts {list(out[5])} not strictly increasing")
+        else:
+            matches = [placements.index((2 * int(f) + int(rc), int(h))) for f, rc, h in zip(out[3], out[4], out[5])]
+            bm = proj[matches]
+            flat = np.stack([vectors[k].ravel() for k in matches])
+            B = float((bm * bm).sum())
+            X = 0.0 if collapse == "none" else float(sum(bm[x] * bm[y] * (flat[x] @ flat[y])
+                                                         for x in range(num_groups) for y in range(x + 1, num_groups)))
+            pen = float(sum(member_cost(max(ends[y] for y in matches[:x]), matches[x])[0]
+                            for x in range(1, num_groups))) if cost_fn is not None else 0.0
+            rescored = np.sqrt(max(B * B / (B + 2 * X) - pen, 0.0))
+            scales = bm * B / (B + 2 * X)
+            if abs(rescored - 0.05 * num_groups - out[0]) > 1e-9 or abs(out[0] - (profile[num_groups] - 0.05 * num_groups)) > 1e-12:
+                problems.append(f"matches {matches} re-score to {rescored!r}, mbf_score {out[0]!r}")
+            elif not np.allclose(out[6], scales, rtol=0, atol=1e-9):
+                problems.append(f"scales {out[6]} vs {scales}")
+        if problems:
+            n_fail += 1
+            if n_fail <= 8:
+                print(f"  [FAIL] {num_groups} groups {collapse} case {case} F={F} M={M} L={L} penalty={penalty} "
+                      f"mpp={mpp} trim={trim} thr={sim_threshold} groups={groups.tolist()}: {problems[:2]}")
+
+    # _best_collapsed_set() with groups at scale, against brute force: random placements of three groups, every set
+    # overlapping or not, from no set and from the best pair of two different groups (the seed)
+    for case in range(8):
+        P, D, N = int(rng.integers(16, 30)), 4, 3
+        t = np.abs(rng.normal(size=(P, D))) * (rng.random((P, 1)) < 0.85)
+        t /= np.linalg.norm(t)
+        K = int(rng.integers(50, 90))
+        narrow = case % 3 == 2
+        lengths = rng.integers(3, 9, size=K)
+        st = (np.array([int(rng.integers(max(0, P // 2 - m + 1), P // 2 + 1)) for m in lengths]) if narrow
+              else np.array([int(rng.integers(0, P - m + 1)) for m in lengths]))
+        en = st + lengths
+        gr = rng.integers(0, N, size=K)
+        gr[:N] = np.arange(N)
+        unit, pj, vecs = [], np.zeros(K), []
+        for k in range(K):
+            u = np.abs(rng.normal(size=(lengths[k], D))) * (rng.random((lengths[k], 1)) < 0.9) + 1e-3
+            u /= np.linalg.norm(u)
+            unit.append(u)
+            v = np.zeros((P, D)); v[st[k]:en[k]] = u
+            vecs.append(v)
+            pj[k] = float((t[st[k]:en[k]] * u).sum())
+        rand_prefix = np.concatenate([np.zeros((K, 1)), np.cumsum(rng.random((K, int(lengths.max()))) * 0.01, axis=1)], axis=1)
+        costs = [None, lambda E, b_k: np.where(np.minimum(E, en[b_k]) > st[b_k],
+                                               rand_prefix[b_k, np.clip(np.minimum(E, en[b_k]) - st[b_k], 0, None)], 0.0)]
+        for cost_fn in costs:
+            expected, _ = brute_force_sets(pj, st, en, vecs, N, cost_fn, groups=gr)
+            for start_value in ("none", "seed"):
+                seed_set = None
+                if start_value == "seed":
+                    _, seed_set = brute_force_sets(pj, st, en, vecs, N - 1, cost_fn, groups=gr)
+                value, chosen, _ = new._best_collapsed_set(pj, st, en, np.arange(K), unit, N, -np.inf, [], seed=seed_set,
+                                                           member_cost=cost_fn, groups=gr)
+                n_group_runs += 1
+                if (abs(value - expected) > 1e-9 or len({int(st[k]) for k in chosen}) != N
+                        or sorted(gr[chosen].tolist()) != list(range(N))):
+                    n_fail += 1
+                    if n_fail <= 8:
+                        print(f"  [FAIL] _best_collapsed_set groups case {case} K={K} narrow={narrow} cost={cost_fn is not None} "
+                              f"{start_value}: {value!r} vs brute force {expected!r}, set {chosen} of groups {gr[chosen].tolist()}")
+
+    # A planted 3-subunit composite (three distinct subunits side by side, one of each group) is recovered, in order
+    for j in range(6):
+        while True:
+            subunits, target, planted = plant_subunits(rng, 3, (3, 4, 5)[j % 3], 3)
+            if len({f for f, _ in planted}) == 3:
+                break
+        for collapse in ("sum_norm", "none"):
+            out = new.run_modified_bellman_ford_composite(target, subunits, sim_threshold=0.5, subunit_motif_trim=0,
+                                                          match_count_max=3, subunit_groups=[0, 1, 2], collapse=collapse)
+            n_group_runs += 1
+            if [(int(f), int(rc)) for f, rc in zip(out[3], out[4])] != planted:
+                n_fail += 1
+                print(f"  [FAIL] planted 3 subunits {planted} ({collapse}): matched {list(zip(out[3], out[4]))}")
+
+    # Bad groups, and the good ones
     stack, target = rng.random((3, 5, 4)), rng.random((12, 4))
-    for bad, extra in (([0, 1], {}), ([0, 1, 2], {}), ([0, 0, 0], {}), ([0, 1, 1], dict(collapse="none")),
-                       ([0, 1, 1], dict(match_count_max=1))):
+    for bad, extra in (([0, 1], {}), ([0, 1, 2], {}), ([0, 0, 0], {}), ([0, 1, 3], {}), ([-1, 0, 1], {}),
+                       ([0, 2, 2], dict(match_count_max=3)), ([1, 2, 2], dict(match_count_max=3)),
+                       ([0, 1, 1], dict(match_count_max=1)), ([0, 1, 1], dict(match_count_max=3)),
+                       ([0, 1, 1], dict(collapse="none", match_count_max=None)),
+                       ([0, 1, 2], dict(collapse="none")), ([0, 1, 2], dict(collapse="none", match_count_max=None)),
+                       ([0, 1, 2], dict(collapse="lsq_norm")), ([0, 1, 2], dict(collapse="lsq_norm", match_count_max=3)),
+                       ([0, 1, 2], dict(collapse="max_norm")), ([0, 1, 2], dict(collapse="max_norm", match_count_max=3))):
         try:
             new.run_modified_bellman_ford_composite(target, stack, subunit_groups=bad, **extra)
         except ValueError:
             continue
         n_fail += 1
         print(f"  [FAIL] subunit_groups={bad} {extra} accepted")
-    print(f"o. subunit_groups: {n_runs - n_fail if n_fail == 0 else n_runs - n_fail}/{n_runs} pair runs the best "
-          f"cross-group pair{'' if n_fail == 0 else f'; {n_fail} failures'}")
+    for good, extra in (([0, 1, 1], {}), ([0, 1, 1], dict(collapse="lsq_norm")), ([0, 1, 1], dict(collapse="max_norm")),
+                        ([0, 1, 1], dict(collapse="none")), ([0, 1, 2], dict(match_count_max=3)),
+                        ([0, 1, 2], dict(collapse="none", match_count_max=3)), ([2, 0, 1], dict(match_count_max=3))):
+        try:
+            out = new.run_modified_bellman_ford_composite(target, stack, subunit_groups=good, **extra)
+        except ValueError as e:
+            n_fail += 1
+            print(f"  [FAIL] subunit_groups={good} {extra} rejected: {e}")
+            continue
+        if sorted(np.asarray(good)[out[3]].tolist()) != list(range(max(good) + 1)):
+            n_fail += 1
+            print(f"  [FAIL] subunit_groups={good} {extra}: matches {list(out[3])}")
+    print(f"o. subunit_groups: {n_runs + n_group_runs - n_fail}/{n_runs + n_group_runs} ({n_runs} pair runs the best "
+          f"cross-group pair; {n_group_runs} with three groups, or two with none, the best set of one of each group from "
+          f"scratch, at scale and planted){'' if n_fail == 0 else f'; {n_fail} failures'}")
     return n_fail
 
 

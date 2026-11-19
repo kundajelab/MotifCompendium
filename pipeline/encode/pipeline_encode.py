@@ -928,17 +928,107 @@ def prepare_composite_reference(mc_ref_direct, ref_clustered_hr_metadata_path, l
     return mc_ref_direct_monomer, mc_ref_qc_cluster_name_dict, mc_ref_qc_cluster_label_dict
 
 
-def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbose=False):
+def _mbf_target(motif, ref_len):
+    """A motif as the decomposition takes it: its all-zero columns trimmed, zero-padded at the end to the reference
+    length."""
+    motif = utils_motif.trim_motif(motif, 0)  # (L, 4)
+    if motif.shape[0] < ref_len:
+        motif = np.pad(motif, ((0, ref_len - motif.shape[0]), (0, 0)))
+    return motif
+
+
+def _mbf_composite_kwargs(ic_scale):
+    """assign_mbf_composites()'s settings of run_modified_bellman_ford_composite() (the combine's, CompositeArgs.bellman_*),
+    as values: its worker processes are spawned and bind no configs."""
+    return dict(
+        sim_threshold=CompositeArgs.bellman_sim_min_threshold,
+        overlap_penalty_fraction=CompositeArgs.bellman_overlap_penalty_fraction,
+        match_count_max=CompositeArgs.bellman_match_count_max,
+        match_count_penalty=CompositeArgs.bellman_match_count_penalty,
+        match_count_fraction=CompositeArgs.bellman_match_count_fraction,
+        subunit_motif_trim=CompositeArgs.bellman_subunit_motif_trim,
+        label_unsigned=True,
+        allow_reverse_comp=True,
+        ic_scale=ic_scale,
+        target_similarity=CompositeArgs.bellman_target_similarity,
+        collapse=CompositeArgs.bellman_collapse,
+    )
+
+
+_MBF_WORKER = {}  # A worker's reference monomers and settings (_mbf_worker_init())
+_MBF_SLOW_WARNING = ".*much slower than 2 subunits.*"  # run_modified_bellman_ford_composite(), match_count_max > 2
+
+
+def _mbf_worker_init(subunit_motif_stack, kwargs):
+    _MBF_WORKER.update(stack=subunit_motif_stack, kwargs=kwargs)
+
+
+def _mbf_worker(target):
+    """run_modified_bellman_ford_composite() of one target against the worker's monomers (its 3-subunit warning: once,
+    by assign_mbf_composites())."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=_MBF_SLOW_WARNING)
+        return utils_composite.run_modified_bellman_ford_composite(
+            target_motif=target, subunit_motif_stack=_MBF_WORKER["stack"], **_MBF_WORKER["kwargs"])
+
+
+def _run_mbf_composites(targets, subunit_motif_stack, kwargs, processes):
+    """run_modified_bellman_ford_composite() of each target, in order: in this process (processes 1), else in processes
+    spawned worker processes, each on the CPU (CUDA_VISIBLE_DEVICES empty while they start, so that CuPy finds no device
+    and NumPy runs Bellman-Ford: forked workers would share this process's CUDA context, and many workers one GPU) with
+    one BLAS thread (processes workers already use as many CPUs). The two can differ by float rounding (GPU and CPU
+    sums)."""
+    # A spawned worker imports the module of _mbf_worker by name: this script itself (__main__), else this module by its
+    # file's name, from its directory (put on sys.path while the workers start: the stages load it from its path)
+    here = os.path.dirname(os.path.abspath(__file__))
+    module_name = os.path.splitext(os.path.basename(__file__))[0]
+    if processes > 1 and __name__ not in ("__main__", module_name):
+        logging.warning(f"Modified Bellman-Ford: this module is loaded as {__name__!r}, which worker processes cannot import: "
+                        f"in this process")
+        processes = 1
+    if processes <= 1 or len(targets) < 2:
+        _mbf_worker_init(subunit_motif_stack, kwargs)
+        return [_mbf_worker(target) for target in targets]
+    import multiprocessing
+    worker_env = {"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+                  "NUMEXPR_NUM_THREADS": "1"}
+    saved_env = {key: os.environ.get(key) for key in worker_env}
+    os.environ.update(worker_env)
+    added_path = here not in sys.path
+    if added_path:
+        sys.path.insert(0, here)
+    try:  # Pool() starts its workers here
+        pool = multiprocessing.get_context("spawn").Pool(
+            min(processes, len(targets)), initializer=_mbf_worker_init, initargs=(subunit_motif_stack, kwargs))
+    finally:
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        if added_path:
+            sys.path.remove(here)
+    with pool:
+        return pool.map(_mbf_worker, targets, chunksize=1)
+
+
+def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbose=False, processes=1):
     """
-    Modified Bellman-Ford: decompose each motif into reference monomers (bellman_* columns and the
-    aligned-reference logo). A motif that is not high or medium confidence becomes a composite (with its core and
-    flank labels from the matched reference clusters) when the decomposition finds more than one subunit at a
-    similarity of at least min_single_score, and stops being one otherwise (its label: the first matched reference
-    cluster's). A high or medium confidence composite stops being one too when the decomposition does not find that,
-    but keeps its own core label (demote_to_own_core()); a high or medium confidence single never becomes a composite.
+    Modified Bellman-Ford: decompose each motif into reference monomers, with up to
+    CompositeArgs.bellman_match_count_max (3) subunits (bellman_* columns and the aligned-reference logo). A motif that
+    is not high or medium confidence becomes a composite (with its core and flank labels from the matched reference
+    clusters, and with a third subunit its subflank label: a tri-composite) when the decomposition finds more than one
+    subunit at a similarity of at least min_single_score, and stops being one otherwise (its label: the first matched
+    reference cluster's). A high or medium confidence composite stops being one too when the decomposition does not
+    find that, but keeps its own core label (demote_to_own_core()); a high or medium confidence single never becomes a
+    composite. The decompositions run in processes worker processes (_run_mbf_composites(); 3 subunits take seconds
+    per motif), then are recorded in order.
     """
     # Motifs and their metadata rows are matched by position below
     mc_allmodelcluster.metadata.reset_index(drop=True, inplace=True)
+    if LabelCols.label_subflank_col not in mc_allmodelcluster.columns():  # A tri-composite's third subunit
+        mc_allmodelcluster.metadata[LabelCols.label_subflank_col] = None
 
     # Initialize columns
     mc_allmodelcluster.metadata[CompositeArgs.bellman_score_col] = 0.0
@@ -953,38 +1043,23 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
     # Aligned reference motifs: 2*M + L - 2 columns, with the ENCODE motif starting at column M-1
     aligned_motifs = np.zeros((mc_allmodelcluster.motifs.shape[0], max(mc_allmodelcluster.motifs.shape[1], ref_len) + 2 * ref_len - 2, mc_allmodelcluster.motifs.shape[2]))
 
-    ## Run dynamic programming: Per ENCODE MotifCompendium motif
+    ## Run dynamic programming: every ENCODE MotifCompendium motif (in worker processes), then each recorded in order
+    if CompositeArgs.bellman_match_count_max > 2 and CompositeArgs.bellman_collapse == "sum_norm":
+        logging.info(f"Modified Bellman-Ford: up to {CompositeArgs.bellman_match_count_max} subunits (exact, branch and bound: "
+                     f"seconds per motif), {len(mc_allmodelcluster.metadata)} motifs in {max(1, int(processes or 1))} processes")
+    mbf_results = _run_mbf_composites(
+        [_mbf_target(mc_allmodelcluster.motifs[i], ref_len) for i in range(len(mc_allmodelcluster.metadata))],
+        mc_ref_composite_motifs, _mbf_composite_kwargs(ic_scale), int(processes or 1))
     for i, row_allmodelcluster in mc_allmodelcluster.metadata.iterrows():
         name_i = row_allmodelcluster[MetadataCols.name_col]
         unique_id_i = row_allmodelcluster[MetadataCols.unique_id_col]
         composite_i = row_allmodelcluster[MetadataCols.composite_col]
         label_conf_i = row_allmodelcluster[LabelCols.label_conf_col]
-        motif_i = mc_allmodelcluster.motifs[i]
-        motif_i_trimmed = utils_motif.trim_motif(motif_i , 0) # (L, 4), trim zeros
-
-        # Pad to match length of reference motifs
-        if motif_i_trimmed.shape[0] < mc_ref_composite.motifs.shape[1]:
-            pad_len = mc_ref_composite.motifs.shape[1] - motif_i_trimmed.shape[0]
-            motif_i_trimmed = np.pad(motif_i_trimmed, ((0, pad_len), (0, 0)))  # Pad with zeros at the end
 
         if verbose:
             logging.info(f"Processing: {name_i}")
 
-        (bellman_score, bellman_sim_score, bellman_aligned_ref_stack, bellman_aligned_ref_idx, bellman_aligned_ref_rc, bellman_aligned_ref_h, bellman_aligned_ref_scale) = utils_composite.run_modified_bellman_ford_composite(
-            target_motif=motif_i_trimmed,
-            subunit_motif_stack=mc_ref_composite_motifs,
-            sim_threshold=CompositeArgs.bellman_sim_min_threshold,
-            overlap_penalty_fraction=CompositeArgs.bellman_overlap_penalty_fraction,
-            match_count_max=CompositeArgs.bellman_match_count_max,
-            match_count_penalty=CompositeArgs.bellman_match_count_penalty,
-            match_count_fraction=CompositeArgs.bellman_match_count_fraction,
-            subunit_motif_trim=CompositeArgs.bellman_subunit_motif_trim,
-            label_unsigned=True,
-            allow_reverse_comp=True,
-            ic_scale=ic_scale,
-            target_similarity=CompositeArgs.bellman_target_similarity,
-            collapse=CompositeArgs.bellman_collapse,
-        )
+        (bellman_score, bellman_sim_score, bellman_aligned_ref_stack, bellman_aligned_ref_idx, bellman_aligned_ref_rc, bellman_aligned_ref_h, bellman_aligned_ref_scale) = mbf_results[i]
 
         # Aligned reference motif (collapsed)
         bellman_aligned_ref_collapse = bellman_aligned_ref_stack.sum(axis=0)  # (2*M + L - 2, 4)
@@ -1031,8 +1106,12 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
                     mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.num_subunit_col] = ref_num
                     mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_col] = ref_cluster_labels[0] if ref_num > 0 else None  # If using mc_ref
                     mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] = ref_cluster_labels[0] if ref_num > 0 else None
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] = "::".join(ref_cluster_labels[1:]) if bellman_composite else None
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_col] = mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] + "::" + mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] if bellman_composite else mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] = ref_cluster_labels[1] if bellman_composite else None
+                    # A third subunit: a tri-composite's subflank
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_subflank_col] = ref_cluster_labels[2] if bellman_composite and ref_num > 2 else None
+                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_col] = "::".join(
+                        [mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]] + ref_cluster_labels[1:3]
+                    ) if bellman_composite else mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]
             elif composite_i and not bellman_composite:
                 # High, medium: a composite the decomposition does not support becomes a single of its own core label
                 # (its flank dropped; the label and direct label "core::flank" -> core). A single stays one
@@ -1051,7 +1130,7 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
 def demote_to_own_core(metadata_df, idx):
     """
     A composite made a single of its own core label (assign_mbf_composites(): a high or medium confidence composite the
-    decomposition does not support): composite False, one subunit, no flank; its label and direct label
+    decomposition does not support): composite False, one subunit, no flank or subflank; its label and direct label
     "core::flank" -> core (the label: its core label, label_core, else its label's part before "::"; the direct label:
     its part before "::"). In place, row idx (label).
     """
@@ -1062,6 +1141,8 @@ def demote_to_own_core(metadata_df, idx):
     metadata_df.loc[idx, MetadataCols.composite_col] = False
     metadata_df.loc[idx, MetadataCols.num_subunit_col] = 1
     metadata_df.loc[idx, LabelCols.label_flank_col] = None
+    if LabelCols.label_subflank_col in metadata_df.columns:
+        metadata_df.loc[idx, LabelCols.label_subflank_col] = None
     metadata_df.loc[idx, LabelCols.label_col] = core
     if LabelCols.direct_label_col in metadata_df.columns:
         direct = metadata_df.loc[idx, LabelCols.direct_label_col]
@@ -1159,17 +1240,20 @@ def annotate_family(metadata_df, tf_col, family_col):
 def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_cluster_name_dict, mc_ref_direct_monomer_all,
                         ic_scale=True):
     """
-    The composites of mc_allmodelcluster (its filtered allmodelclusters), each with its two reference subunits placed by
+    The composites of mc_allmodelcluster (its filtered allmodelclusters), each with its reference subunits placed by
     the modified Bellman-Ford (utils_composite.run_modified_bellman_ford_composite(), with the combine's Bellman
-    settings, CompositeArgs.bellman_*, but its similarity threshold CompositeArgs.subunit_sim_min_threshold): the best
-    pair of one reference motif of its core label and one of its flank
-    label (subunit_groups; the same motif may be both, e.g. FOX::FOX). Per subunit (0: core, 1: flank): name,
-    cluster, score (cosine to its window), orientation, start, end and motif string, as Bellman trims and places it
-    (subunit_trim_spans(): no other trimming), and its logo; the spacing between the two; the pair's MotifCompendium
-    similarity ({composite_reference}_similarity). Positions are columns of the composite motif (a subunit may
-    overhang either end). The columns of further subunits (CompositeArgs.max_submotifs_composite) are left empty.
+    settings, CompositeArgs.bellman_*, but its similarity threshold CompositeArgs.subunit_sim_min_threshold), exactly
+    as many as its labels: a di-composite the best pair of one reference motif of its core label and one of its flank
+    label, a tri-composite (a subflank label) the best set of one of each of its core, flank and subflank labels
+    (subunit_groups; the same motif may be in several, e.g. FOX::FOX). Per subunit (0: core, 1: flank, 2: subflank):
+    name, cluster, score (cosine to its window), orientation, start, end and motif string, as Bellman trims and places
+    it (subunit_trim_spans(): no other trimming), and its logo; the spacing between the core and the flank; the set's
+    MotifCompendium similarity ({composite_reference}_similarity); num_subunit, the number placed. Positions are
+    columns of the composite motif (a subunit may overhang either end). The columns of further subunits
+    (CompositeArgs.max_submotifs_composite) are left empty. A tri-composite without an aligned set of its three labels
+    falls back to its core and flank (a di-composite: subflank and its part of the label dropped; a warning).
 
-    The subunit candidates of a core or flank label are its monomers of the composite reference
+    The subunit candidates of a core, flank or subflank label are its monomers of the composite reference
     (mc_ref_direct_monomer), else, when it has none there (every motif of the label is longer than
     CompositeArgs.monomer_max_length, e.g. CBFB, CAMTA, FERD3L, NFKB), its monomers of mc_ref_direct_monomer_all: the
     same reference without the length filter. The references are passed as loaded (IC-scaled once) and untrimmed:
@@ -1177,13 +1261,26 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
     """
     # Identify composites
     mc_encode_composite = mc_allmodelcluster[(mc_allmodelcluster[MetadataCols.composite_col] == True)]
+    if LabelCols.label_subflank_col not in mc_encode_composite.columns():
+        mc_encode_composite.metadata[LabelCols.label_subflank_col] = None
+    has_subflank = lambda mc: mc[LabelCols.label_subflank_col].astype("string").fillna("").str.len().gt(0).to_numpy()
 
     # Drop: Errors, Filter flag names
-    mc_encode_composite = mc_encode_composite[~((mc_encode_composite[LabelCols.label_core_col].str.startswith(CompositeArgs.composite_error_prefix)) | (mc_encode_composite[LabelCols.label_flank_col].str.startswith(CompositeArgs.composite_error_prefix)))]
+    prefix = CompositeArgs.composite_error_prefix
+    subflank_error = mc_encode_composite[LabelCols.label_subflank_col].astype("string").str.startswith(prefix).fillna(False).astype(bool)
+    mc_encode_composite = mc_encode_composite[~((mc_encode_composite[LabelCols.label_core_col].str.startswith(prefix))
+                                                | (mc_encode_composite[LabelCols.label_flank_col].str.startswith(prefix))
+                                                | subflank_error)]
 
-    # Label: Family
+    # Label: Family (a subflank's: tri-composites only)
     annotate_family(mc_encode_composite.metadata, tf_col=LabelCols.label_core_col, family_col=LabelCols.label_core_readable_col)
     annotate_family(mc_encode_composite.metadata, tf_col=LabelCols.label_flank_col, family_col=LabelCols.label_flank_readable_col)
+    tri = has_subflank(mc_encode_composite)
+    mc_encode_composite.metadata[LabelCols.label_subflank_readable_col] = None
+    if tri.any():
+        subflank_df = mc_encode_composite.metadata.loc[tri, [LabelCols.label_subflank_col]].copy()
+        annotate_family(subflank_df, tf_col=LabelCols.label_subflank_col, family_col=LabelCols.label_subflank_readable_col)
+        mc_encode_composite.metadata.loc[tri, LabelCols.label_subflank_readable_col] = subflank_df[LabelCols.label_subflank_readable_col].to_numpy()
 
     composite_ref_col = CompositeArgs.composite_ref_col
     ref_names = mc_ref_direct_monomer_all[MetadataCols.name_col].astype(str).to_numpy()
@@ -1194,22 +1291,22 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
     idx_to_acgt = np.array(["A", "C", "G", "T"])
     n_sub = CompositeArgs.max_submotifs_composite
     fields = ["name", "cluster", "score", "alignment_rc", "alignment_h", "start", "end", VisualizeArgs.motif_string_col]
-    rows, logos = [], [[], []]
+    roles = ("Core", "Flank", "Subflank")
+    rows, logos, fallbacks = [], [[] for _ in range(n_sub)], []
     for motif_row, (_, row) in enumerate(mc_encode_composite.metadata.iterrows()):
         name_i = row[MetadataCols.name_col]
-        label_core_i, label_core_family_i = row[LabelCols.label_core_col], row[LabelCols.label_core_readable_col]
-        label_flank_i, label_flank_family_i = row[LabelCols.label_flank_col], row[LabelCols.label_flank_readable_col]
+        labels_i = [(row[LabelCols.label_core_col], row[LabelCols.label_core_readable_col]),
+                    (row[LabelCols.label_flank_col], row[LabelCols.label_flank_readable_col])]
+        if tri[motif_row]:
+            labels_i.append((row[LabelCols.label_subflank_col], row[LabelCols.label_subflank_readable_col]))
 
-        # Reference: Core, flank monomers
-        core_names = sorted(_subunit_reference_names(mc_ref_direct_monomer, mc_ref_direct_monomer_all, label_core_i, label_core_family_i))
-        if len(core_names) == 0:
-            raise ValueError(f"Core label '{label_core_i}' ({label_core_family_i}) not found in reference motifs.")
-        flank_names = sorted(_subunit_reference_names(mc_ref_direct_monomer, mc_ref_direct_monomer_all, label_flank_i, label_flank_family_i))
-        if len(flank_names) == 0:
-            raise ValueError(f"Flank label '{label_flank_i}' ({label_flank_family_i}) not found in reference motifs.")
-        names_i = core_names + flank_names
-        groups_i = np.array([0] * len(core_names) + [1] * len(flank_names))
-        stack_i = ref_motifs[[ref_row_by_name[name] for name in names_i]]  # (F, M, 4)
+        # Reference: the monomers of each label (core, flank[, subflank])
+        role_names = []
+        for role, (label_j, label_family_j) in zip(roles, labels_i):
+            names_j = sorted(_subunit_reference_names(mc_ref_direct_monomer, mc_ref_direct_monomer_all, label_j, label_family_j))
+            if len(names_j) == 0:
+                raise ValueError(f"{role} label '{label_j}' ({label_family_j}) not found in reference motifs.")
+            role_names.append(names_j)
 
         # Target: the composite motif without its all-zero columns (from column first_col), at least M long
         motif_i = mc_encode_composite.motifs[motif_row]
@@ -1218,25 +1315,37 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
         if target_i.shape[0] < M:
             target_i = np.pad(target_i, ((0, M - target_i.shape[0]), (0, 0)))
 
-        # Bellman: one core and one flank motif
-        (score_i, sim_score_i, aligned_i, idx_i, rc_i, h_i, _) = utils_composite.run_modified_bellman_ford_composite(
-            target_motif=target_i,
-            subunit_motif_stack=stack_i,
-            sim_threshold=CompositeArgs.subunit_sim_min_threshold,
-            overlap_penalty_fraction=CompositeArgs.bellman_overlap_penalty_fraction,
-            match_count_max=2,
-            match_count_penalty=CompositeArgs.bellman_match_count_penalty,
-            match_count_fraction=CompositeArgs.bellman_match_count_fraction,
-            subunit_motif_trim=trim,
-            label_unsigned=True,
-            allow_reverse_comp=True,
-            ic_scale=ic_scale,
-            target_similarity=CompositeArgs.bellman_target_similarity,
-            collapse=CompositeArgs.bellman_collapse,
-            subunit_groups=groups_i,
-        )
-        if len(idx_i) != 2 or groups_i[idx_i[0]] == groups_i[idx_i[1]]:
-            raise ValueError(f"Composite {name_i}: no pair of a core ('{label_core_i}') and a flank ('{label_flank_i}') "
+        # Bellman: exactly one motif of each label (a tri-composite without such a set: its core and flank)
+        fallback_i = False
+        while True:
+            n_roles = len(role_names)
+            names_i = [name for names_j in role_names for name in names_j]
+            groups_i = np.array([j for j, names_j in enumerate(role_names) for _ in names_j])
+            stack_i = ref_motifs[[ref_row_by_name[name] for name in names_i]]  # (F, M, 4)
+            (score_i, sim_score_i, aligned_i, idx_i, rc_i, h_i, _) = utils_composite.run_modified_bellman_ford_composite(
+                target_motif=target_i,
+                subunit_motif_stack=stack_i,
+                sim_threshold=CompositeArgs.subunit_sim_min_threshold,
+                overlap_penalty_fraction=CompositeArgs.bellman_overlap_penalty_fraction,
+                match_count_max=n_roles,
+                match_count_penalty=CompositeArgs.bellman_match_count_penalty,
+                match_count_fraction=CompositeArgs.bellman_match_count_fraction,
+                subunit_motif_trim=trim,
+                label_unsigned=True,
+                allow_reverse_comp=True,
+                ic_scale=ic_scale,
+                target_similarity=CompositeArgs.bellman_target_similarity,
+                collapse=CompositeArgs.bellman_collapse,
+                subunit_groups=groups_i,
+            )
+            if len(idx_i) == n_roles and sorted(groups_i[idx_i].tolist()) == list(range(n_roles)):
+                break
+            if n_roles == 3:
+                logging.warning(f"Composite {name_i}: no set of a core ('{labels_i[0][0]}'), a flank ('{labels_i[1][0]}') and a "
+                                f"subflank ('{labels_i[2][0]}') reference motif aligned: its core and flank (a di-composite)")
+                role_names, labels_i, fallback_i = role_names[:2], labels_i[:2], True
+                continue
+            raise ValueError(f"Composite {name_i}: no pair of a core ('{labels_i[0][0]}') and a flank ('{labels_i[1][0]}') "
                              f"reference motif aligned (matches: {[names_i[k] for k in idx_i]})")
         spans_i = utils_composite.subunit_trim_spans(stack_i, trim, ic_scale=ic_scale)  # (F, 2): Bellman's trimming
 
@@ -1244,11 +1353,14 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
         target_scored = np.abs(utils_motif.ic_scale(target_i) if ic_scale else target_i)
         target_scored = np.pad(target_scored, ((M - 1, M - 1), (0, 0)))
 
-        # Per subunit, by role: 0 core, 1 flank
+        # Per subunit, by role: 0 core, 1 flank, 2 subflank
         out = {MetadataCols.unique_id_col: row[MetadataCols.unique_id_col],
-               f"{composite_ref_col}_similarity": float(sim_score_i)}
+               f"{composite_ref_col}_similarity": float(sim_score_i),
+               MetadataCols.num_subunit_col: n_roles}
+        if fallback_i:  # Its core and flank: a di-composite (its label's first two parts)
+            fallbacks.append((motif_row, "::".join(str(row[LabelCols.label_col]).split("::")[:2])))
         intervals = []
-        for j in (0, 1):
+        for j in range(n_roles):
             k = int(np.flatnonzero(groups_i[idx_i] == j)[0])  # The match of this role
             f, rc, h = int(idx_i[k]), bool(rc_i[k]), int(h_i[k])
             s0, s1 = spans_i[f]
@@ -1271,11 +1383,12 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
             })
             intervals.append((start, end))
             logos[j].append(segment)
-        for j in range(2, n_sub):  # Further subunits: none
+        for j in range(n_roles, n_sub):  # Further subunits: none
             out.update({f"{composite_ref_col}_{field}{j}": None for field in fields})
+            logos[j].append(None)
 
-        # Spacing: the gap between the two (negative: they overlap)
-        (start0, end0), (start1, end1) = intervals
+        # Spacing: the gap between the core and the flank (negative: they overlap)
+        (start0, end0), (start1, end1) = intervals[:2]
         out[f"{composite_ref_col}_spacing"] = max(start1 - end0, start0 - end1)
         rows.append(out)
 
@@ -1296,18 +1409,32 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
     for col in subunit_df.columns:
         if col != MetadataCols.unique_id_col:
             mc_encode_composite.metadata[col] = subunit_df[col].to_numpy()
-    for j in (0, 1):
+    # Tri-composites placed as their core and flank: di-composites (no subflank; the label's first two parts)
+    for motif_row, label in fallbacks:
+        for col, value in ((LabelCols.label_subflank_col, None), (LabelCols.label_subflank_readable_col, None), (LabelCols.label_col, label)):
+            mc_encode_composite.metadata[col] = mc_encode_composite.metadata[col].astype(object)
+            mc_encode_composite.metadata.iloc[motif_row, mc_encode_composite.metadata.columns.get_loc(col)] = value
+    for j in range(n_sub):  # Each role's logo: of the composites with that subunit, none for the others
         image_name = f"{composite_ref_col}_logo{j}"
         if image_name in mc_encode_composite.images():
             mc_encode_composite.delete_images(image_name)
-        width = max(len(segment) for segment in logos[j])
-        stack = np.stack([np.pad(segment, ((0, width - len(segment)), (0, 0))) for segment in logos[j]])
-        mc_encode_composite.add_logos(stack, image_name, trim=0)
-    for j in range(2, n_sub):  # Further subunits: no logo (the composite HTML tables list them)
-        image_name = f"{composite_ref_col}_logo{j}"
-        if image_name in mc_encode_composite.images():
-            mc_encode_composite.delete_images(image_name)
-        mc_encode_composite.set_images(image_name=image_name, images=[None] * len(mc_encode_composite))
+        has_j = np.array([segment is not None for segment in logos[j]])
+        segments = [segment for segment in logos[j] if segment is not None]
+        stack = None
+        if segments:
+            width = max(len(segment) for segment in segments)
+            stack = np.stack([np.pad(segment, ((0, width - len(segment)), (0, 0))) for segment in segments])
+        if has_j.all():  # Every composite (the core, the flank)
+            mc_tri = mc_encode_composite
+            mc_tri.add_logos(stack, image_name, trim=0)
+            continue
+        images = [None] * len(mc_encode_composite)
+        if has_j.any():  # The tri-composites' subflank
+            mc_tri = mc_encode_composite[has_j.tolist()]
+            mc_tri.add_logos(stack, image_name, trim=0)
+            for position, image in zip(np.flatnonzero(has_j), mc_tri.get_images(image_name)):
+                images[position] = image
+        mc_encode_composite.set_images(image_name=image_name, images=images)
     return mc_encode_composite
 
 
@@ -1397,10 +1524,10 @@ def export_composites(mc_allmodelcluster, mc_encode_composite, composite_paths_n
     os.makedirs(os.path.dirname(composite_paths_ns.metadata_composite_model_path), exist_ok=True)
     mc_encode_composite_metadata_model.to_csv(composite_paths_ns.metadata_composite_model_path, sep="\t", index=False)
 
-    # Save summary table HTML: the two subunits (identify_composites(): Bellman's core and flank)
-    html_columns_allmodelcluster = [f"{composite_ref_col}_similarity", f"{composite_ref_col}_spacing"] + [
+    # Save summary table HTML: the subunits (identify_composites(): Bellman's core, flank and a tri-composite's subflank)
+    html_columns_allmodelcluster = [f"{composite_ref_col}_similarity", f"{composite_ref_col}_spacing", MetadataCols.num_subunit_col] + [
             col
-            for i in range(2)
+            for i in range(CompositeArgs.max_submotifs_composite)
             for col in [
                 f"{composite_ref_col}_name{i}",
                 f'{composite_ref_col}_cluster{i}',
@@ -2354,7 +2481,7 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     (VisualizeArgs.encodecluster_{cluster,name,flag}_col); every atlas level (by its allmodelcluster) and the motif
     indexes its name and filter flag (each level's allmodelcluster: export_allmodelcluster_constituents()). Every one of
     them, at every level, also gets its encodecluster's labels (encodecluster_label_values(): encodecluster_composite,
-    _label, _label_core, _label_flank, _simple_name), so a C6 composite's "core::flank" label reaches all its
+    _label, _label_core, _label_flank, _label_subflank, _simple_name), so a C6 composite's label reaches all its
     subclusters; each level's own label columns stay its own (columns about another level are named after it).
     C6's filter, on every atlas level and the atlas pipelines' motif indexes: a row whose allmodelcluster the combine kept
     but that is in no encodecluster (C6 left it out: no-synergy, composite-unannotated) is removed too (filter flag True,
@@ -2389,7 +2516,7 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     label_values_by_encodecluster_name = encodecluster_label_values(mc_encodecluster.metadata)
 
     def add_label_cols(target, encodecluster_names):
-        """Its encodecluster's labels (VisualizeArgs.encodecluster_{composite,label,label_core,label_flank,simple_name}_col;
+        """Its encodecluster's labels (VisualizeArgs.encodecluster_{composite,label,label_core,label_flank,label_subflank,simple_name}_col;
         missing: in no encodecluster), by the encodecluster's name (a Series, the rows' order)."""
         for col, values in label_values_by_encodecluster_name.items():
             target[col] = encodecluster_names.map(values).to_numpy(dtype=object)
@@ -2561,7 +2688,8 @@ def encodecluster_label_values(encodecluster_metadata):
     """
     The labels export_encodecluster_constituents() gives every level below its encodecluster (C6), by the
     encodecluster's name: {VisualizeArgs.encodecluster_*_col: Series (index: encodecluster name)} for composite (bool:
-    True, "True", 1), label ("core::flank" for a composite), core and flank labels and simple name. A label column the
+    True, "True", 1), label ("core::flank" for a composite, "core::flank::subflank" for a tri-composite), core, flank
+    and subflank labels and simple name. A label column the
     encodecluster level lacks gives no values (missing at every level).
     """
     names = encodecluster_metadata[MetadataCols.name_col].astype(str).to_numpy()
@@ -2570,6 +2698,7 @@ def encodecluster_label_values(encodecluster_metadata):
                             (VisualizeArgs.encodecluster_label_col, LabelCols.label_col),
                             (VisualizeArgs.encodecluster_label_core_col, LabelCols.label_core_col),
                             (VisualizeArgs.encodecluster_label_flank_col, LabelCols.label_flank_col),
+                            (VisualizeArgs.encodecluster_label_subflank_col, LabelCols.label_subflank_col),
                             (VisualizeArgs.encodecluster_simple_name_col, MetadataCols.simple_name_col)):
         if source_col not in encodecluster_metadata.columns:
             values[col] = pd.Series(dtype=object)
@@ -3362,6 +3491,7 @@ def run_encode_combine(args):
     mc_allmodelcluster[LabelCols.label_core_col] = None
     mc_allmodelcluster[LabelCols.direct_label_core_col] = None
     mc_allmodelcluster[LabelCols.label_flank_col] = None
+    mc_allmodelcluster[LabelCols.label_subflank_col] = None
     # mc_allmodelcluster[ref_readable_name_col] = None
 
     ## [General] Label contribclusters
@@ -3416,7 +3546,8 @@ def run_encode_combine(args):
     mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_col] = mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
     mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_readable_col] = mc_allmodelcluster.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
     mc_allmodelcluster.metadata.loc[mask_dimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_allmodelcluster.metadata.loc[mask_dimer_allmodelcluster_nondirect, ref_readable_name_cols[1]]
-    mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[1]] + "::" + mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[2]]
+    mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[1]]
+    mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, LabelCols.label_subflank_col] = mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[2]]
     # mc_allmodelcluster.metadata.loc[mask_dimer_allmodelcluster_nondirect, num_subunit_col] = 2  # Composite: Determined with clusters
     # mc_allmodelcluster.metadata.loc[mask_trimer_allmodelcluster_nondirect, num_subunit_col] = 3
     # mc_allmodelcluster.metadata[composite_col] = mc_allmodelcluster.metadata[num_subunit_col] > min_composite_subunit
@@ -3543,6 +3674,7 @@ def run_encode_combine(args):
         mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.direct_label_core_col] = None
         mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_core_col] = None
         mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_flank_col] = None
+        mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_subflank_col] = None
         mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
 
     # Remove flagged clusters
@@ -3662,6 +3794,12 @@ def run_encode_combine(args):
     # Count occurrence: Composite TF family
     mc_modelcluster_combined[LabelCols.label_flank_col_set] = mc_modelcluster_combined[LabelCols.label_flank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
     mc_modelcluster_explode_flank = mc_modelcluster_combined.metadata.explode(LabelCols.label_flank_col_set)
+    # Count occurrence: Subflank TF family (tri-composites; the modelclusters have none: no column, no counts)
+    if LabelCols.label_subflank_col in mc_modelcluster_combined.columns():
+        mc_modelcluster_combined[LabelCols.label_subflank_col_set] = mc_modelcluster_combined[LabelCols.label_subflank_col].apply(lambda x: sorted(set(re.split(r",|-", x))) if pd.notna(x) else x)
+        mc_modelcluster_explode_subflank = mc_modelcluster_combined.metadata.explode(LabelCols.label_subflank_col_set)
+    else:
+        mc_modelcluster_explode_subflank = None
 
     ## Count occurrences: Create pivot table
     # Core: Direct: Monomer
@@ -3711,6 +3849,21 @@ def run_encode_combine(args):
     )
     mc_modelcluster_flank_pivot = mc_modelcluster_flank_pivot.div(
         mc_modelcluster_flank_pivot.sum(axis=1), axis=0)
+
+    # Tri-composite: subflank (none: an empty table)
+    if mc_modelcluster_explode_subflank is not None and mc_modelcluster_explode_subflank[LabelCols.label_subflank_col_set].notna().any():
+        mc_modelcluster_subflank_pivot = pd.pivot_table(
+            mc_modelcluster_explode_subflank,
+            index=allmodelcluster_cluster_col,
+            columns=LabelCols.label_subflank_col_set,
+            values=MetadataCols.total_contrib_score_col,
+            aggfunc='sum',
+            fill_value=0
+        )
+        mc_modelcluster_subflank_pivot = mc_modelcluster_subflank_pivot.div(
+            mc_modelcluster_subflank_pivot.sum(axis=1), axis=0)
+    else:
+        mc_modelcluster_subflank_pivot = pd.DataFrame()
 
     def is_valid(x):
         """Pandas-safe validity check"""
@@ -3859,18 +4012,46 @@ def run_encode_combine(args):
         return label_flank
 
 
-    def compose_label(row, label_core, flank_fn):
-        """Flank and combined label of a core: {core}::{flank} for a composite whose flank resolves, else {core}."""
+    def assign_label_subflank(row):
+        """A tri-composite's subflank TF, as assign_label_flank() its flank: its constituents' one subflank, else their
+        major subflank TF families."""
+        label_subflank = None
+        source_cluster = row[ClusterArgs.source_cluster_col]
+        label_subflank_constituents = row.get(LabelCols.label_subflank_constit_all_col)
+        if is_valid(label_subflank_constituents) and ("," not in str(label_subflank_constituents)):
+            label_subflank = str(label_subflank_constituents).strip()
+        if pd.isna(label_subflank) and (source_cluster in mc_modelcluster_subflank_pivot.index):
+            subflank_family_frac = mc_modelcluster_subflank_pivot.loc[source_cluster]
+            if subflank_family_frac.sum() > 0:
+                for major_family_frac in np.arange(VisualizeArgs.max_major_family_frac, VisualizeArgs.major_family_increment, VisualizeArgs.major_family_increment):
+                    major_family_mask = subflank_family_frac >= major_family_frac
+                    if major_family_mask.any():
+                        label_subflank = "-".join(
+                            subflank_family_frac[major_family_mask]
+                            .sort_values(ascending=False)
+                            .index[:VisualizeArgs.max_major_family_count]
+                        )
+                        break
+        return label_subflank
+
+
+    def compose_label(row, label_core, flank_fn, subflank_fn):
+        """Flank, subflank and combined label of a core: {core}::{flank} for a composite whose flank resolves,
+        {core}::{flank}::{subflank} for a tri-composite whose subflank resolves too, else {core}."""
         if not is_valid(label_core):
-            return None, None
+            return None, None, None
         mask_composite = bool(row[MetadataCols.composite_col])
         mask_has_composite = is_valid(row[LabelCols.label_flank_col]) or is_valid(row[LabelCols.label_flank_constit_all_col])  # Centroid or constituent flank
         if mask_composite and mask_has_composite:
             label_flank = flank_fn(row)
             if is_valid(label_flank):
-                return label_flank, str(label_core) + "::" + str(label_flank)
-            return label_flank, str(label_core)  # Flank unresolved: Core only
-        return None, str(label_core)
+                mask_has_subflank = is_valid(row.get(LabelCols.label_subflank_col)) or is_valid(row.get(LabelCols.label_subflank_constit_all_col))
+                label_subflank = subflank_fn(row) if mask_has_subflank else None
+                if is_valid(label_subflank):
+                    return label_flank, label_subflank, str(label_core) + "::" + str(label_flank) + "::" + str(label_subflank)
+                return label_flank, None, str(label_core) + "::" + str(label_flank)
+            return label_flank, None, str(label_core)  # Flank unresolved: Core only
+        return None, None, str(label_core)
 
 
     def centroid_flank(row):
@@ -3878,18 +4059,24 @@ def run_encode_combine(args):
         return row[LabelCols.label_flank_col] if is_valid(row[LabelCols.label_flank_col]) else assign_label_flank(row)
 
 
+    def centroid_subflank(row):
+        """Subflank of an annotated centroid: its own, else its constituents'."""
+        return row[LabelCols.label_subflank_col] if is_valid(row.get(LabelCols.label_subflank_col)) else assign_label_subflank(row)
+
+
     def assign_labels(row):
         """Direct label (Rule 1) and label (Rules 1-4) of a row, by column: one pass, so every rule reads the row as annotated."""
         label_core = None
         label_core_readable = None
         label_flank = None
+        label_subflank = None
         label_combined = None
 
         ## Rule 1: Direct readable name
         direct_type = row[DirectTypeArgs.direct_type_col]
         if is_valid(direct_type) and any(dt in str(direct_type) for dt in DirectTypeArgs.direct_types[:4]):
             label_core, label_core_readable = assign_direct_label_core(row)
-            label_flank, label_combined = compose_label(row, label_core, assign_label_flank)
+            label_flank, label_subflank, label_combined = compose_label(row, label_core, assign_label_flank, assign_label_subflank)
         direct_labels = {
             LabelCols.direct_label_core_col: label_core,
             LabelCols.direct_label_core_readable_col: label_core_readable,
@@ -3905,7 +4092,7 @@ def run_encode_combine(args):
         ):
             label_core = str(row[LabelCols.label_core_col])
             label_core_readable = str(row[LabelCols.label_core_readable_col])
-            label_flank, label_combined = compose_label(row, label_core, centroid_flank)
+            label_flank, label_subflank, label_combined = compose_label(row, label_core, centroid_flank, centroid_subflank)
 
         ## Rule 3: Indirect, with annotated constituents: Use constituent's annotations
         if (
@@ -3914,13 +4101,14 @@ def run_encode_combine(args):
             and is_valid(row[LabelCols.label_core_constit_all_col])
         ):
             label_core, label_core_readable = assign_label_core(row)
-            label_flank, label_combined = compose_label(row, label_core, assign_label_flank)
+            label_flank, label_subflank, label_combined = compose_label(row, label_core, assign_label_flank, assign_label_subflank)
 
         ## Rule 4: Unknown
         if pd.isna(label_combined):
             label_core = None
             label_core_readable = None
             label_flank = None
+            label_subflank = None
             label_combined = MetadataCols.name_unknown
 
         return {
@@ -3928,13 +4116,15 @@ def run_encode_combine(args):
             LabelCols.label_core_col: label_core,
             LabelCols.label_core_readable_col: label_core_readable,
             LabelCols.label_flank_col: label_flank,
+            LabelCols.label_subflank_col: label_subflank,
             LabelCols.label_col: label_combined,
         }
 
     # Add human-readable labels: Direct (Rule 1) and label (Rules 1-4), in one pass over the same rows
     label_cols = [
         LabelCols.direct_label_core_col, LabelCols.direct_label_core_readable_col, LabelCols.direct_label_col,
-        LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_col,
+        LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_subflank_col,
+        LabelCols.label_col,
     ]
     mc_allmodelcluster_filtered.metadata[label_cols] = pd.DataFrame(
         mc_allmodelcluster_filtered.metadata.apply(assign_labels, axis=1).tolist(),
@@ -3996,7 +4186,8 @@ def run_encode_combine(args):
 
         mc_allmodelcluster_filtered.metadata.loc[mask_qc, MetadataCols.composite_col] = mc_allmodelcluster_filtered.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0'].str.contains("::")
         mask_qc_composite = (mask_qc) & (mc_allmodelcluster_filtered[MetadataCols.composite_col])
-        mc_allmodelcluster_filtered.metadata.loc[mask_qc_composite, MetadataCols.num_subunit_col] = 2
+        mc_allmodelcluster_filtered.metadata.loc[mask_qc_composite, MetadataCols.num_subunit_col] = (
+            mc_allmodelcluster_filtered.metadata.loc[mask_qc_composite, f'{MetadataCols.qc_col}_name0'].str.count("::") + 1)
 
         mc_allmodelcluster_filtered.metadata.loc[mask_qc, MetadataCols.checked_col] = True
 
@@ -4046,6 +4237,10 @@ def run_encode_combine(args):
         masK_composite = mc_allmodelcluster_metadata_edited[MetadataCols.composite_col] & mask_filtered
         mc_allmodelcluster_metadata_edited[LabelCols.label_flank_col] = None
         mc_allmodelcluster_metadata_edited.loc[masK_composite, LabelCols.label_flank_col] = mc_allmodelcluster_metadata_edited.loc[masK_composite, LabelCols.label_col].str.split("::").str[1]
+        # A tri-composite (core::flank::subflank): its subflank
+        mc_allmodelcluster_metadata_edited[LabelCols.label_subflank_col] = None
+        masK_tri = masK_composite & (mc_allmodelcluster_metadata_edited[MetadataCols.num_subunit_col] > 2)
+        mc_allmodelcluster_metadata_edited.loc[masK_tri, LabelCols.label_subflank_col] = mc_allmodelcluster_metadata_edited.loc[masK_tri, LabelCols.label_col].str.split("::").str[2]
 
         # Removed: Filter type, Core (Direct), Core, Flank, Label confidence
         mask_removed = mc_allmodelcluster_metadata_edited[FilterArgs.filter_flag_col]
@@ -4053,6 +4248,7 @@ def run_encode_combine(args):
         mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.direct_label_core_col] = None
         mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_core_col] = None
         mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_flank_col] = None
+        mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_subflank_col] = None
         mc_allmodelcluster_metadata_edited.loc[mask_removed, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
 
         # The readable label follows ``label``, the canonical field for all QC updates (as in the run, above)
@@ -4096,7 +4292,8 @@ def run_encode_combine(args):
         run_metadata = run_metadata.set_index(run_ids.to_numpy())
         run_metadata = assign_rows(run_metadata, edited_matched[[
             LabelCols.label_col, LabelCols.label_readable_col, FilterArgs.filter_flag_col, FilterArgs.filter_flag_type_col,
-            LabelCols.label_core_col, LabelCols.label_flank_col, MetadataCols.composite_col, MetadataCols.num_subunit_col]])
+            LabelCols.label_core_col, LabelCols.label_flank_col, LabelCols.label_subflank_col, MetadataCols.composite_col,
+            MetadataCols.num_subunit_col]])
         edited_matched_removed = edited_matched[edited_matched[FilterArgs.filter_flag_col].to_numpy(dtype=bool)]
         if len(edited_matched_removed):
             run_metadata = assign_rows(run_metadata, edited_matched_removed[[LabelCols.direct_label_core_col, LabelCols.label_conf_col]])
@@ -4191,6 +4388,12 @@ def run_encode_combine(args):
         mc_allmodelcluster_filtered[LabelCols.label_col].str.split("::").str[1],
         None
     )
+    # A tri-composite's subflank: the label's third part
+    mc_allmodelcluster_filtered[LabelCols.label_subflank_col] = np.where(
+        mc_allmodelcluster_filtered[LabelCols.label_col].str.count("::").fillna(0) >= 2,
+        mc_allmodelcluster_filtered[LabelCols.label_col].str.split("::").str[2],
+        None
+    )
 
     for i, row in mc_allmodelcluster_filtered.metadata.iterrows():
         # MotifCompendium: Subset
@@ -4198,8 +4401,9 @@ def run_encode_combine(args):
         label_core_i = re.split(r'[-/]', row[LabelCols.label_core_col]) if pd.notna(row[LabelCols.label_core_col]) else []
         direct_label_core_i = re.split(r'[-/]', row[LabelCols.direct_label_core_col]) if pd.notna(row[LabelCols.direct_label_core_col]) else []
         label_flank_i = re.split(r'[-/]', row[LabelCols.label_flank_col]) if pd.notna(row[LabelCols.label_flank_col]) else []
+        label_subflank_i = re.split(r'[-/]', row[LabelCols.label_subflank_col]) if pd.notna(row[LabelCols.label_subflank_col]) else []
         composite_i = row[MetadataCols.composite_col]
-        max_submotifs_i = 2 if composite_i else 1
+        max_submotifs_i = (3 if label_subflank_i else 2) if composite_i else 1  # A tri-composite: 3
         direct_type_i = row[DirectTypeArgs.direct_type_col]
 
         ## [General] Reference annotations
@@ -4215,8 +4419,8 @@ def run_encode_combine(args):
                 (mc_ref_qc[ReferenceMatchCols.ref_family_col].isin(label_core_i))
             ]
         mc_ref_composite_i = mc_ref_qc[
-            (mc_ref_qc[ReferenceMatchCols.ref_tf_col].isin(label_flank_i)) |
-            (mc_ref_qc[ReferenceMatchCols.ref_family_col].isin(label_flank_i))
+            (mc_ref_qc[ReferenceMatchCols.ref_tf_col].isin(label_flank_i + label_subflank_i)) |
+            (mc_ref_qc[ReferenceMatchCols.ref_family_col].isin(label_flank_i + label_subflank_i))
         ]
 
         # Annotate with name references
@@ -4457,14 +4661,16 @@ def run_encode_combine(args):
     filtered_rows = np.flatnonzero(filtered_mask)
     # By mask: none filtered gives an empty compendium (v1's MotifCompendium refuses an empty list of positions)
     mc_allmodelcluster_filtered = mc_allmodelcluster[filtered_mask.tolist()]
-    assign_mbf_composites(mc_allmodelcluster_filtered, mc_ref_composite, ic_scale=args.ic, verbose=args.verbose)
+    assign_mbf_composites(mc_allmodelcluster_filtered, mc_ref_composite, ic_scale=args.ic, verbose=args.verbose,
+                          processes=args.max_cpus)
     write_back_rows(
         mc_allmodelcluster, mc_allmodelcluster_filtered, filtered_rows,
         columns=[
             CompositeArgs.bellman_score_col, CompositeArgs.bellman_sim_col, CompositeArgs.bellman_orient_col,
             CompositeArgs.bellman_align_col, CompositeArgs.bellman_name_col, CompositeArgs.bellman_label_col,
             MetadataCols.composite_col, MetadataCols.num_subunit_col,
-            LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_col,
+            LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_subflank_col,
+            LabelCols.label_col,
         ] + ([LabelCols.direct_label_col] if LabelCols.direct_label_col in mc_allmodelcluster_filtered.columns() else []),  # demote_to_own_core()
         image_names=[CompositeArgs.bellman_logo_col],
     )
@@ -4601,6 +4807,10 @@ def run_encode_combine(args):
         "label_flank_col_set": LabelCols.label_flank_col_set,
         "label_flank_constit_1_col": LabelCols.label_flank_constit_1_col,
         "label_flank_constit_all_col": LabelCols.label_flank_constit_all_col,
+        "label_subflank_col": LabelCols.label_subflank_col,
+        "label_subflank_col_set": LabelCols.label_subflank_col_set,
+        "label_subflank_constit_1_col": LabelCols.label_subflank_constit_1_col,
+        "label_subflank_constit_all_col": LabelCols.label_subflank_constit_all_col,
         "label_conf_col": LabelCols.label_conf_col,
         "label_confs": LabelCols.label_confs,
         "best_label_ref_col": LabelCols.best_label_ref_col,

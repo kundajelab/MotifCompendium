@@ -1,6 +1,7 @@
 """
 ISM cooperativity helpers for pipeline_encode_composite_ism.py: fold wrappers, summaries across sequences and folds,
-HDF5 I/O and the spacing-experiment calculations and plots.
+HDF5 I/O and the spacing-experiment calculations and plots (and the tri-composites' effect plot,
+plot_effect_boxplot_tri).
 
 Based on HDMA (https://github.com/GreenleafLab/HDMA/), code/03-chrombpnet/tangermeme_utils, with minor modifications
 (BPNet/ZeroControlWrapper, mean-reduced HDF5 I/O, negative spacings and auto-scaled profile plots, from the local
@@ -766,6 +767,37 @@ def plot_effect_boxplot(df_pred_effect, best_orientation, best_spacing, fig_path
 
 	with replacing(fig_path) as tmp_path:
 		p.save(filename = tmp_path, width=6, height=4, units='in', dpi=300, verbose=False);
+
+
+
+def plot_effect_boxplot_tri(df_pred_effect, title, fig_path):
+	"""
+	The tri test of a tri-composite, as plot_effect_boxplot for a pair: per background, the effects of the three
+	subunits together (ABC), of each pair plus the remaining single (the expectation of each split: "AB + C", "AC + B",
+	"BC + A"), of each pair and of each single, at the discovered arrangement.
+	"""
+
+	df_pred_effect_long = df_pred_effect.melt(id_vars = "example")
+	categories = ['ABC', 'AB + C', 'AC + B', 'BC + A', 'AB', 'AC', 'BC', 'A', 'B', 'C']
+	df_pred_effect_long["variable"] = pd.Categorical(values = df_pred_effect_long["variable"], categories = categories, ordered = True)
+	colors = dict(zip(categories, ['red', '#741fb5', '#741fb5', '#741fb5', '#e377c2', '#e377c2', '#e377c2', 'blue', '#4e54ed', '#17becf']))
+
+	p = (
+		ggplot(df_pred_effect_long, aes(x = "variable", y = "value"))
+		+ geom_boxplot(aes(fill = "variable"))
+		+ ggtitle(title)
+		+ ylab("Predicted marginal effect (ln counts)")
+		+ xlab("Motifs")
+		+ scale_fill_manual(values = colors)
+		+ geom_hline(yintercept=0, linetype="dashed", color = "black")
+		+ theme(axis_text_x=element_text(angle = 45),
+				panel_background=element_rect(fill="white"),
+				panel_border=element_rect(color = "black", size = 0.5),
+				figure_size=(7, 4))
+		)
+
+	with replacing(fig_path) as tmp_path:
+		p.save(filename = tmp_path, width=7, height=4, units='in', dpi=300, verbose=False);
 
 
 
