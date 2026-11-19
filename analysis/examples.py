@@ -475,16 +475,32 @@ def panel_encode(motifs: list, refs: list, xmax: float, path_stem: str) -> None:
     write_table(rows, path_stem)
 
 
-def subunit_overlap(subunits: list) -> tuple | None:
-    """[start, end) on the composite of the positions every subunit's logo covers; None if they do not overlap."""
-    lo = max(u["display_start"] for u in subunits)
-    hi = min(u["display_start"] + len(u["display"]) for u in subunits)
-    return (lo, hi) if hi > lo else None
+def subunit_overlaps(subunits: list) -> list:
+    """[start, end) intervals on the composite of the positions two or more subunits' logos cover (two subunits:
+    their overlap, if any; three: any two of them), left to right."""
+    covered = {}
+    for u in subunits:
+        for x in range(u["display_start"], u["display_start"] + len(u["display"])):
+            covered[x] = covered.get(x, 0) + 1
+    shared = sorted(x for x, n in covered.items() if n >= 2)
+    intervals = []
+    for x in shared:
+        if intervals and intervals[-1][1] == x:
+            intervals[-1][1] = x + 1
+        else:
+            intervals.append([x, x + 1])
+    return [tuple(i) for i in intervals]
+
+
+def overlaps_text(intervals: list) -> str | None:
+    """The overlaps, inclusive: "a-b" (several: ";"-separated); None if none."""
+    return ";".join(f"{a}-{b - 1}" for a, b in intervals) or None
 
 
 def panel_composites(composites: list, xmax: float, path_stem: str) -> None:
-    """Per composite: its row (name, logo, instances columns), then its two subunits' (TF, source, role: core,
-    flank; logo aligned to the composite's); a grey box over the three rows where the subunits overlap; the x axes
+    """Per composite: its row (name, logo, instances columns), then its two or three subunits' (TF, source, role:
+    core, flank, subflank; logo aligned to the composite's); grey boxes over its rows where two or more subunits
+    overlap; the x axes
     under the last subrow. Logos: MotifCompendium's, on the composite's positions: each subunit trimmed at TRIM / L
     (L its stored length), the window the composite's TRIM / L span widened to its subunits (as plot_motif_stack's
     trim of a stack)."""
@@ -501,14 +517,15 @@ def panel_composites(composites: list, xmax: float, path_stem: str) -> None:
         s, e = span(m["motif"], TRIM / m["L"])
         xmin = min([s] + [u["display_start"] for u in subunits])
         xmax_logo = max([e] + [u["display_start"] + len(u["display"]) for u in subunits]) - 1
-        overlap = subunit_overlap(subunits)
-        if overlap:  # behind the logos, over the composite's and its subunits' rows
+        overlaps = subunit_overlaps(subunits)
+        if overlaps:  # behind the logos, over the composite's and its subunits' rows
             ax_box = fig.add_subplot(grid[r:r + 1 + len(subunits), 1])
             ax_box.set_zorder(-1)
             ax_box.set_xlim(xmin - 0.5, xmax_logo + 0.5)
             ax_box.set_ylim(0, 1)
-            ax_box.add_patch(mpl.patches.Rectangle((overlap[0] - 0.5, 0), overlap[1] - overlap[0], 1,
-                                                   facecolor=OVERLAP, edgecolor="none"))
+            for lo, hi in overlaps:
+                ax_box.add_patch(mpl.patches.Rectangle((lo - 0.5, 0), hi - lo, 1, facecolor=OVERLAP,
+                                                       edgecolor="none"))
             ax_box.set_axis_off()
         text_cell(fig.add_subplot(grid[r, 0]), m["readable"], m["name"])
         draw_logo(fig.add_subplot(grid[r, 1]), m["motif"], 0, xmin, xmax_logo)
@@ -517,7 +534,7 @@ def panel_composites(composites: list, xmax: float, path_stem: str) -> None:
             draw_logo(fig.add_subplot(grid[r + j, 1]), u["display"], u["display_start"], xmin, xmax_logo)
         stats_cells(fig, grid, r, columns, m, xmax, False)
         rows.append({**common_columns(m), "motif_length": len(m["motif"]),
-                     "overlap": f"{overlap[0]}-{overlap[1] - 1}" if overlap else None,
+                     "overlap": overlaps_text(overlaps),
                      **{f"subunit{j}_{key}": u[key] for j, u in enumerate(subunits, 1)
                         for key in ("role", "name", "orientation", "start", "end", "score")}})
         r += 1 + len(subunits) + 1
@@ -575,7 +592,8 @@ def panel_znfs(znfs: list, xmax: float, path_stem: str) -> None:
 
 
 #### SELECTION ----------------------------------------------------------------------------------------------------
-COMPOSITE_REF = "composite_reference"  # The pipeline's core and flank subunits (pipeline_encode: identify_composites)
+COMPOSITE_REF = "composite_reference"  # The pipeline's subunits (pipeline_encode: identify_composites): 0, 1, 2
+COMPOSITE_ROLES = ("core", "flank", "subflank")
 
 
 def has_composite_reference(encode: pd.DataFrame) -> pd.Series:
@@ -584,7 +602,8 @@ def has_composite_reference(encode: pd.DataFrame) -> pd.Series:
 
 
 def select_composites(encode: pd.DataFrame, n: int) -> pd.DataFrame:
-    """The top n composites ("::" in the name) by hits with their core and flank reference subunits."""
+    """The top n composites ("::" in the name) by hits with their core and flank reference subunits (and the
+    subflank's, a tri-composite's)."""
     composite = encode["simple_name"].astype(str).str.contains("::", regex=False)
     paired = has_composite_reference(encode)
     ranked = encode[composite].sort_values("n_hits_total", ascending=False)
@@ -597,14 +616,19 @@ def select_composites(encode: pd.DataFrame, n: int) -> pd.DataFrame:
 
 
 def composite_subunits(row: pd.Series, stored: np.ndarray, ref: pd.DataFrame, ref_path: str, tfs: dict) -> list:
-    """The composite's two subunits as the ENCODE pipeline places them for its ISM (identify_composites(): the best
-    pair, by the modified Bellman-Ford, of a reference motif of its core label and one of its flank label): per role
-    (0: core, 1: flank), composite_reference_name, _alignment_rc, _start, _end (the stored motif's columns) and
-    _score. Each subunit: the reference motif IC-scaled, its span as Bellman trims it (subunit_trim_spans()), reverse
+    """The composite's subunits as the ENCODE pipeline places them for its ISM (identify_composites(): the best set,
+    by the modified Bellman-Ford, of a reference motif of each of its core, flank and, a tri-composite's, subflank
+    labels): per role (0: core, 1: flank, 2: subflank; those with a composite_reference_name), its
+    composite_reference_name, _alignment_rc, _start, _end (the stored motif's columns) and _score. Each subunit: the reference motif IC-scaled, its span as Bellman trims it (subunit_trim_spans()), reverse
     complemented when matched so, at its start on the motif without its zero flanks; drawn ("display") trimmed at
     TRIM / M (M the reference's length) within that span, at the position that keeps the placement."""
     first_col = int(np.flatnonzero(np.abs(stored).sum(axis=1) > 0)[0])
-    names = [row[f"{COMPOSITE_REF}_name{j}"] for j in (0, 1)]
+    names = []
+    for j in range(len(COMPOSITE_ROLES)):  # core, flank, and a tri-composite's subflank
+        name = row.get(f"{COMPOSITE_REF}_name{j}")
+        if not isinstance(name, str) or not name:
+            break
+        names.append(name)
     positions = [int(np.flatnonzero(ref["name"].to_numpy() == name)[0]) for name in names]
     stack = utils_motif.ic_scale(read_motifs(ref_path, positions))  # as the pipeline loads its references
     spans = utils_composite.subunit_trim_spans(stack, True, ic_scale=True)  # Bellman's trimming
@@ -617,7 +641,7 @@ def composite_subunits(row: pd.Series, stored: np.ndarray, ref: pd.DataFrame, re
             full, (s0, s1) = full[::-1, ::-1], (M - s1, M - s0)
         a2, b2 = span(full, TRIM / M)
         a2, b2 = max(a2, s0), min(b2, s1)
-        subunits.append({"name": name, "label": ref_label(name, tfs), "role": ("core", "flank")[j],
+        subunits.append({"name": name, "label": ref_label(name, tfs), "role": COMPOSITE_ROLES[j],
                          "orientation": "rev" if rc else "for", "start": start, "end": start + (s1 - s0),
                          "score": float(row[f"{COMPOSITE_REF}_score{j}"]), "motif": full[s0:s1],
                          "display": full[a2:b2], "display_start": start + a2 - s0})
@@ -627,15 +651,15 @@ def composite_subunits(row: pd.Series, stored: np.ndarray, ref: pd.DataFrame, re
 def composite_items(rows: pd.DataFrame, encode_path: str, ref: pd.DataFrame, ref_path: str, hists: dict,
                     tfs: dict) -> list:
     """panel_composites()'s composites: per row (of the final compendium's metadata, its index the motif's row),
-    its record and its core and flank subunits."""
+    its record and its subunits (core, flank; a tri-composite's subflank)."""
     items = []
     for (_, row), motif in zip(rows.iterrows(), read_motifs(encode_path, rows.index.to_numpy())):
         record = motif_record(row, motif, hists)
         items.append({"record": record, "subunits": composite_subunits(row, motif, ref, ref_path, tfs)})
-        overlap = subunit_overlap(items[-1]["subunits"])
+        overlaps = overlaps_text(subunit_overlaps(items[-1]["subunits"]))
         logging.info(f"{row['name']}: " + ", ".join(f"{u['role']} {u['name']} {u['orientation']} at {u['start']}"
                                                    for u in items[-1]["subunits"])
-                     + f"; overlap: {f'{overlap[0]}-{overlap[1] - 1}' if overlap else 'none'}")
+                     + f"; overlap: {overlaps or 'none'}")
     return items
 
 

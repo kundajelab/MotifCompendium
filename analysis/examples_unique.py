@@ -10,8 +10,8 @@ A motif is unique when no database motif matches it with a similarity above --th
 five <= the threshold.
 
 Of the unique motifs:
-  composites  those with a core and a flank reference subunit (composite_reference_*, as the ENCODE pipeline places
-              them for its ISM), drawn as examples.py's encode-composites
+  composites  those with a core and a flank reference subunit (a tri-composite: and a subflank; composite_reference_*,
+              as the ENCODE pipeline places them for its ISM), drawn as examples.py's encode-composites
   ZNFs        those whose readable label (label_readable; a part of it: split at "::" and "-") is a ZNF's as the
               ENCODE BPNet pipeline classifies its TFs at its start (pipeline_bpnet: its family, TFClass family and
               HumanTF DBD, --tf-class, --human-tf; a ZNF: TFClass family name with "zinc" or "ZF", DBD with "C2H2",
@@ -129,6 +129,8 @@ def classes(encode: pd.DataFrame, znf: set) -> pd.DataFrame:
         "composite": examples.has_composite_reference(encode).to_numpy(),
         "composite_core": encode[f"{examples.COMPOSITE_REF}_name0"].to_numpy(),
         "composite_flank": encode[f"{examples.COMPOSITE_REF}_name1"].to_numpy(),
+        "composite_subflank": (encode[f"{examples.COMPOSITE_REF}_name2"] if f"{examples.COMPOSITE_REF}_name2" in encode
+                               else pd.Series(None, index=encode.index)).to_numpy(),
         "znf_label_parts": [",".join(p for p in label_parts(label) if p in znf) for label in encode["label_readable"]],
         "direct_type": np.where(direct.isin(EMPTY), "", direct).astype(str),
         "znf_b1h": np.where(b1h.isin(EMPTY), "", b1h).astype(str),
@@ -157,7 +159,8 @@ def paged(draw, items: list, stem: str) -> list:
 
 #### REPORT -------------------------------------------------------------------------------------------------------
 REPORT_COLUMNS = ["name", "label_readable", "n_hits_total", "assay", "atlas", "head"]
-TABLE_COLUMNS = ["best_database", "best_name", "best_score", "composite", "composite_core", "composite_flank", "znf",
+TABLE_COLUMNS = ["best_database", "best_name", "best_score", "composite", "composite_core", "composite_flank",
+                 "composite_subflank", "znf",
                  "znf_label_parts", "direct_type", "znf_b1h", "panel"]
 
 
