@@ -1,17 +1,17 @@
 #!/usr/bin/env python
 # coding: utf-8
 """
-ENCODE MotifCompendium: index and annotate the FiNeMo hits with the final crossclusters.
+ENCODE MotifCompendium: index and annotate the FiNeMo hits with the final allmodelclusters.
 
 Runs after the ENCODE compendium is final: pipeline_encode.py, then (with the composites merged)
 pipeline_encode_composite.py. From their outputs (--output-dir: the ENCODE stage's directory) and the
 atlas pipelines' per-head motif compendia (their FiNeMo and peaks paths, per experiment and head):
 
-  1. Index each experiment's FiNeMo hits with the crosscluster of its motif (bgzip + tabix BEDs,
+  1. Index each experiment's FiNeMo hits with the allmodelcluster of its motif (bgzip + tabix BEDs,
      both heads collapsed): <output-dir>/export/hits_indexed
   2. Annotate each hit: peak type, nearest gene and TSS, GC/N content, distance to the peak summit
      (ArchR-style, from GENCODE and hg38): <output-dir>/export/hits_annotated
-  3. Summarize the hits per crosscluster (counts per peak type, distances to the TSS and the peak
+  3. Summarize the hits per allmodelcluster (counts per peak type, distances to the TSS and the peak
      summit, figures) into the filtered and removed ENCODE compendia: .mc, HTML and metadata TSV.
 
 Moved from pipeline_encode.py.
@@ -61,7 +61,7 @@ else:
 #### ARGUMENTS ---------------------------------------------------------------
 def setup_parser():
     parser = argparse.ArgumentParser(
-        description="ENCODE MotifCompendium: index and annotate the FiNeMo hits with the final crossclusters.",
+        description="ENCODE MotifCompendium: index and annotate the FiNeMo hits with the final allmodelclusters.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
 
@@ -74,9 +74,9 @@ def setup_parser():
                         help="Output root of the Chromatin atlas pipeline (pipeline/chrombpnet/pipeline_chrombpnet.py).")
     parser.add_argument("--procapatlas-dir", type=str, required=True,
                         help="Output root of the ProCap atlas pipeline (pipeline/procapnet/pipeline_procapnet.py).")
-    parser.add_argument("--level", type=str, default="encodecluster", choices=["encodecluster", "crosscluster"],
-                        help="The clusters the hits are indexed and summarized by: the encodecluster level (C5, "
-                             "pipeline_encode_composite.py; outputs in --composite-dir) or the crossclusters (C4; in "
+    parser.add_argument("--level", type=str, default="encodecluster", choices=["encodecluster", "allmodelcluster"],
+                        help="The clusters the hits are indexed and summarized by: the encodecluster level (C6, "
+                             "pipeline_encode_composite.py; outputs in --composite-dir) or the allmodelclusters (C5; in "
                              "--output-dir).")
     parser.add_argument("--composite-dir", type=str, default=None,
                         help="Directory of the encodecluster level (pipeline_encode_composite.py --composite-dir; "
@@ -118,10 +118,10 @@ def set_default_configs():
 
 
 #### HITS INDEXING: WORKERS ---------------------------------------------------
-# Each FiNeMo hit with the crosscluster of its motif, as an indexed BED (bgzip + tabix); counts and profile
+# Each FiNeMo hit with the allmodelcluster of its motif, as an indexed BED (bgzip + tabix); counts and profile
 # hits of an experiment are then collapsed into one BED. From sherlock/runs/encode/finemo/apply_mc/update_hits_bed.py.
 HITS_BED_COLS = ['chrom', 'start', 'end', 'name', 'score', 'strand', 'thickStart', 'thickEnd', 'itemRgb']
-HITS_INDEXED_COLS = HITS_BED_COLS + ['category', 'confidence', 'head', 'name_tfmodisco', 'hits_bed_cluster']
+HITS_INDEXED_COLS = HITS_BED_COLS + ['category', 'confidence', 'head', 'motif_name', 'hits_bed_cluster']
 HITS_CONFIDENCES = ['high', 'medium', 'low', 'flag']  # label_confidence, best first
 HITS_CONFIDENCES_SIMPLE = ['high', 'medium', 'low', '']
 HITS_COLORS = {'high': '0,128,0', 'medium': '255,255,0', 'low': '255,0,0'}  # Green, yellow, red; others grey
@@ -129,7 +129,7 @@ HITS_GREY = '128,128,128'  # Flag, non-canonical, filtered
 HITS_NAME_UNKNOWN = 'unvalidated'
 HITS_NAME_NONE = 'None'
 HITS_CATEGORY_NONCANONICAL = 'non-canonical'
-HITS_MOTIF_COLS = ['name_tfmodisco', 'hits_bed_name', 'hits_bed_cluster', 'label_confidence', 'category', 'flagged']
+HITS_MOTIF_COLS = ['motif_name', 'hits_bed_name', 'hits_bed_cluster', 'label_confidence', 'category', 'flagged']
 
 
 def _hits_pattern_key(posneg, names):
@@ -146,7 +146,7 @@ def _write_bed_tabix(bed_df, bed_gz_path):
 
 
 def _index_hits_bed(hits_bed_in, hits_bed_out, motif_lookup, head):
-    """FiNeMo hits of one experiment and head, each with the crosscluster of its motif.
+    """FiNeMo hits of one experiment and head, each with the allmodelcluster of its motif.
 
     motif_lookup: pos/neg pattern key -> HITS_MOTIF_COLS values. Hits of a motif not in it are unvalidated,
     without a cluster (None), flagged and grey, as in update_hits_bed.py.
@@ -158,7 +158,7 @@ def _index_hits_bed(hits_bed_in, hits_bed_out, motif_lookup, head):
     category = matched['category'].fillna(HITS_CATEGORY_NONCANONICAL).to_numpy()
     flagged = matched['flagged'].fillna(True).astype(bool).to_numpy()
 
-    hits_df['name_tfmodisco'] = matched['name_tfmodisco'].fillna(pd.Series(hits_df['name'].to_numpy(), index=matched.index)).to_numpy()
+    hits_df['motif_name'] = matched['motif_name'].fillna(pd.Series(hits_df['name'].to_numpy(), index=matched.index)).to_numpy()
     hits_df['name'] = matched['hits_bed_name'].fillna(HITS_NAME_UNKNOWN).to_numpy()
     hits_df['hits_bed_cluster'] = matched['hits_bed_cluster'].fillna(HITS_NAME_NONE).to_numpy()
     hits_df['thickStart'] = hits_df['start']
@@ -188,7 +188,7 @@ def _collapse_overlapping_hits(df, deduplicate_col):
     categories = df['category'].to_numpy()
     confidences = df['confidence'].to_numpy()
     heads = df['head'].astype(str).to_numpy()
-    tfmodiscos = df['name_tfmodisco'].astype(str).to_numpy()
+    tfmodiscos = df['motif_name'].astype(str).to_numpy()
     clusters = df['hits_bed_cluster'].to_numpy()
     conditions = df[deduplicate_col].to_numpy()
 
@@ -224,7 +224,7 @@ def _collapse_overlapping_hits(df, deduplicate_col):
             'thickStart': curr_start, 'thickEnd': curr_end, 'itemRgb': curr_rgb,
             'category': curr_category, 'confidence': curr_confidence,
             'head': ';'.join(dict.fromkeys(curr_heads)),
-            'name_tfmodisco': ';'.join(dict.fromkeys(curr_tfmodisco)),
+            'motif_name': ';'.join(dict.fromkeys(curr_tfmodisco)),
             'hits_bed_cluster': curr_cluster,
         })
         i = j
@@ -233,7 +233,7 @@ def _collapse_overlapping_hits(df, deduplicate_col):
 
 
 def _combine_hits_beds(hits_beds_in, hits_bed_out):
-    """Indexed hits of an experiment's heads, combined; overlapping hits of a crosscluster collapsed."""
+    """Indexed hits of an experiment's heads, combined; overlapping hits of an allmodelcluster collapsed."""
     hits_df = pd.concat(
         [pd.read_csv(path, sep="\t", header=None, names=HITS_INDEXED_COLS, keep_default_na=False) for path in hits_beds_in],
         axis=0, ignore_index=True,
@@ -261,16 +261,17 @@ def _hits_worker_run(hits_tsv, peaks_bed, hits_tsv_annotated):
     return _HITS_WORKER["annotate_row"](hits_tsv, peaks_bed, hits_tsv_annotated, _HITS_WORKER["fasta"])
 
 
-def _summarize_hits_file(hits_tsv_annotated, shard_path=None, cluster_codes=None, chrom_codes=None, experiment=0):
+def _summarize_hits_file(hits_tsv_annotated, shard_path=None, cluster_codes=None, chrom_codes=None, experiment=0,
+                         cluster_col="encodecluster_name"):
     # Per annotated hits file: hits per (cluster, peak type), and distances to the TSS / peak summit per cluster;
     # with shard_path, also its hits of the level's clusters as a shard, for their genomic overlap
     # (hits_overlap.write_shard(): cluster_codes, chrom_codes; experiment: its number)
     cols = pd.read_csv(
         hits_tsv_annotated,
         sep="\t",
-        usecols=["chrom", "start", "end", "hits_bed_cluster", "peakType", "distToTSS", "distToPeakSummit"],
-        dtype={"chrom": str, "hits_bed_cluster": str},
-    )
+        usecols=["chrom", "start", "end", cluster_col, "peakType", "distToTSS", "distToPeakSummit"],
+        dtype={"chrom": str, cluster_col: str},
+    ).rename(columns={cluster_col: "hits_bed_cluster"})  # cluster_col: the annotated hits' (the level's name column)
     peak_type_counts = cols.groupby(['hits_bed_cluster', 'peakType']).size().unstack(fill_value=0)
     dist_values = {
         cluster: (g['distToTSS'].to_numpy(), g['distToPeakSummit'].to_numpy())
@@ -285,18 +286,18 @@ def _summarize_hits_file(hits_tsv_annotated, shard_path=None, cluster_codes=None
 def check_motif_index_current(motif_index_df, cpaths, mc_level):
     """
     The encodecluster level's motif index (the propagate's: pipeline_encode.export_encodecluster_constituents()) must be
-    of the current C5 (mc_level; its membership, cpaths): each motif's encodecluster that of its crosscluster in the
-    membership, and every encodecluster a C5 one: an earlier C5's names ({prename}_{counter}) can name other clusters
-    now (the composite stage removes the index when it writes a C5; the propagate writes it). Raises ValueError if not.
+    of the current C6 (mc_level; its membership, cpaths): each motif's encodecluster that of its allmodelcluster in the
+    membership, and every encodecluster a C6 one: an earlier C6's names ({prename}_{counter}) can name other clusters
+    now (the composite stage removes the index when it writes a C6; the propagate writes it). Raises ValueError if not.
     """
-    name_col, crosscluster_name_col = MetadataCols.name_col, VisualizeArgs.crosscluster_name_col
+    name_col, allmodelcluster_name_col = MetadataCols.name_col, VisualizeArgs.allmodelcluster_name_col
     encodecluster_name_col = VisualizeArgs.encodecluster_name_col
     membership = pd.read_csv(cpaths.metadata_encodecluster_membership_path, sep="\t", keep_default_na=False, na_values=[""])
     in_level = membership[VisualizeArgs.encodecluster_cluster_col].notna()
-    encodecluster_by_crosscluster = dict(zip(membership.loc[in_level, name_col].astype(str),
+    encodecluster_by_allmodelcluster = dict(zip(membership.loc[in_level, name_col].astype(str),
                                              membership.loc[in_level, encodecluster_name_col].astype(str)))
-    pairs = motif_index_df[[crosscluster_name_col, encodecluster_name_col]].drop_duplicates()
-    expected = pairs[crosscluster_name_col].map(lambda name: encodecluster_by_crosscluster.get(str(name)) if pd.notna(name) else None)
+    pairs = motif_index_df[[allmodelcluster_name_col, encodecluster_name_col]].drop_duplicates()
+    expected = pairs[allmodelcluster_name_col].map(lambda name: encodecluster_by_allmodelcluster.get(str(name)) if pd.notna(name) else None)
     got = pairs[encodecluster_name_col]
     differ = ~((expected.isna() & got.isna()) | (expected.astype(str) == got.astype(str))).to_numpy()
     level_names = set(mc_level[name_col].astype(str))
@@ -306,10 +307,10 @@ def check_motif_index_current(motif_index_df, cpaths, mc_level):
         examples = pairs.loc[differ | not_in_level].head(3).to_dict("records")
         raise ValueError(
             f"{cpaths.metadata_encodecluster_motif_index_path} is not of the current encodecluster level "
-            f"({cpaths.mc_encodecluster_filtered_path}): {int(differ.sum())} crossclusters with another encodecluster than in "
-            f"the membership, {int(not_in_level.sum())} encodeclusters not in C5"
-            + ("" if membership_names == level_names else ", the membership's encodeclusters are not C5's")
-            + f", e.g. {examples}. Update the levels below C5 first (run_pipeline_encode_propagate.sh: "
+            f"({cpaths.mc_encodecluster_filtered_path}): {int(differ.sum())} allmodelclusters with another encodecluster than in "
+            f"the membership, {int(not_in_level.sum())} encodeclusters not in C6"
+            + ("" if membership_names == level_names else ", the membership's encodeclusters are not C6's")
+            + f", e.g. {examples}. Update the levels below C6 first (run_pipeline_encode_propagate.sh: "
             "pipeline_encode_composite.py --update-constituents only).")
 
 
@@ -326,11 +327,11 @@ def drop_hits_columns(mc_level):
 
 
 def run_encode_hits(args):
-    """ENCODE: index and annotate the FiNeMo hits with the final crossclusters"""
+    """ENCODE: index and annotate the FiNeMo hits with the final allmodelclusters"""
 
     ### OPTIONS -----------------------------------------------------------------
-    # The level the hits are indexed and summarized by: the encodecluster level (C5; its compendia, motif index and
-    # these outputs in <composite-dir>) or the crossclusters (C4, <output-dir>)
+    # The level the hits are indexed and summarized by: the encodecluster level (C6; its compendia, motif index and
+    # these outputs in <composite-dir>) or the allmodelclusters (C5, <output-dir>)
     level = getattr(args, "level", None) or "encodecluster"
     if level == "encodecluster":
         cpaths = pipeline_encode.composite_paths(
@@ -413,8 +414,10 @@ def run_encode_hits(args):
     # Hits bed indexed
     category_type_simple_col = 'category'
     label_conf_simple_col = 'confidence'
-    name_tfmodisco_col = 'name_tfmodisco'
-    hits_bed_cluster_col = 'hits_bed_cluster'  # Matched to: the level's cluster (paths.level_name_col)
+    motif_name_col = 'motif_name'
+    # The cluster of each hit: hits_bed_cluster in the indexed BEDs (headerless); in the annotated hits (TSV, with a
+    # header) the level's name column (paths.level_name_col: encodecluster_name, or allmodelcluster_name)
+    hits_bed_cluster_col = paths.level_name_col
 
     NARROWPEAKS_CUSTOM_COLS = [
         'chrom',
@@ -429,22 +432,22 @@ def run_encode_hits(args):
         category_type_simple_col,
         label_conf_simple_col,
         MetadataCols.head_col,
-        name_tfmodisco_col,
+        motif_name_col,
         hits_bed_cluster_col,
     ]
 
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor, as_completed
 
-    # Index hits, per experiment: its FiNeMo hits (both heads), each with the crosscluster of its motif, as
+    # Index hits, per experiment: its FiNeMo hits (both heads), each with the allmodelcluster of its motif, as
     # indexed BEDs (bgzip + tabix) in <export>/hits_indexed: {ID}.{head}.hits.indexed.bed.gz and, both heads
     # collapsed, {ID}.hits.indexed.combined.bed.gz (from sherlock/runs/encode/finemo/apply_mc/update_hits_bed.py).
     # FiNeMo paths: the motifs' finemo_path (from the atlas pipelines' --{head}-finemo-paths), read above.
-    logging.info("Indexing FiNeMo hits with their crossclusters...")
+    logging.info("Indexing FiNeMo hits with their allmodelclusters...")
     hits_indexed_dir = os.path.join(paths.export_dir, "hits_indexed")
     hits_index_df = mc_motif_index.copy()
 
-    # Hits BED name and cluster of the level (crosscluster_name; the encodecluster level: encodecluster_name), per motif
+    # Hits BED name and cluster of the level (allmodelcluster_name; the encodecluster level: encodecluster_name), per motif
     flagged = hits_index_df[FilterArgs.filter_flag_col].fillna(True).astype(bool)
     simple_name = hits_index_df[MetadataCols.simple_name_col]
     level_name = hits_index_df[paths.level_name_col]
@@ -471,7 +474,7 @@ def run_encode_hits(args):
     hits_bed_cluster[mask] = level_name[mask]
 
     # Flagged: Simple name = filter flag type (CpG, tandem-repeats, high-GC/AT, low-complexity, unvalidated); their
-    # cluster: the level's removed one (e.g. unvalidated_352: the crossclusters' removed compendium, summarized below),
+    # cluster: the level's removed one (e.g. unvalidated_352: the allmodelclusters' removed compendium, summarized below),
     # else (the encodecluster level: none) the flag type
     hits_bed_name[flagged] = simple_name[flagged]
     hits_bed_cluster[flagged] = (level_name[flagged].fillna(simple_name[flagged]) if paths.mc_level_removed_path
@@ -527,7 +530,7 @@ def run_encode_hits(args):
             except Exception as e:
                 logging.warning(f"Indexing hits failed for {encid} ({head}): {e}")
 
-    # Combine: both heads of an experiment, overlapping hits of a crosscluster collapsed
+    # Combine: both heads of an experiment, overlapping hits of an allmodelcluster collapsed
     hits_combined_paths = {}
     with ProcessPoolExecutor(max_workers=n_workers_index, mp_context=multiprocessing.get_context("fork")) as executor:
         futures = {}
@@ -772,8 +775,8 @@ def run_encode_hits(args):
             if pd.isna(hits_tsv) or not os.path.exists(hits_tsv):
                 logging.warning("Skipping missing hits file for %s: %s", i, hits_tsv)
                 continue
-            # Indexed hits only (NARROWPEAKS_CUSTOM_COLS: each hit with its crosscluster); a raw FiNeMo
-            # hits file has no crosscluster to summarize hits by
+            # Indexed hits only (NARROWPEAKS_CUSTOM_COLS: each hit with its allmodelcluster); a raw FiNeMo
+            # hits file has no allmodelcluster to summarize hits by
             with (gzip.open(hits_tsv, "rt") if hits_tsv.endswith(".gz") else open(hits_tsv)) as hits_handle:
                 n_hits_cols = len(hits_handle.readline().rstrip("\n").split("\t"))
             if n_hits_cols != len(NARROWPEAKS_CUSTOM_COLS):
@@ -855,7 +858,8 @@ def run_encode_hits(args):
 
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=mp_context) as executor:
         futures = {
-            executor.submit(_summarize_hits_file, p, shard_path_of[p], overlap_cluster_codes, overlap_chrom_codes, experiment): p
+            executor.submit(_summarize_hits_file, p, shard_path_of[p], overlap_cluster_codes, overlap_chrom_codes, experiment,
+                            paths.level_name_col): p
             for experiment, p in enumerate(hits_tsv_annotated_paths)
         }
         for n_done, future in enumerate(as_completed(futures), start=1):
@@ -885,7 +889,7 @@ def run_encode_hits(args):
     if not hits_summarized:
         logging.warning(
             "No indexed hits were annotated: the hits summary and the region-type / distance-to-TSS "
-            "figures are skipped (the FiNeMo hits need their crossclusters: NARROWPEAKS_CUSTOM_COLS)."
+            "figures are skipped (the FiNeMo hits need their allmodelclusters: NARROWPEAKS_CUSTOM_COLS)."
         )
     else:
         peak_type_counts_total = peak_type_counts_total.fillna(0).astype(int)

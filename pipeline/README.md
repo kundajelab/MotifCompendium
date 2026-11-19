@@ -297,6 +297,23 @@ all-cluster, and contribcluster intermediate objects and exports.
 
 ## 3. ENCODE pipeline
 
+### Levels
+
+Each level clusters the one below it; the counts and profile heads are separate up to C3 (the TF-MoDISco motifs, C1, are
+per head), and C4 joins them per atlas, C5 every atlas, C6 makes the final compendium (the composites tested by ISM):
+
+| Level | Name | Name column (on the levels below) | MCID | Object | Directory | Files |
+|---|---|---|---|---|---|---|
+| C0 | hits | (`motif_name`: the hit's C1 motif; `encodecluster_name`: its C6 cluster, in the annotated hits) | (none) | | `encode/export/hits_*` | `<ENCID>.hits.annotated.tsv.gz`, ... |
+| C1 | motif | (`name`, its own) | `MCID_V1_C1_TF_counts_00000001` | `mc` | `<atlas>/{counts,profile}/` | `motifcompendium_motif_*` |
+| C2 | cluster | `cluster_name` | `MCID_V1_C2_TF_counts_00000001_CTCF_A` (after the number, TF: target, direct type; Chrom/ProCap: cell type) | `mc_cluster` | `<atlas>/{counts,profile}/` | `motifcompendium_cluster_*` |
+| C3 | contribcluster | `contribcluster_name` | `MCID_V1_C3_TF_counts_00000001` | `mc_contribcluster` | `<atlas>/{counts,profile}/` | `motifcompendium_contribcluster_*` |
+| C4 | modelcluster | `modelcluster_name` | `MCID_V1_C4_TF_counts-profile_00000001` | `mc_modelcluster` | `<atlas>/all-heads/` | `motifcompendium_modelcluster_*` |
+| C5 | allmodelcluster | `allmodelcluster_name` | `MCID_V1_C5_all-models_TF-Chrom-ProCap_counts-profile_00000001` | `mc_allmodelcluster` | `all-models/` | `motifcompendium_allmodelcluster_*` |
+| C6 | encodecluster | `encodecluster_name` | `MCID_V1_C6_encode_TF-Chrom-ProCap_counts-profile_00000001` | `mc_encode`, `mc_encode_composite` | `encode/` | `motifcompendium_encodecluster_*` (the composites: `motifcompendium_encode_composite*`) |
+
+MCIDs: `_` between the fields; inside a field, `_`, `.` and spaces become `-` (`configs.mcid_level()`).
+
 The ENCODE entry point (`encode/pipeline_encode_full.py`) constructs three
 atlases, each from counts and profile TF-MoDISco heads, then combines them and
 finalizes the composite motifs:
@@ -307,7 +324,7 @@ TF counts ─┐
 TF profile ┘                    │
 Chromatin counts ─┐             ├─ ENCODE combine ─ composite ISM ─ composite ─────── propagate ─ hits
                   ├─ Chromatin ─┤   (+ composites)    (per model)    (encode-        (the levels  (by encode-
-Chromatin profile ┘   atlas     │                                    cluster, C5)    below C5)    cluster)
+Chromatin profile ┘   atlas     │                                    cluster, C6)    below C6)    cluster)
 ProCap counts ─┐                │
                ├─ ProCap atlas ─┘
 ProCap profile ┘
@@ -342,18 +359,18 @@ OUTPUT/
 ├── bpnet/        (TF atlas)
 │   ├── counts/
 │   ├── profile/
-│   └── combined/
+│   └── all-heads/   (modelclusters, C4)
 ├── chrombpnet/   (Chromatin atlas)
 │   ├── counts/
 │   ├── profile/
-│   └── combined/
+│   └── all-heads/   (modelclusters, C4)
 ├── procapnet/    (ProCap atlas)
 │   ├── counts/
 │   ├── profile/
-│   └── combined/
-├── cross/        (crossclusters, C4: compendium, motif index)
+│   └── all-heads/   (modelclusters, C4)
+├── all-models/    (allmodelclusters, C5: compendium, motif index)
 └── encode/       (composites, their ISM runs in ism/, the merged composites; the
-                   encodecluster level, C5, its motif index and the hits)
+                   encodecluster level, C6, its motif index and the hits)
 ```
 
 The combine stages load their upstream products from these exact locations.
@@ -364,32 +381,32 @@ must already exist under the same output root.
 Each clustering stage also updates the levels below it (its constituents), over the
 files there: an atlas combine stage adds its atlas-cluster names to the per-head
 `motifcompendium_*_all.mc` (and writes the modelcluster motif index); the ENCODE
-combine its crosscluster names, final filter flags and confidence to every atlas
+combine its allmodelcluster names, final filter flags and confidence to every atlas
 level (`motifcompendium_{level}_{filtered,removed,all}.mc`, with their MEME, HTML
 and metadata TSV) and the motif indexes; the composite stage its encodeclusters
-to the crossclusters, every atlas level and the motif indexes. Each script's
+to the allmodelclusters, every atlas level and the motif indexes. Each script's
 `--update-constituents` sets when: `now` (default, the stage itself), `defer` (not: the
 levels below stay as they were made) or `only` (that update alone, from the stage's
-saved outputs, nothing else run). The ENCODE pipeline defers them all (C3 and C4
-stay as their stages wrote them, so they can be redone) until C5 is made:
+saved outputs, nothing else run). The ENCODE pipeline defers them all (C4 and C5
+stay as their stages wrote them, so they can be redone) until C6 is made:
 `encode-propagate` then runs each stage's update, in the order the levels were made
 (the atlases', the ENCODE combine's, the composite stage's), so that each level ends
 with the last one's. After that, the atlas's own selection is gone, so the combine
 stages refuse to rerun on it: rerun the atlas first.
 
 Each level saves only `mc/motifcompendium_{level}_{all,filtered}.mc`
-(`{level}`: `motif`, `cluster`, `contribcluster`, `modelcluster`, `crosscluster`), plus
+(`{level}`: `motif`, `cluster`, `contribcluster`, `modelcluster`, `allmodelcluster`), plus
 `motifcompendium_contribcluster_combined.mc` (atlas combine),
 `motifcompendium_modelcluster_combined.mc` (ENCODE combine) and
 `motifcompendium_motif_init.mc` (head stages). Its removed clusters
 (`motifcompendium_{level}_removed`: `.mc`, HTML, MEME, metadata TSV, MoDISco H5)
 are saved only with `--save-all` (every script of the ENCODE pipeline has it; the
 encode/src launchers pass it); the later stages read the `_all` and `_filtered`
-ones. The encodecluster level (C5) is `encode/mc/motifcompendium_encode_filtered.mc`
+ones. The encodecluster level (C6) is `encode/mc/motifcompendium_encodecluster_filtered.mc`
 (no `_all`; `motifcompendium_encode.mc` until 2026-11-09); its removed compendium,
-`encode/mc/motifcompendium_encode_removed.mc` (+ HTML, MEME, metadata TSV;
-`--save-all`), holds the combine's filtered crossclusters it leaves out. C5 is ordered as the
-crossclusters (pos before neg, then by seqlets, descending): its singles, then its
+`encode/mc/motifcompendium_encodecluster_removed.mc` (+ HTML, MEME, metadata TSV;
+`--save-all`), holds the combine's filtered allmodelclusters it leaves out. C6 is ordered as the
+allmodelclusters (pos before neg, then by seqlets, descending): its singles, then its
 composites (since 2026-11-09; before, the composites were in merge order); the
 removed compendium likewise, by flag type.
 
@@ -401,7 +418,7 @@ and `logs/`. Every stage records arguments/configuration in
   `motifcompendium_cluster_all.mc`, and `motifcompendium_contribcluster_all.mc`.
 - Atlas combine stages: `mc/motifcompendium_modelcluster_all.mc` and filtered
   and removed variants.
-- ENCODE combine: `mc/motifcompendium_crosscluster_all.mc` and filtered and removed
+- ENCODE combine: `mc/motifcompendium_allmodelcluster_all.mc` and filtered and removed
   variants.
 
 ### Shared references
@@ -486,7 +503,7 @@ directory as `--output-dir` and the composites' and encodecluster
 level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
 
 10. `encode-combine` (`pipeline_encode.py`): force-clusters the modelclusters
-    into crossclusters, annotates and filters them, and decomposes the filtered
+    into allmodelclusters, annotates and filters them, and decomposes the filtered
     ones into reference monomers (modified Bellman-Ford), before exporting
     them (and, at `encode-propagate`, to every level below). Each composite's two
     subunits (the ISM inputs) are placed by Bellman-Ford too: the best pair of one
@@ -499,7 +516,7 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     adds each model's model, assay and atlas to the per-model table. Its
     update of every level below writes, over the atlas pipelines' files, each
     level's compendia (all, filtered, removed: `.mc`, metadata TSV, MEME, HTML)
-    and the motif indexes, with their crossclusters.
+    and the motif indexes, with their allmodelclusters.
 11. `encode-composite-ism` (`pipeline_encode_composite_ism.py`): ISM
     cooperativity of every composite in every model it was found in. It needs
     torch, bpnetlite and tangermeme, so `pipeline_encode_full.py` runs it as a
@@ -511,46 +528,46 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     composites by cooperativity (hard, soft, no synergy), merges the duplicate
     ones and the soft and no-synergy ones of the same reference clusters,
     removes the no-synergy ones, and combines the rest with the singles: the
-    encodecluster level (C5), written like a crosscluster level to
-    `encode/` (`motifcompendium_encode_filtered`: `.mc`, HTML, metadata
-    TSV, MEME; the crossclusters in no encodecluster are the combine's
+    encodecluster level (C6), written like an allmodelcluster level to
+    `encode/` (`motifcompendium_encodecluster_filtered`: `.mc`, HTML, metadata
+    TSV, MEME; the allmodelclusters in no encodecluster are the combine's
     removed ones and the composites left out). The composites left out (no
     synergy; no subunits) are its removed compendium,
-    `motifcompendium_encode_removed` (the same files, `--save-all`): the
+    `motifcompendium_encodecluster_removed` (the same files, `--save-all`): the
     merged no-synergy composites with their ISM evidence, numbered and with
-    C5 MCIDs after the encodeclusters, named by flag type as `encode-combine`
-    names its removed crossclusters (`no-synergy_0`, ...); the membership
+    C6 MCIDs after the encodeclusters, named by flag type as `encode-combine`
+    names its removed allmodelclusters (`no-synergy_0`, ...); the membership
     does not name them. As a clustering, each encodecluster has a number
-    (`source_cluster`) and a C5 MCID, and each crosscluster of
+    (`source_cluster`) and a C6 MCID, and each allmodelcluster of
     `encode-combine` its encodecluster, or why it has none
-    (`encode/metadata/motifcompendium_encode_membership.tsv`:
-    the crosscluster's `MCID`, `name`, `source_cluster`, its
+    (`encode/metadata/motifcompendium_encodecluster_membership.tsv`:
+    the allmodelcluster's `MCID`, `name`, `source_cluster`, its
     encodecluster's `encodecluster_{cluster,MCID,name,simple_name}`,
     `encodecluster_flag_remove` and `encodecluster_flag_type`);
     they are named as `encode-combine` names its own (`{prename}_{counter}`).
     As at the other levels, a column about another level is named after it
-    (`modelcluster_name`, `crosscluster_name`, `encodecluster_*`).
+    (`modelcluster_name`, `allmodelcluster_name`, `encodecluster_*`).
     Its HTML reports (`encode/html/motifcompendium_encode_composite_ism*.html`)
     are always written; the ISM evidence
     (`mc/motifcompendium_encode_composite_ism_motifs{_init,}.mc`, its metadata
     TSVs) and the classified composites (`mc/motifcompendium_encode_composite_ism.mc`)
     only with `--save-all`.
     Its update of the levels below keeps their names, MCIDs and flags and adds
-    columns: the crossclusters `encodecluster_cluster`,
+    columns: the allmodelclusters `encodecluster_cluster`,
     `encodecluster_name` and `encodecluster_flag_remove`; every atlas
     level and the motif indexes `encodecluster_name` and
     `encodecluster_flag_remove`; then the level's motif index (the hits':
-    each motif's `encodecluster_name`, with its crosscluster's
-    `crosscluster_name`, and the encodecluster's flag, confidence, simple name
+    each motif's `encodecluster_name`, with its allmodelcluster's
+    `allmodelcluster_name`, and the encodecluster's flag, confidence, simple name
     and category).
     It can be rerun on the same `encode-combine` outputs.
-13. `encode-propagate`: the levels below C5, once it is checked (`--stages ...
+13. `encode-propagate`: the levels below C6, once it is checked (`--stages ...
     encode-composite`, then `--stages encode-propagate encode-hits`): each atlas
     pipeline's, `pipeline_encode.py`'s and `pipeline_encode_composite.py`'s
     `--update-constituents only`, in that order.
 14. `encode-hits` (`pipeline_encode_hits.py`): indexes each experiment's FiNeMo
     hits with the encodeclusters (`--level encodecluster`, the
-    default; `--level crosscluster`: the crossclusters) and annotates them, in
+    default; `--level allmodelcluster`: the allmodelclusters) and annotates them, in
     `encode/export/` (needs an indexed hg38 FASTA, `--hg38-fasta`, and a
     GENCODE GTF, `--gencode-gtf`).
 

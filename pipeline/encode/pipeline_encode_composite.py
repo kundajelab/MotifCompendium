@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 """
-ENCODE MotifCompendium: merge the composites by their ISM cooperativity, into the final ENCODE MotifCompendium (C5).
+ENCODE MotifCompendium: merge the composites by their ISM cooperativity, into the final ENCODE MotifCompendium (C6).
 
 After pipeline_encode.py (the ENCODE compendium; its composites and their subunits in --composite-dir) and
 pipeline_encode_composite_ism.py (ISM cooperativity per composite and model, in <composite-dir>/ism), as
@@ -14,18 +14,18 @@ composite/validate_composite_motifs.ipynb (after the ISM runs):
      export/) and the classified composites (mc/motifcompendium_encode_composite_ism.mc)
   2. Merge: duplicate composites (centroids, until no pair is similar enough), then the soft and no-synergy composites
      of the same reference clusters; the merged ones reannotated; the no-synergy composites removed.
-  3. The encodecluster level (C5): the singles and the merged composites. The crossclusters of pipeline_encode.py
-     (C4) in no encodecluster are its removed ones and the composites left out (no synergy; no subunits or no ISM
+  3. The encodecluster level (C6): the singles and the merged composites. The allmodelclusters of pipeline_encode.py
+     (C5) in no encodecluster are its removed ones and the composites left out (no synergy; no subunits or no ISM
      results). As a
-     clustering, each encodecluster has a number (source_cluster) and a C5 MCID, and each C4 crosscluster its
-     encodecluster's number, or why it has none (<composite-dir>/metadata/motifcompendium_encode_membership.tsv);
-     the encodeclusters are named as pipeline_encode.py names its crossclusters ({prename}_{counter}). The
-     composites left out are the level's removed compendium (--save-all; numbered and with C5 MCIDs after the
-     encodeclusters, named by flag type as the combine names its removed crossclusters: no-synergy_0, ...).
-  4. Exported as a crosscluster level, in <composite-dir> (motifcompendium_encode_filtered: .mc, HTML, metadata TSV, MEME;
-     with --save-all motifcompendium_encode_removed, the same files; the membership), and (--update-constituents
+     clustering, each encodecluster has a number (source_cluster) and a C6 MCID, and each C5 allmodelcluster its
+     encodecluster's number, or why it has none (<composite-dir>/metadata/motifcompendium_encodecluster_membership.tsv);
+     the encodeclusters are named as pipeline_encode.py names its allmodelclusters ({prename}_{counter}). The
+     composites left out are the level's removed compendium (--save-all; numbered and with C6 MCIDs after the
+     encodeclusters, named by flag type as the combine names its removed allmodelclusters: no-synergy_0, ...).
+  4. Exported as an allmodelcluster level, in <composite-dir> (motifcompendium_encodecluster_filtered: .mc, HTML, metadata TSV, MEME;
+     with --save-all motifcompendium_encodecluster_removed, the same files; the membership), and (--update-constituents
      now; defer: later, --update-constituents only) added to the levels
-     below, which keep their own names and flags: the crossclusters (C4) get their encodecluster's number, name
+     below, which keep their own names and flags: the allmodelclusters (C5) get their encodecluster's number, name
      and filter flag; every atlas level and the motif indexes its name and filter flag; then the motif index of the
      level. Then pipeline_encode_hits.py --level encodecluster.
 
@@ -82,7 +82,7 @@ def setup_parser():
                         help="Directory of the composites and their ISM runs (default: 'composite', next to --output-dir).")
     parser.add_argument("--mcid-version", type=str, default="V0", help="ENCODE MCID version.")
     parser.add_argument("--update-constituents", choices=["now", "defer", "only"], default="now",
-                        help="This stage's update of the levels below its own (the crossclusters, every atlas level and the motif indexes: their encodecluster; the level's motif index). now: by this stage; defer: not (they stay as they were, e.g. until the last level is made: run_pipeline_encode_propagate.sh); only: that update alone, from this stage's saved outputs (nothing else is run).")
+                        help="This stage's update of the levels below its own (the allmodelclusters, every atlas level and the motif indexes: their encodecluster; the level's motif index). now: by this stage; defer: not (they stay as they were, e.g. until the last level is made: run_pipeline_encode_propagate.sh); only: that update alone, from this stage's saved outputs (nothing else is run).")
     parser.add_argument("--save-all", action="store_true",
                         help="Also save the ISM evidence (motifcompendium_encode_composite_ism_motifs{_init,}.mc, its "
                              "metadata TSVs) and the classified composites (motifcompendium_encode_composite_ism.mc).")
@@ -161,7 +161,7 @@ def align_columns(mcs):
 
 def _combine_order(metadata, group):
     """
-    Rows in the order the combine (pipeline_encode.py) sorts its crossclusters: by posneg (pos first), then
+    Rows in the order the combine (pipeline_encode.py) sorts its allmodelclusters: by posneg (pos first), then
     num_seqlets, both descending, within each group (group: one key per row, ascending, e.g. single before composite;
     ties keep the given order). A merged composite of both signs (posneg "pos,neg") is with the negative ones, as its
     name ("_neg_").
@@ -186,7 +186,7 @@ def _is_true(values):
 
 
 def _encodecluster_cols():
-    """The columns the propagate (pipeline_encode.export_encodecluster_constituents()) adds to the crossclusters (C4):
+    """The columns the propagate (pipeline_encode.export_encodecluster_constituents()) adds to the allmodelclusters (C5):
     their encodecluster's number, name, filter flag and labels (dropped before a rerun of this stage)."""
     return [VisualizeArgs.encodecluster_cluster_col, VisualizeArgs.encodecluster_name_col,
             VisualizeArgs.encodecluster_flag_col, VisualizeArgs.encodecluster_mcid_col,
@@ -225,10 +225,10 @@ def ism_config_mismatch(config_path, composite_row, name, encid):
 
 def rename_singles_named_as_composites(mc_single):
     """
-    C5 singles whose readable label is a composite's ("::") though they are not composites: the combine's Bellman step
+    C6 singles whose readable label is a composite's ("::") though they are not composites: the combine's Bellman step
     turned them into singles after the combine had named them (pipeline_encode.py, assign_mbf_composites(): label, core
     and flank labels rewritten; label_readable and prename kept). Each takes its label as its readable label and the
-    prename of the combine's naming rule ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself), so its C5
+    prename of the combine's naming rule ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself), so its C6
     name follows its final label. In place (mc_single's metadata); returns how many.
     """
     metadata = mc_single.metadata
@@ -251,7 +251,7 @@ def rename_singles_named_as_composites(mc_single):
 
 def check_composite_names(metadata):
     """
-    C5's names against its composites: a composite's name and label have "::" (core::flank), a single's neither
+    C6's names against its composites: a composite's name and label have "::" (core::flank), a single's neither
     (e.g. analysis/matrix_tf.py and matrix_celltype.py tell composites by "::" in the name). Raises ValueError if not.
     """
     is_composite = _is_true(metadata[MetadataCols.composite_col])
@@ -260,35 +260,35 @@ def check_composite_names(metadata):
         bad = (is_composite & ~has) | (~is_composite & has)
         if bad.any():
             examples = metadata.loc[bad, [MetadataCols.name_col, LabelCols.label_col, MetadataCols.composite_col]].head(5).to_dict("records")
-            raise ValueError(f"C5 {col}: {int((is_composite & ~has).sum())} composites without '::', "
+            raise ValueError(f"C6 {col}: {int((is_composite & ~has).sum())} composites without '::', "
                              f"{int((~is_composite & has).sum())} singles with '::', e.g. {examples}")
 
 
-def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_nosynergy,
+def final_encode_compendium(mc_encode, mc_allmodelcluster_filtered, mc_allmodelcluster_removed, mc_encode_composite_nosynergy,
                             mcid_prefix, safe):
     """
-    The encodecluster level (C5): the C5 clusters of mc_encode (the singles and the merged composites), ordered as the
-    combine orders its crossclusters (the singles, then the composites, each by posneg, pos first, then num_seqlets,
-    descending: _combine_order()), numbered as a clustering in that order (source_cluster 0..N-1), with C5 MCIDs
+    The encodecluster level (C6): the C6 clusters of mc_encode (the singles and the merged composites), ordered as the
+    combine orders its allmodelclusters (the singles, then the composites, each by posneg, pos first, then num_seqlets,
+    descending: _combine_order()), numbered as a clustering in that order (source_cluster 0..N-1), with C6 MCIDs
     (mcid_prefix + number), named as the
-    combine names its crossclusters ({prename}_{counter}; simple name: prename). The crossclusters of the combine (C4)
-    in no encodecluster are its removed ones (mc_crosscluster_removed) and its filtered ones left out of C5 (the
+    combine names its allmodelclusters ({prename}_{counter}; simple name: prename). The allmodelclusters of the combine (C5)
+    in no encodecluster are its removed ones (mc_allmodelcluster_removed) and its filtered ones left out of C6 (the
     no-synergy composites, else the composites without subunits or ISM results: the level's removed compendium,
-    removed_encode_compendium()). A C5 composite
-    holds the C4 composites merged into it (their MCIDs: CompositeArgs.duplicate_members_col); a C5 single is its own
-    C4 one. The encodecluster columns of an earlier run on the C4 compendia are dropped first.
+    removed_encode_compendium()). A C6 composite
+    holds the C5 composites merged into it (their MCIDs: CompositeArgs.duplicate_members_col); a C6 single is its own
+    C5 one. The encodecluster columns of an earlier run on the C5 compendia are dropped first.
 
     Returns:
-        (mc_encodecluster (mc_encode, numbered and named), membership (one row per C4 crosscluster: its MCID,
+        (mc_encodecluster (mc_encode, numbered and named), membership (one row per C5 allmodelcluster: its MCID,
          name and source_cluster, and its encodecluster's (VisualizeArgs.encodecluster_*_col) number, MCID,
          name and simple name, or none: flag True, flag type the combine's for its removed ones, no-synergy or
-         composite-unannotated for those left out), crossclusters left out of C5, by flag type)
+         composite-unannotated for those left out), allmodelclusters left out of C6, by flag type)
     """
     id_col, name_col = MetadataCols.unique_id_col, MetadataCols.name_col
     flag_col, flag_type_col = FilterArgs.filter_flag_col, FilterArgs.filter_flag_type_col
     members_col = CompositeArgs.duplicate_members_col
     encodecluster_cluster_col = VisualizeArgs.encodecluster_cluster_col
-    for mc_i in (mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed):
+    for mc_i in (mc_encode, mc_allmodelcluster_filtered, mc_allmodelcluster_removed):
         mc_i.metadata.drop(columns=_encodecluster_cols(), errors="ignore", inplace=True)
 
     # Order: the singles (already the combine's order), then the composites, each by posneg, then num_seqlets
@@ -297,56 +297,56 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     if len(mc_encode):
         mc_encode = mc_encode[_combine_order(mc_encode.metadata, is_composite.astype(int))]
 
-    # C4 crossclusters of each C5 one: a composite's are its members' MCIDs; a single is its own C4 crosscluster,
-    # found by its name (its MCID is the C5 one by now)
-    crosscluster_filtered_ids = mc_crosscluster_filtered[id_col].astype(str)
-    crosscluster_id_by_name = dict(zip(mc_crosscluster_filtered[name_col].astype(str), crosscluster_filtered_ids))
+    # C5 allmodelclusters of each C6 one: a composite's are its members' MCIDs; a single is its own C5 allmodelcluster,
+    # found by its name (its MCID is the C6 one by now)
+    allmodelcluster_filtered_ids = mc_allmodelcluster_filtered[id_col].astype(str)
+    allmodelcluster_id_by_name = dict(zip(mc_allmodelcluster_filtered[name_col].astype(str), allmodelcluster_filtered_ids))
     members_values = mc_encode[members_col] if members_col in mc_encode.columns() else pd.Series([None] * len(mc_encode))
-    encodecluster_row_by_crosscluster_id = {}
-    in_two = []  # (C4 crosscluster, its first C5 row, its second)
+    encodecluster_row_by_allmodelcluster_id = {}
+    in_two = []  # (C5 allmodelcluster, its first C6 row, its second)
     for row, (name, members) in enumerate(zip(mc_encode[name_col].astype(str), members_values)):
         if pd.notna(members) and str(members).strip():
-            crosscluster_ids = [crosscluster_id.strip() for crosscluster_id in str(members).split(",") if crosscluster_id.strip()]
-        elif name in crosscluster_id_by_name:
-            crosscluster_ids = [crosscluster_id_by_name[name]]
+            allmodelcluster_ids = [allmodelcluster_id.strip() for allmodelcluster_id in str(members).split(",") if allmodelcluster_id.strip()]
+        elif name in allmodelcluster_id_by_name:
+            allmodelcluster_ids = [allmodelcluster_id_by_name[name]]
         else:
-            raise ValueError(f"C5 single {name} (row {row}) is not a filtered crosscluster of the combine")
-        for crosscluster_id in crosscluster_ids:
-            if crosscluster_id in encodecluster_row_by_crosscluster_id:
-                in_two.append((crosscluster_id, encodecluster_row_by_crosscluster_id[crosscluster_id], row))
-            encodecluster_row_by_crosscluster_id[crosscluster_id] = row
+            raise ValueError(f"C6 single {name} (row {row}) is not a filtered allmodelcluster of the combine")
+        for allmodelcluster_id in allmodelcluster_ids:
+            if allmodelcluster_id in encodecluster_row_by_allmodelcluster_id:
+                in_two.append((allmodelcluster_id, encodecluster_row_by_allmodelcluster_id[allmodelcluster_id], row))
+            encodecluster_row_by_allmodelcluster_id[allmodelcluster_id] = row
     if in_two:
-        crosscluster_id, row_a, row_b = in_two[0]
+        allmodelcluster_id, row_a, row_b = in_two[0]
         encodecluster_names = mc_encode[name_col].astype(str).to_numpy()
         raise ValueError(
-            f"{len(in_two)} crossclusters of the combine are in two C5 crossclusters, e.g. {crosscluster_id}: rows {row_a} "
-            f"({encodecluster_names[row_a]}) and {row_b} ({encodecluster_names[row_b]}). The C5 singles and "
-            "composites must come from the same composites (the singles: the filtered crossclusters outside the "
+            f"{len(in_two)} allmodelclusters of the combine are in two C6 allmodelclusters, e.g. {allmodelcluster_id}: rows {row_a} "
+            f"({encodecluster_names[row_a]}) and {row_b} ({encodecluster_names[row_b]}). The C6 singles and "
+            "composites must come from the same composites (the singles: the filtered allmodelclusters outside the "
             "composites of the ISM analysis)."
         )
-    not_filtered = set(encodecluster_row_by_crosscluster_id) - set(crosscluster_filtered_ids)
+    not_filtered = set(encodecluster_row_by_allmodelcluster_id) - set(allmodelcluster_filtered_ids)
     if not_filtered:
-        raise ValueError(f"C5 members that are not filtered crossclusters of the combine: {sorted(not_filtered)[:5]}")
+        raise ValueError(f"C6 members that are not filtered allmodelclusters of the combine: {sorted(not_filtered)[:5]}")
 
-    # Left out of C5: the no-synergy composites, else the composites without subunits or ISM results
-    nosynergy_crosscluster_ids = {
-        crosscluster_id.strip()
+    # Left out of C6: the no-synergy composites, else the composites without subunits or ISM results
+    nosynergy_allmodelcluster_ids = {
+        allmodelcluster_id.strip()
         for members in mc_encode_composite_nosynergy[members_col].dropna().astype(str)
-        for crosscluster_id in members.split(",") if crosscluster_id.strip()
+        for allmodelcluster_id in members.split(",") if allmodelcluster_id.strip()
     } if members_col in mc_encode_composite_nosynergy.columns() else set()
-    left_out_ids = crosscluster_filtered_ids[~crosscluster_filtered_ids.isin(encodecluster_row_by_crosscluster_id)]
+    left_out_ids = allmodelcluster_filtered_ids[~allmodelcluster_filtered_ids.isin(encodecluster_row_by_allmodelcluster_id)]
     left_out_type = dict(zip(left_out_ids, np.where(
-        left_out_ids.isin(nosynergy_crosscluster_ids), CompositeArgs.flag_type_no_synergy, CompositeArgs.flag_type_unannotated)))
+        left_out_ids.isin(nosynergy_allmodelcluster_ids), CompositeArgs.flag_type_no_synergy, CompositeArgs.flag_type_unannotated)))
     num_left_out = {str(k): int(n) for k, n in pd.Series(list(left_out_type.values()), dtype=object).value_counts().items()}
-    logging.info(f"Left out of C5: {num_left_out}")
+    logging.info(f"Left out of C6: {num_left_out}")
 
-    # As a clustering: the encodeclusters' numbers (source_cluster) and C5 MCIDs
+    # As a clustering: the encodeclusters' numbers (source_cluster) and C6 MCIDs
     mc_encode[flag_col] = False
     numbers = np.arange(len(mc_encode))
     mc_encode[ClusterArgs.source_cluster_col] = numbers
     mc_encode[id_col] = [f"{mcid_prefix}{number:08d}" for number in numbers]
 
-    # Names: as the combine names its crossclusters (pipeline_encode.py, "Rename: {prename_col}_{counter}")
+    # Names: as the combine names its allmodelclusters (pipeline_encode.py, "Rename: {prename_col}_{counter}")
     mc_encode.metadata[MetadataCols.counter_col] = mc_encode.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount().reindex(mc_encode.metadata.index, fill_value=0).astype(int)
     mc_encode.metadata[MetadataCols.name_new_col] = mc_encode.metadata[MetadataCols.prename_col] + "_" + mc_encode.metadata[MetadataCols.counter_col].astype(str)
     mc_encode.metadata[name_col] = mc_encode.metadata[MetadataCols.name_new_col]
@@ -357,49 +357,49 @@ def final_encode_compendium(mc_encode, mc_crosscluster_filtered, mc_crosscluster
     check_composite_names(mc_encode.metadata)
     logging.info(f"Encodecluster level: {len(mc_encode)} encodeclusters")
 
-    # Membership table: each C4 crosscluster (its MCID, name, source_cluster), with its encodecluster
+    # Membership table: each C5 allmodelcluster (its MCID, name, source_cluster), with its encodecluster
     # (encodecluster_*), or why it has none
-    crosscluster_all = pd.concat([
-        mc_crosscluster_filtered.metadata[[id_col, name_col, ClusterArgs.source_cluster_col]].assign(**{flag_type_col: None}),
-        mc_crosscluster_removed.metadata[[id_col, name_col, ClusterArgs.source_cluster_col, flag_type_col]],
+    allmodelcluster_all = pd.concat([
+        mc_allmodelcluster_filtered.metadata[[id_col, name_col, ClusterArgs.source_cluster_col]].assign(**{flag_type_col: None}),
+        mc_allmodelcluster_removed.metadata[[id_col, name_col, ClusterArgs.source_cluster_col, flag_type_col]],
     ], ignore_index=True)
-    crosscluster_ids = crosscluster_all[id_col].astype(str)
-    encodecluster_numbers = pd.array([encodecluster_row_by_crosscluster_id.get(crosscluster_id) for crosscluster_id in crosscluster_ids], dtype="Int64")
+    allmodelcluster_ids = allmodelcluster_all[id_col].astype(str)
+    encodecluster_numbers = pd.array([encodecluster_row_by_allmodelcluster_id.get(allmodelcluster_id) for allmodelcluster_id in allmodelcluster_ids], dtype="Int64")
     in_encodecluster = ~pd.isna(encodecluster_numbers)
     encodecluster_md = mc_encode.metadata
     take = lambda col: [encodecluster_md[col].iloc[int(n)] if pd.notna(n) else None for n in encodecluster_numbers]
     membership = pd.DataFrame({
-        id_col: crosscluster_ids.to_numpy(),
-        name_col: crosscluster_all[name_col].to_numpy(),
-        ClusterArgs.source_cluster_col: crosscluster_all[ClusterArgs.source_cluster_col].to_numpy(),
+        id_col: allmodelcluster_ids.to_numpy(),
+        name_col: allmodelcluster_all[name_col].to_numpy(),
+        ClusterArgs.source_cluster_col: allmodelcluster_all[ClusterArgs.source_cluster_col].to_numpy(),
         encodecluster_cluster_col: encodecluster_numbers,
         VisualizeArgs.encodecluster_mcid_col: take(id_col),
         VisualizeArgs.encodecluster_name_col: take(name_col),
         VisualizeArgs.encodecluster_simple_name_col: take(MetadataCols.simple_name_col),
         VisualizeArgs.encodecluster_flag_col: ~in_encodecluster,
         VisualizeArgs.encodecluster_flag_type_col: [
-            None if in_level else left_out_type.get(crosscluster_id, flag_type)
-            for in_level, crosscluster_id, flag_type in zip(in_encodecluster, crosscluster_ids, crosscluster_all[flag_type_col])],
+            None if in_level else left_out_type.get(allmodelcluster_id, flag_type)
+            for in_level, allmodelcluster_id, flag_type in zip(in_encodecluster, allmodelcluster_ids, allmodelcluster_all[flag_type_col])],
     })
     return mc_encode, membership, num_left_out
 
 
-def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filtered, mc_encode_composite_nosynergy,
+def removed_encode_compendium(mc_encodecluster, membership, mc_allmodelcluster_filtered, mc_encode_composite_nosynergy,
                               mcid_prefix, safe):
     """
-    The removed compendium of the encodecluster level (C5): the filtered crossclusters of the combine (C4) that
+    The removed compendium of the encodecluster level (C6): the filtered allmodelclusters of the combine (C5) that
     final_encode_compendium() leaves out (its membership: flag types no-synergy and composite-unannotated), as the
     level's removed clusters: the no-synergy composites as they were merged (the rows of mc_encode_composite_nosynergy
-    holding them, with their ISM evidence; their C4 MCIDs in CompositeArgs.duplicate_members_col), then the
-    composites without subunits or ISM results (their C4 rows), each by posneg, then num_seqlets, descending
+    holding them, with their ISM evidence; their C5 MCIDs in CompositeArgs.duplicate_members_col), then the
+    composites without subunits or ISM results (their C5 rows), each by posneg, then num_seqlets, descending
     (_combine_order()).
-    As a combine names its removed crossclusters: flag_remove True, flag
+    As a combine names its removed allmodelclusters: flag_remove True, flag
     type and prename (and simple name) the flag type, name {flag type}_{counter}, confidence flagged; numbered
-    (source_cluster) and with C5 MCIDs after the encodeclusters (mc_encodecluster). The membership is not changed
-    (the left-out crossclusters keep no encodecluster); the label columns stay the composites'.
+    (source_cluster) and with C6 MCIDs after the encodeclusters (mc_encodecluster). The membership is not changed
+    (the left-out allmodelclusters keep no encodecluster); the label columns stay the composites'.
 
     Returns:
-        mc_encodecluster_removed, or None when no crosscluster is left out
+        mc_encodecluster_removed, or None when no allmodelcluster is left out
     """
     id_col, name_col = MetadataCols.unique_id_col, MetadataCols.name_col
     flag_col, flag_type_col = FilterArgs.filter_flag_col, FilterArgs.filter_flag_type_col
@@ -409,9 +409,9 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     left_out = {flag_type: set(membership.loc[(membership_type == flag_type).to_numpy(), id_col].astype(str))
                 for flag_type in (no_synergy, unannotated)}
 
-    # The no-synergy composites: the rows holding the left-out no-synergy crossclusters
+    # The no-synergy composites: the rows holding the left-out no-synergy allmodelclusters
     nosynergy_members = [
-        {crosscluster_id.strip() for crosscluster_id in str(members).split(",") if crosscluster_id.strip()}
+        {allmodelcluster_id.strip() for allmodelcluster_id in str(members).split(",") if allmodelcluster_id.strip()}
         if pd.notna(members) else set()
         for members in (mc_encode_composite_nosynergy[members_col] if members_col in mc_encode_composite_nosynergy.columns()
                         else [None] * len(mc_encode_composite_nosynergy))
@@ -420,20 +420,20 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     in_level = [(row, sorted(nosynergy_members[row] - left_out[no_synergy])[:3]) for row in nosynergy_rows
                 if nosynergy_members[row] - left_out[no_synergy]]
     if in_level:
-        raise ValueError(f"{len(in_level)} no-synergy composites hold crossclusters that are in an encodecluster, e.g. "
+        raise ValueError(f"{len(in_level)} no-synergy composites hold allmodelclusters that are in an encodecluster, e.g. "
                          f"row {in_level[0][0]}: {in_level[0][1]}")
-    held = [crosscluster_id for row in nosynergy_rows for crosscluster_id in nosynergy_members[row]]
+    held = [allmodelcluster_id for row in nosynergy_rows for allmodelcluster_id in nosynergy_members[row]]
     if len(held) != len(set(held)) or set(held) != left_out[no_synergy]:
-        logging.warning(f"Removed encodeclusters: {len(left_out[no_synergy])} left-out no-synergy crossclusters, "
+        logging.warning(f"Removed encodeclusters: {len(left_out[no_synergy])} left-out no-synergy allmodelclusters, "
                         f"{len(set(held))} in the no-synergy composites ({len(held) - len(set(held))} in two)")
 
-    # The composites without subunits or ISM results: their C4 rows
-    unannotated_mask = mc_crosscluster_filtered[id_col].astype(str).isin(left_out[unannotated]).to_numpy()
+    # The composites without subunits or ISM results: their C5 rows
+    unannotated_mask = mc_allmodelcluster_filtered[id_col].astype(str).isin(left_out[unannotated]).to_numpy()
     parts = []
     if nosynergy_rows:
         parts.append((no_synergy, mc_encode_composite_nosynergy[nosynergy_rows]))
     if unannotated_mask.any():
-        mc_unannotated = mc_crosscluster_filtered[unannotated_mask]
+        mc_unannotated = mc_allmodelcluster_filtered[unannotated_mask]
         mc_unannotated[members_col] = mc_unannotated[id_col].astype(str)
         parts.append((unannotated, mc_unannotated))
     if not parts:
@@ -470,47 +470,47 @@ def removed_encode_compendium(mc_encodecluster, membership, mc_crosscluster_filt
     mc_removed[name_col] = [f"{flag_type}_{counter}" for flag_type, counter in zip(flag_types, counters)]
     mc_removed[MetadataCols.simple_name_col] = flag_types
     logging.info(f"Removed encodeclusters: {len(mc_removed)} "
-                 f"({dict(pd.Series(flag_types).value_counts())}; {len(set(held))} no-synergy crossclusters)")
+                 f"({dict(pd.Series(flag_types).value_counts())}; {len(set(held))} no-synergy allmodelclusters)")
     return mc_removed
 
 
-def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite,
+def encodecluster_level(args, cpaths, mc_allmodelcluster, mc_allmodelcluster_filtered, mc_allmodelcluster_removed, mc_encode_composite,
                         mc_encode_composite_nosynergy, unique_id_initial, html_column_desc_dict, log_path):
     """
-    The encodecluster level (C5): the merged composites (mc_encode_composite; the no-synergy ones,
-    mc_encode_composite_nosynergy, left out) and the combine's other filtered crossclusters (the singles), numbered,
+    The encodecluster level (C6): the merged composites (mc_encode_composite; the no-synergy ones,
+    mc_encode_composite_nosynergy, left out) and the combine's other filtered allmodelclusters (the singles), numbered,
     named and exported (final_encode_compendium(), removed_encode_compendium(), export_encodecluster_level()), added to
     the levels below (--update-constituents now), then the args JSON. The end of run_encode_composite(); without
-    composites (empty compendia), C5 is the singles.
+    composites (empty compendia), C6 is the singles.
     """
-    # mc_crosscluster must be the ENCODE combine's filtered compendium (C4): once the final export has run, mc_crosscluster_filtered_path
-    # holds the final one, which a new kernel loads as mc_crosscluster (and C5 would be built from C5)
-    if CompositeArgs.ism_class_col in mc_crosscluster.columns():
-        raise ValueError(f"mc_crosscluster is already a final compendium (it has {CompositeArgs.ism_class_col}): rerun the ENCODE combine first.")
+    # mc_allmodelcluster must be the ENCODE combine's filtered compendium (C5): once the final export has run, mc_allmodelcluster_filtered_path
+    # holds the final one, which a new kernel loads as mc_allmodelcluster (and C6 would be built from C6)
+    if CompositeArgs.ism_class_col in mc_allmodelcluster.columns():
+        raise ValueError(f"mc_allmodelcluster is already a final compendium (it has {CompositeArgs.ism_class_col}): rerun the ENCODE combine first.")
 
-    # ENCODE: Single: the filtered crossclusters outside the composites of the ISM analysis (cpaths.mc_composite_path, as
-    # loaded under "ISM Cooperativity"), whatever mc_crosscluster's composite flags say: resumed after the ISM runs, mc_crosscluster may
+    # ENCODE: Single: the filtered allmodelclusters outside the composites of the ISM analysis (cpaths.mc_composite_path, as
+    # loaded under "ISM Cooperativity"), whatever mc_allmodelcluster's composite flags say: resumed after the ISM runs, mc_allmodelcluster may
     # hold other flags than the MBF that selected the composites (e.g. an earlier ENCODE combine's, without the MBF). The
-    # composites dropped as errors ("Drop: Errors": core or flank label "_...") stay out of C5.
+    # composites dropped as errors ("Drop: Errors": core or flank label "_...") stay out of C6.
     mc_encode_composite_ids = set(MotifCompendium.load(cpaths.mc_composite_path, safe=args.safe)[MetadataCols.unique_id_col].astype(str))
-    mc_crosscluster_error = (mc_crosscluster[MetadataCols.composite_col] == True) & (
-        mc_crosscluster[LabelCols.label_core_col].astype(str).str.startswith("_") | mc_crosscluster[LabelCols.label_flank_col].astype(str).str.startswith("_")
+    mc_allmodelcluster_error = (mc_allmodelcluster[MetadataCols.composite_col] == True) & (
+        mc_allmodelcluster[LabelCols.label_core_col].astype(str).str.startswith("_") | mc_allmodelcluster[LabelCols.label_flank_col].astype(str).str.startswith("_")
     )
-    mc_crosscluster_single = mc_crosscluster[~mc_crosscluster[MetadataCols.unique_id_col].astype(str).isin(mc_encode_composite_ids) & ~mc_crosscluster_error]
-    logging.info(f"C5 singles: {len(mc_crosscluster_single)} of {len(mc_crosscluster)} filtered crossclusters "
-                 f"({len(mc_encode_composite_ids)} composites, {int(mc_crosscluster_error.sum())} dropped as errors)")
-    # Singles named as composites: the combine names its crossclusters (prename, from label_readable) before its
+    mc_allmodelcluster_single = mc_allmodelcluster[~mc_allmodelcluster[MetadataCols.unique_id_col].astype(str).isin(mc_encode_composite_ids) & ~mc_allmodelcluster_error]
+    logging.info(f"C6 singles: {len(mc_allmodelcluster_single)} of {len(mc_allmodelcluster)} filtered allmodelclusters "
+                 f"({len(mc_encode_composite_ids)} composites, {int(mc_allmodelcluster_error.sum())} dropped as errors)")
+    # Singles named as composites: the combine names its allmodelclusters (prename, from label_readable) before its
     # Bellman step, which can turn a low-confidence composite into a single (pipeline_encode.py, assign_mbf_composites():
     # label, core and flank labels rewritten, label_readable and prename kept). Such a single is named by its final label
-    renamed = rename_singles_named_as_composites(mc_crosscluster_single)
+    renamed = rename_singles_named_as_composites(mc_allmodelcluster_single)
     if renamed:
-        logging.info(f"C5 singles named as composites by the combine, renamed by their label: {renamed}")
+        logging.info(f"C6 singles named as composites by the combine, renamed by their label: {renamed}")
 
     # Re-Combine: Full ENCODE MotifCompendium
-    mc_encode_columns = list(dict.fromkeys(mc_crosscluster_single.columns() + mc_encode_composite.columns()))  # in order: reproducible
-    mc_encode_images = list(dict.fromkeys(mc_crosscluster_single.images() + mc_encode_composite.images()))
+    mc_encode_columns = list(dict.fromkeys(mc_allmodelcluster_single.columns() + mc_encode_composite.columns()))  # in order: reproducible
+    mc_encode_images = list(dict.fromkeys(mc_allmodelcluster_single.images() + mc_encode_composite.images()))
 
-    for mc_encode_i in [mc_crosscluster_single, mc_encode_composite]:
+    for mc_encode_i in [mc_allmodelcluster_single, mc_encode_composite]:
         for col in mc_encode_columns:
             if col not in mc_encode_i.columns():
                 mc_encode_i.metadata[col] = [None] * len(mc_encode_i)
@@ -519,29 +519,29 @@ def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered,
                 mc_encode_i.set_images(image_name=image_col, images=[None] * len(mc_encode_i))
 
     mc_encode = MotifCompendium.combine(
-        [mc_crosscluster_single, mc_encode_composite],
+        [mc_allmodelcluster_single, mc_encode_composite],
         safe=args.safe,
-    ) if len(mc_encode_composite) else mc_crosscluster_single  # No composites: the singles
+    ) if len(mc_encode_composite) else mc_allmodelcluster_single  # No composites: the singles
 
     ## Name: MCID
     # MCID
-    mc_encode[MetadataCols.unique_id_col] = unique_id_initial + f".{CompositeArgs.mcid_level}." + mc_encode.metadata.index.map('{:08d}'.format)
+    mc_encode[MetadataCols.unique_id_col] = unique_id_initial + f"_{CompositeArgs.mcid_level}_" + mc_encode.metadata.index.map('{:08d}'.format)
 
-    ### ENCODECLUSTER LEVEL (C5) ------------------------------------------------------------------------------
-    # Numbered (as a clustering), with C5 MCIDs, named, with each crosscluster of the combine (C4) mapped to its
+    ### ENCODECLUSTER LEVEL (C6) ------------------------------------------------------------------------------
+    # Numbered (as a clustering), with C6 MCIDs, named, with each allmodelcluster of the combine (C5) mapped to its
     # encodecluster (or why it has none)
-    logging.info("Encodecluster level (C5)...")
+    logging.info("Encodecluster level (C6)...")
     mc_encodecluster, encodecluster_membership_df, num_left_out = final_encode_compendium(
-        mc_encode, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_nosynergy,
-        f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
+        mc_encode, mc_allmodelcluster_filtered, mc_allmodelcluster_removed, mc_encode_composite_nosynergy,
+        f"{unique_id_initial}_{CompositeArgs.mcid_level}_", safe=args.safe,
     )
-    # Its removed compendium (--save-all): the crossclusters left out
+    # Its removed compendium (--save-all): the allmodelclusters left out
     mc_encodecluster_removed = removed_encode_compendium(
-        mc_encodecluster, encodecluster_membership_df, mc_crosscluster_filtered, mc_encode_composite_nosynergy,
-        f"{unique_id_initial}.{CompositeArgs.mcid_level}.", safe=args.safe,
+        mc_encodecluster, encodecluster_membership_df, mc_allmodelcluster_filtered, mc_encode_composite_nosynergy,
+        f"{unique_id_initial}_{CompositeArgs.mcid_level}_", safe=args.safe,
     ) if args.save_all else None
 
-    # Stale with a new C5: the motif index of an earlier one (the propagate's, which the hits read: written again by
+    # Stale with a new C6: the motif index of an earlier one (the propagate's, which the hits read: written again by
     # --update-constituents now or only); without --save-all, an earlier run's removed compendium
     stale_paths = [cpaths.metadata_encodecluster_motif_index_path]
     if not args.save_all:
@@ -550,9 +550,9 @@ def encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered,
     for path in stale_paths:
         if os.path.exists(path):
             os.remove(path)
-            logging.info(f"Removed (an earlier C5's): {path}")
+            logging.info(f"Removed (an earlier C6's): {path}")
 
-    # #### Export: the encodecluster level (<composite-dir>); added to the crossclusters and every level below
+    # #### Export: the encodecluster level (<composite-dir>); added to the allmodelclusters and every level below
     # (--update-constituents now)
     pipeline_encode.export_encodecluster_level(args, cpaths, mc_encodecluster, encodecluster_membership_df, html_column_desc_dict,
                                                mc_encodecluster_removed=mc_encodecluster_removed)
@@ -610,32 +610,32 @@ def run_encode_composite(args):
     )
 
     ### PATHS --------------------------------------------------------------------
-    paths = pipeline_encode.crosscluster_paths(args)
+    paths = pipeline_encode.allmodelcluster_paths(args)
     cpaths = pipeline_encode.composite_paths(getattr(args, "composite_dir", None) or pipeline_encode.default_composite_dir(args.output_dir))
     logging.info(f"Composites: {cpaths.composite_dir}")
 
     ## Derived identifiers
-    unique_id_initial = f'{MetadataCols.unique_id_col}.{args.mcid_version}'
-    crosscluster_cluster_col = pipeline_encode.crosscluster_cluster_col_name()
+    unique_id_initial = configs.mcid_root(MetadataCols.unique_id_col, args.mcid_version)
+    allmodelcluster_cluster_col = pipeline_encode.allmodelcluster_cluster_col_name()
 
     ## HTML column descriptions
     html_column_desc_df = pd.read_csv(args.column_desc_tsv, sep="\t", header=0)
     html_column_desc_dict = html_column_desc_df.set_index('column_name')['column_desc'].to_dict()
 
     ### INPUTS -------------------------------------------------------------------
-    # The ENCODE stage's compendium (C4): filtered (the singles and the composites, with their decomposition) and
-    # removed crossclusters (from its _all compendium: the _removed one is saved with --save-all only)
+    # The ENCODE stage's compendium (C5): filtered (the singles and the composites, with their decomposition) and
+    # removed allmodelclusters (from its _all compendium: the _removed one is saved with --save-all only)
     logging.info("Loading the ENCODE compendia (pipeline_encode.py)...")
-    mc_crosscluster = MotifCompendium.load(paths.mc_crosscluster_filtered_path, safe=args.safe)
-    mc_crosscluster_all = MotifCompendium.load(paths.mc_crosscluster_path, safe=args.safe)
-    mc_crosscluster_removed = mc_crosscluster_all[mc_crosscluster_all[FilterArgs.filter_flag_col].astype(bool).to_numpy()]
-    del mc_crosscluster_all
-    if CompositeArgs.ism_class_col in mc_crosscluster.columns():
+    mc_allmodelcluster = MotifCompendium.load(paths.mc_allmodelcluster_filtered_path, safe=args.safe)
+    mc_allmodelcluster_all = MotifCompendium.load(paths.mc_allmodelcluster_path, safe=args.safe)
+    mc_allmodelcluster_removed = mc_allmodelcluster_all[mc_allmodelcluster_all[FilterArgs.filter_flag_col].astype(bool).to_numpy()]
+    del mc_allmodelcluster_all
+    if CompositeArgs.ism_class_col in mc_allmodelcluster.columns():
         raise ValueError(
-            f"{paths.mc_crosscluster_filtered_path} is already the final compendium of an earlier run of this stage "
+            f"{paths.mc_allmodelcluster_filtered_path} is already the final compendium of an earlier run of this stage "
             f"({CompositeArgs.ism_class_col}), not the ENCODE stage's: rerun pipeline_encode.py before this stage."
         )
-    mc_crosscluster_filtered = mc_crosscluster
+    mc_allmodelcluster_filtered = mc_allmodelcluster
 
     # References: without multimers, IC-scaled, with their reference cluster and its label
     logging.info("Loading reference motif databases...")
@@ -686,20 +686,20 @@ def run_encode_composite(args):
                           cpaths.metadata_composite_ism_motifs_path, cpaths.metadata_composite_ism_motifs_agg_path)
 
     def c5_without_composites(mc_encode_composite_empty):
-        """C5 without composites (none, or none with ISM results; the ones there are left out): the singles. The ISM
+        """C6 without composites (none, or none with ISM results; the ones there are left out): the singles. The ISM
         outputs of an earlier run (other composites) are deleted."""
         for path in ism_evidence_paths + (cpaths.mc_composite_ism_dedup_path, cpaths.html_composite_ism_path,
                                           cpaths.html_composite_ism_dedup_path):
             if os.path.exists(path):
                 os.remove(path)
-        encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite_empty,
+        encodecluster_level(args, cpaths, mc_allmodelcluster, mc_allmodelcluster_filtered, mc_allmodelcluster_removed, mc_encode_composite_empty,
                             mc_encode_composite_empty, unique_id_initial, html_column_desc_dict, log_path)
 
     if len(mc_encode_composite) == 0:
         # The combine found no composites (so the ISM stage ran none): no ISM evidence to read, nothing to classify or
-        # merge; C5 is the singles
-        logging.info("No composites: the ISM cooperativity and the merge are skipped; the encodecluster level (C5) is "
-                     "the filtered crossclusters")
+        # merge; C6 is the singles
+        logging.info("No composites: the ISM cooperativity and the merge are skipped; the encodecluster level (C6) is "
+                     "the filtered allmodelclusters")
         c5_without_composites(mc_encode_composite)
         return
     if not args.save_all:
@@ -852,10 +852,10 @@ def run_encode_composite(args):
         logging.warning(f"{len(missing_runs)} ISM runs without results (contribs_mean.h5, results.tsv), left out: e.g. {missing_runs[:3]}")
     if mismatched_runs:
         logging.warning(f"{len(mismatched_runs)} ISM runs not of their composite and model (config.tsv), left out: e.g. {mismatched_runs[:3]}")
-    # Composites without ISM results: left out of C5, as the composites without subunits (flag type
+    # Composites without ISM results: left out of C6, as the composites without subunits (flag type
     # composite-unannotated: final_encode_compendium())
     if not has_ism.all():
-        logging.warning(f"{int((~has_ism).sum())} composites without ISM results, left out of C5 "
+        logging.warning(f"{int((~has_ism).sum())} composites without ISM results, left out of C6 "
                         f"({CompositeArgs.flag_type_unannotated}): e.g. {composite_names[~has_ism].tolist()[:5]}")
         mc_encode_composite = mc_encode_composite[has_ism.tolist()]  # By mask (v1: no empty list of positions)
     if not has_ism.any():
@@ -1189,11 +1189,11 @@ def run_encode_composite(args):
     mc_encode_composite[CompositeArgs.duplicate_num_members_col] = 1
     mc_encode_composite[CompositeArgs.duplicate_score_col] = 0.0
 
-    # Each composite's ISM runs: its C4 MCID (as in duplicate_members_col), model (ID) and class rank
+    # Each composite's ISM runs: its C5 MCID (as in duplicate_members_col), model (ID) and class rank
     ism_runs = mc_encode_composite_ism_motifs.metadata[[MetadataCols.name_col, MetadataCols.id_col, CompositeArgs.ism_class_rank_col]].copy()
     ism_runs["_member"] = ism_runs[MetadataCols.name_col].map(pd.Series(
         mc_encode_composite[MetadataCols.unique_id_col].astype(str).to_numpy(), index=mc_encode_composite[MetadataCols.name_col].to_numpy()))
-    # A merged composite's labels: its representative's (comma-joined ones would give C5 names with commas)
+    # A merged composite's labels: its representative's (comma-joined ones would give C6 names with commas)
     representative_label_cols = {
         MetadataCols.name_col, MetadataCols.prename_col, MetadataCols.simple_name_col, LabelCols.label_col,
         LabelCols.label_readable_col, LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col,
@@ -1203,7 +1203,7 @@ def run_encode_composite(args):
 
     def ism_run_counts(members):
         """
-        Per merged composite (members: its C4 MCIDs, comma-joined; index: the merged composites), its models with ISM
+        Per merged composite (members: its C5 MCIDs, comma-joined; index: the merged composites), its models with ISM
         results (num_ism_runs) by class (n_encids_*): each model once, at its strongest class across the members (a
         model of two members is not counted twice).
         """
@@ -1414,41 +1414,41 @@ def run_encode_composite(args):
         mc_encode_composite[ref_readable_name_col] = mc_encode_composite[f'{ReferenceMatchCols.ref_col}_name{i}'].map(reference_name_map)
 
     # cateogory: Mask
-    mask_direct_crosscluster = mc_encode_composite[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
-    mask_nondirect_crosscluster = ~mask_direct_crosscluster
-    mask_monomer_crosscluster_nondirect = (
-        mask_nondirect_crosscluster
+    mask_direct_allmodelcluster = mc_encode_composite[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:4]), na=False)
+    mask_nondirect_allmodelcluster = ~mask_direct_allmodelcluster
+    mask_monomer_allmodelcluster_nondirect = (
+        mask_nondirect_allmodelcluster
         & (mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
         & ~(mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
         & ~(mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
     )
-    mask_dimer_crosscluster_nondirect = (
-        mask_nondirect_crosscluster
+    mask_dimer_allmodelcluster_nondirect = (
+        mask_nondirect_allmodelcluster
         & (mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
         & (mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
         & ~(mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
     )
-    mask_trimer_crosscluster_nondirect = (
-        mask_nondirect_crosscluster
+    mask_trimer_allmodelcluster_nondirect = (
+        mask_nondirect_allmodelcluster
         & (mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
         & (mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score)
         & (mc_encode_composite[f'{ReferenceMatchCols.ref_col}_score2'] > MotifMatchArgs.min_composite_score)
     )
-    mask_multimer_crosscluster_nondirect = (
-        mask_dimer_crosscluster_nondirect | mask_trimer_crosscluster_nondirect
+    mask_multimer_allmodelcluster_nondirect = (
+        mask_dimer_allmodelcluster_nondirect | mask_trimer_allmodelcluster_nondirect
     )
     mask_matched_modelcluster_nondirect = (
-        mask_monomer_crosscluster_nondirect | mask_dimer_crosscluster_nondirect | mask_trimer_crosscluster_nondirect
+        mask_monomer_allmodelcluster_nondirect | mask_dimer_allmodelcluster_nondirect | mask_trimer_allmodelcluster_nondirect
     )
 
     # Dimer-style notation
     mc_encode_composite.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_col] = mc_encode_composite.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
     mc_encode_composite.metadata.loc[mask_matched_modelcluster_nondirect, LabelCols.label_core_readable_col] = mc_encode_composite.metadata.loc[mask_matched_modelcluster_nondirect, ref_readable_name_cols[0]]
-    mc_encode_composite.metadata.loc[mask_dimer_crosscluster_nondirect, LabelCols.label_flank_col] = mc_encode_composite.metadata.loc[mask_dimer_crosscluster_nondirect, ref_readable_name_cols[1]]
-    if mask_trimer_crosscluster_nondirect.any():
-        mc_encode_composite.metadata.loc[mask_trimer_crosscluster_nondirect, LabelCols.label_flank_col] = mc_encode_composite.metadata.loc[mask_trimer_crosscluster_nondirect, ref_readable_name_cols[1]] + "::" + mc_encode_composite.metadata.loc[mask_trimer_crosscluster_nondirect, ref_readable_name_cols[2]]
-    # mc_encode_composite.metadata.loc[mask_dimer_crosscluster_nondirect, num_subunit_col] = 2
-    # mc_encode_composite.metadata.loc[mask_trimer_crosscluster_nondirect, num_subunit_col] = 3
+    mc_encode_composite.metadata.loc[mask_dimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_encode_composite.metadata.loc[mask_dimer_allmodelcluster_nondirect, ref_readable_name_cols[1]]
+    if mask_trimer_allmodelcluster_nondirect.any():
+        mc_encode_composite.metadata.loc[mask_trimer_allmodelcluster_nondirect, LabelCols.label_flank_col] = mc_encode_composite.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[1]] + "::" + mc_encode_composite.metadata.loc[mask_trimer_allmodelcluster_nondirect, ref_readable_name_cols[2]]
+    # mc_encode_composite.metadata.loc[mask_dimer_allmodelcluster_nondirect, num_subunit_col] = 2
+    # mc_encode_composite.metadata.loc[mask_trimer_allmodelcluster_nondirect, num_subunit_col] = 3
     # mc_encode_composite.metadata[MetadataCols.composite_col] = mc_encode_composite.metadata[num_subunit_col] > min_composite_subunit
 
     # # Trimer-style notation
@@ -2053,9 +2053,9 @@ def run_encode_composite(args):
     # Save MotifCompendium: ENCODE composite with ISM metadata and merged duplicates
     save_replace(mc_encode_composite, cpaths.mc_composite_ism_dedup_path)
 
-    # ### Re-combine all: ENCODE MotifCompendium (C5)
+    # ### Re-combine all: ENCODE MotifCompendium (C6)
 
-    encodecluster_level(args, cpaths, mc_crosscluster, mc_crosscluster_filtered, mc_crosscluster_removed, mc_encode_composite,
+    encodecluster_level(args, cpaths, mc_allmodelcluster, mc_allmodelcluster_filtered, mc_allmodelcluster_removed, mc_encode_composite,
                         mc_encode_composite_nosynergy, unique_id_initial, html_column_desc_dict, log_path)
 
 

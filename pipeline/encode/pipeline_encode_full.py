@@ -14,18 +14,18 @@ Runs the full atlas hierarchy from a single CLI, in order:
   7. ProCap atlas   - counts head    : motif -> cell-type cluster -> contribcluster
   8. ProCap atlas   - profile head   : motif -> cell-type cluster -> contribcluster
   9. ProCap atlas   - combine        : counts + profile contribclusters -> modelcluster
- 10. ENCODE         - combine        : TF + Chromatin + ProCap modelclusters -> crosscluster, and its composites
+ 10. ENCODE         - combine        : TF + Chromatin + ProCap modelclusters -> allmodelcluster, and its composites
  11. ENCODE         - composite ISM  : ISM cooperativity of each composite, per model
- 12. ENCODE         - composite      : composites merged by cooperativity -> encodecluster level (C5)
- 13. ENCODE         - propagate      : the levels below C5 updated, from C5 down (see below)
+ 12. ENCODE         - composite      : composites merged by cooperativity -> encodecluster level (C6)
+ 13. ENCODE         - propagate      : the levels below C6 updated, from C6 down (see below)
  14. ENCODE         - hits           : FiNeMo hits indexed and annotated with the encodeclusters
 
-Each clustering stage (3, 6, 9: modelclusters; 10: crossclusters; 12: encodeclusters) writes only its own level:
-the levels below it are left as they were made until C5 is (each stage's --update-constituents defer). Stage 13 then updates them
+Each clustering stage (3, 6, 9: modelclusters; 10: allmodelclusters; 12: encodeclusters) writes only its own level:
+the levels below it are left as they were made until C6 is (each stage's --update-constituents defer). Stage 13 then updates them
 (each stage's --update-constituents only), in the order the levels were made, so that each ends with the last one's: each
-atlas's levels get their modelcluster; every atlas level and the motif indexes their crosscluster (names, final flags,
-confidence; re-split, exported); the crossclusters, every atlas level and the motif indexes their encodecluster,
-and the encodecluster level its motif index. To check C5 first: --stages ... encode-composite, then
+atlas's levels get their modelcluster; every atlas level and the motif indexes their allmodelcluster (names, final flags,
+confidence; re-split, exported); the allmodelclusters, every atlas level and the motif indexes their encodecluster,
+and the encodecluster level its motif index. To check C6 first: --stages ... encode-composite, then
 --stages encode-propagate encode-hits.
 
 The stages are imported from the atlas pipelines, not copied: pipeline/bpnet/pipeline_bpnet.py (TF),
@@ -45,7 +45,7 @@ outputs are wired directly into the next stage's inputs:
   <root>/bpnet/counts         <root>/bpnet/profile        <root>/bpnet/combined
   <root>/chrombpnet/counts    <root>/chrombpnet/profile   <root>/chrombpnet/combined
   <root>/procapnet/counts     <root>/procapnet/profile    <root>/procapnet/combined
-  <root>/cross                <root>/encode               <root>/encode/ism
+  <root>/all-models                <root>/encode               <root>/encode/ism
 """
 import os
 import sys
@@ -106,8 +106,8 @@ STAGES = {
     "procap-combine": ("ProCap atlas: combine counts + profile", "pipeline_procapnet"),
     "encode-combine": ("ENCODE: combine TF + Chromatin + ProCap modelclusters", "pipeline_encode"),
     "encode-composite-ism": ("ENCODE: ISM cooperativity of the composites, per model", None),
-    "encode-composite": ("ENCODE: composites merged by cooperativity -> encodecluster level (C5)", "pipeline_encode_composite"),
-    "encode-propagate": ("ENCODE: the levels below C5 updated, from C5 down", None),
+    "encode-composite": ("ENCODE: composites merged by cooperativity -> encodecluster level (C6)", "pipeline_encode_composite"),
+    "encode-propagate": ("ENCODE: the levels below C6 updated, from C6 down", None),
     "encode-hits":    ("ENCODE: FiNeMo hits indexed and annotated", "pipeline_encode_hits"),
 }
 STAGE_ORDER = list(STAGES)
@@ -257,7 +257,7 @@ def setup_parser():
     parser.add_argument("--mc-qc-pass-lowq", type=str, default=None,
                         help="ENCODE stage (optional): low-quality MotifCompendium object (.mc) from the prior QC-pass run.")
     parser.add_argument("--metadata-edited", type=str, default=None,
-                        help="ENCODE stage (optional): manually edited filtered-metadata CSV, this run's C4 metadata curated "
+                        help="ENCODE stage (optional): manually edited filtered-metadata CSV, this run's C5 metadata curated "
                              "(rows matched by MCID; a sheet of another run is refused).")
     parser.add_argument("--hg38-fasta", type=str, default=None,
                         help="ENCODE hits stage: hg38 genome FASTA, for hits annotation (and the composite ISM stage's "
@@ -328,14 +328,14 @@ def stage_dirs(root):
     return {
         "tf-counts":      os.path.join(root, "bpnet", "counts"),
         "tf-profile":     os.path.join(root, "bpnet", "profile"),
-        "tf-combine":     os.path.join(root, "bpnet", "combined"),
+        "tf-combine":     os.path.join(root, "bpnet", "all-heads"),
         "chrom-counts":   os.path.join(root, "chrombpnet", "counts"),
         "chrom-profile":  os.path.join(root, "chrombpnet", "profile"),
-        "chrom-combine":  os.path.join(root, "chrombpnet", "combined"),
+        "chrom-combine":  os.path.join(root, "chrombpnet", "all-heads"),
         "procap-counts":  os.path.join(root, "procapnet", "counts"),
         "procap-profile": os.path.join(root, "procapnet", "profile"),
-        "procap-combine": os.path.join(root, "procapnet", "combined"),
-        "encode-combine": os.path.join(root, "cross"),
+        "procap-combine": os.path.join(root, "procapnet", "all-heads"),
+        "encode-combine": os.path.join(root, "all-models"),
         "encode-composite-ism": os.path.join(root, "encode", "ism"),
         "encode-composite": os.path.join(root, "encode"),
         "encode-propagate": root,
@@ -439,12 +439,12 @@ if __name__ == "__main__":
             chrom_dir=DIRS["chrom-combine"],
             chrom_counts_dir=DIRS["chrom-counts"],
             chrom_profile_dir=DIRS["chrom-profile"],
-            tf_combined_dir=DIRS["tf-combine"],
-            chrom_combined_dir=DIRS["chrom-combine"],
+            tf_all_heads_dir=DIRS["tf-combine"],
+            chrom_all_heads_dir=DIRS["chrom-combine"],
             procap_dir=DIRS["procap-combine"],
             procap_counts_dir=DIRS["procap-counts"],
             procap_profile_dir=DIRS["procap-profile"],
-            procap_combined_dir=DIRS["procap-combine"],
+            procap_all_heads_dir=DIRS["procap-combine"],
         )
 
         # --- 1/2, 4/5 & 7/8: per-head sequential clustering -----------------------
@@ -505,12 +505,12 @@ if __name__ == "__main__":
             logging.info("Running: " + " ".join(command))
             subprocess.run(command, check=True)
 
-        # --- 12: merge the composites by cooperativity: the encodecluster level (C5) ---
+        # --- 12: merge the composites by cooperativity: the encodecluster level (C6) ---
         elif stage == "encode-composite":
             pipeline_encode_composite.run_encode_composite(stage_args(args, **encode_args, update_constituents="defer"))
 
-        # --- 13: the levels below C5, in the order they were made: each atlas's (their modelcluster), then the
-        #         crossclusters' (every atlas level, motif indexes), then the encodeclusters' -------------
+        # --- 13: the levels below C6, in the order they were made: each atlas's (their modelcluster), then the
+        #         allmodelclusters' (every atlas level, motif indexes), then the encodeclusters' -------------
         elif stage == "encode-propagate":
             for atlas_key, (module, _, _, run_constituents) in ATLAS_PIPELINES.items():
                 module.set_default_configs()
@@ -522,7 +522,7 @@ if __name__ == "__main__":
                     profile_dir=DIRS[f"{atlas_key}-profile"],
                 ))
             pipeline_encode.set_default_configs()
-            pipeline_encode.run_crosscluster_constituents(stage_args(args, **encode_args))
+            pipeline_encode.run_allmodelcluster_constituents(stage_args(args, **encode_args))
             pipeline_encode_composite.set_default_configs()
             pipeline_encode.run_encodecluster_constituents(stage_args(args, **encode_args))
 

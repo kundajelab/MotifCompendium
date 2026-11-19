@@ -1,5 +1,36 @@
+import re
 from dataclasses import dataclass, field, asdict, replace
 from typing import List, Tuple, Union
+
+
+## MCID: THE MOTIFCOMPENDIUM IDS OF EVERY LEVEL -----------------------------------------------------------------------
+# MCID_<version>_C<level>_<field>_..._<number>, e.g. MCID_V1_C1_TF_counts_00000001; C2 also its cluster's group after
+# the number, MCID_V1_C2_TF_counts_00000001_CTCF_A (the number right after the level's fields: a level's MCIDs sort in
+# their rows' order). "_" between the fields; within a field, "_", "." and whitespace become "-". Levels: C0 hits (no
+# MCIDs), C1 motif,
+# C2 cluster, C3 contribcluster, C4 modelcluster, C5 allmodelcluster, C6 encodecluster.
+MCID_SEP = "_"
+_MCID_FIELD_SUB = r"[\s_.]+"
+
+
+def mcid_field(value) -> str:
+    """One MCID field: runs of "_", "." and whitespace replaced by "-"."""
+    return re.sub(_MCID_FIELD_SUB, "-", str(value))
+
+
+def mcid_fields(values):
+    """mcid_field() of each value of a pandas Series (its index kept)."""
+    return values.astype(str).str.replace(_MCID_FIELD_SUB, "-", regex=True)
+
+
+def mcid_root(unique_id_col: str, mcid_version: str) -> str:
+    """The start of every MCID: <unique_id_col>_<version>, e.g. MCID_V1."""
+    return unique_id_col + MCID_SEP + mcid_field(mcid_version)
+
+
+def mcid_level(level: int, *fields) -> str:
+    """A level's part of its MCIDs between the root and the number: _C<level>_<field>_..._, e.g. _C1_TF_counts_."""
+    return MCID_SEP + MCID_SEP.join([f"C{level}"] + [mcid_field(field) for field in fields]) + MCID_SEP
 
 
 ## TF-MODISCO -----------------------------------------------------------------------------------------------------
@@ -697,7 +728,7 @@ class VisualizeArgs:
     cluster_name_col: str = 'cluster_name'
     contribcluster_name_col: str = 'contribcluster_name'
     modelcluster_name_col: str = 'modelcluster_name'
-    crosscluster_name_col: str = 'crosscluster_name'  # Set by the ENCODE combine when it writes its final flags back
+    allmodelcluster_name_col: str = 'allmodelcluster_name'  # Set by the ENCODE combine when it writes its final flags back
     contribcluster_name: str = 'Chromatin'
     sort_col: str = 'sort'
 

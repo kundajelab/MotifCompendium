@@ -627,7 +627,8 @@ def main():
     parser.add_argument("--run-dir", required=True, help="ENCODE MotifCompendium run (its raw/ manifests).")
     parser.add_argument("--motif-index", default=None,
                         help="Motif index with each motif's category (default: the encodecluster level's, by which the hits "
-                             "stage labels the hits: <run-dir>/encode/metadata/motifcompendium_encode_motif_index.tsv).")
+                             "stage labels the hits: <run-dir>/encode/metadata/motifcompendium_encodecluster_motif_index.tsv, else the "
+                             "earlier motifcompendium_encode_motif_index.tsv).")
     parser.add_argument("--hits", default="run", choices=["run", "finemo"],
                         help="tables: the run's copies of the hits (its hits stage's, --hits-dir), or FiNeMo's own files "
                              "(raw/finemo_paths_*_counts.tsv), from which they were copied.")
@@ -641,7 +642,10 @@ def main():
     parser.add_argument("--font-path", default=DEFAULT_FONT, help="plots: the figures' font (Arial).")
     parser.add_argument("--contribution", default="abs", choices=["abs", "signed"], help="plots: |SHAP| sums, or vir's signed ones.")
     args = parser.parse_args()
-    args.motif_index = args.motif_index or f"{args.run_dir}/encode/metadata/motifcompendium_encode_motif_index.tsv"
+    args.motif_index = args.motif_index or next(
+        (p for p in (f"{args.run_dir}/encode/metadata/motifcompendium_encodecluster_motif_index.tsv",
+                     f"{args.run_dir}/encode/metadata/motifcompendium_encode_motif_index.tsv") if os.path.exists(p)),
+        f"{args.run_dir}/encode/metadata/motifcompendium_encodecluster_motif_index.tsv")
     args.hits_dir = args.hits_dir or f"{args.run_dir}/encode/export/hits_indexed"
     args.out_dir = args.out_dir or f"{args.run_dir}/analysis/hits_metrics"
     {"tables": cmd_tables, "validate": cmd_validate, "metrics": cmd_metrics, "plots": cmd_plots}[args.command](args)

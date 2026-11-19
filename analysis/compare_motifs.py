@@ -5,7 +5,7 @@ From encode/src/analysis/all_eval_comparison_mc.ipynb, with the ProCap atlas (Pr
 and B, each motif of A is labeled by its best match in B (MotifCompendium.utils.analysis.
 assign_label_from_other_compendium, one submotif, unsigned), and A's motifs are counted by that similarity: > 0.95,
 0.90 - 0.95, 0.85 - 0.90, 0.80 - 0.85, 0.75 - 0.80, < 0.75. The ENCODE sets: the final compendium (--encode-mc) and
-the BPNet, ChromBPNet and ProCapNet atlases (their modelclusters, C3); motifs flagged in --filter-flag-col are left
+the BPNet, ChromBPNet and ProCapNet atlases (their modelclusters, C4); motifs flagged in --filter-flag-col are left
 out. The databases: JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20, CAP-SELEX (Taipale 2025),
 IC-scaled, padded to one length, and in one compendium (--ref-all; built from them and saved there if it does not
 exist, or with --rebuild-ref-all).
@@ -319,10 +319,10 @@ def counts_long(counts: pd.DataFrame, n_motifs: pd.Series, panel: str, counted: 
 #### MAIN ---------------------------------------------------------------------------------------------------------
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--encode-mc", required=True, help="The final ENCODE compendium (C5)")
-    parser.add_argument("--tf-mc", required=True, help="The BPNet atlas's motifs (C3, modelcluster_filtered)")
-    parser.add_argument("--chrom-mc", required=True, help="The ChromBPNet atlas's motifs (C3)")
-    parser.add_argument("--procap-mc", required=True, help="The ProCapNet atlas's motifs (C3)")
+    parser.add_argument("--encode-mc", required=True, help="The final ENCODE compendium (C6)")
+    parser.add_argument("--tf-mc", required=True, help="The BPNet atlas's motifs (C4, modelcluster_filtered)")
+    parser.add_argument("--chrom-mc", required=True, help="The ChromBPNet atlas's motifs (C4)")
+    parser.add_argument("--procap-mc", required=True, help="The ProCapNet atlas's motifs (C4)")
     parser.add_argument("--ref-jaspar", required=True)
     parser.add_argument("--ref-hocomoco", required=True)
     parser.add_argument("--ref-cisbp", required=True)
