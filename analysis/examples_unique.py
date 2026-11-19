@@ -12,8 +12,10 @@ five <= the threshold.
 Of the unique motifs:
   composites  those with a core and a flank reference subunit (composite_reference_*, as the ENCODE pipeline places
               them for its ISM), drawn as examples.py's encode-composites
-  ZNFs        those whose direct type classification (direct_type, its constituents' types joined) contains
-              --znf-direct-type (B-Z: direct beta, ZNF, by B1H alignment); drawn as examples.py's bpnet-znfs, each
+  ZNFs        those whose readable label (label_readable; a part of it: split at "::" and "-") is a ZNF's as the
+              ENCODE BPNet pipeline classifies its TFs at its start (pipeline_bpnet: its family, TFClass family and
+              HumanTF DBD, --tf-class, --human-tf; a ZNF: TFClass family name with "zinc" or "ZF", DBD with "C2H2",
+              family with ZNF, ZSCAN, ZKSCAN or ZBTB, or a family starting with "Z"); drawn as examples.py's bpnet-znfs, each
               with its best B1H-aligned BPNet motif (aligned as pipeline_bpnet aligns them, with the imported
               MotifCompendium's defaults; examples.py's cache, --b1h-cache-dir, reused), those that have one
 Their instances columns as examples.py's (the distance to the TSS: its cache, --tss-cache, extended), on its scale
@@ -36,6 +38,8 @@ import argparse
 import glob
 import logging
 import os
+import re
+import sys
 
 import numpy as np
 import pandas as pd
@@ -49,6 +53,9 @@ import MotifCompendium.analysis.annotation as annotation  # noqa: E402
 
 import compare_motifs  # noqa: E402
 import examples  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pipeline", "bpnet"))
+import pipeline_bpnet  # noqa: E402  (its TF annotation: annotate_family, load_tfclass, annotate_tfclass, annotate_humantf)
 
 DATABASES = [  # (key, label, argument)
     ("JASPAR", "JASPAR 2026 Core", "ref_jaspar"),
@@ -88,19 +95,45 @@ def database_matches(encode_path: str, refs: dict, filter_flag_col: str) -> tupl
     return table.set_index("name"), loaded, mc_encode
 
 
-def classes(encode: pd.DataFrame, znf_direct_type: str) -> pd.DataFrame:
-    """Per final motif (by name): composite (its core and flank reference subunits); ZNF (its direct type
-    classification contains znf_direct_type); its direct types and B1H ZNF references (of its constituents)."""
+def label_parts(label: str) -> list:
+    """A readable label's parts: its composite's subunits ("::") and their merged families ("-")."""
+    return [p for p in re.split(r"::|-", str(label)) if p and p not in EMPTY]
+
+
+def znf_parts(labels, tfclass_path: str, humantf_path: str) -> set:
+    """The label parts that are a ZNF's, as pipeline_bpnet classifies its TFs at its start ("ENCODE: Identify ZNFs"):
+    each part annotated as a TF name (its family, TFClass family, HumanTF DBD), a ZNF's when its TFClass family name
+    contains "zinc" or "ZF", its DBD "C2H2", its family ZNF, ZSCAN, ZKSCAN or ZBTB, or its family starts with "Z"."""
+    pipeline_bpnet.set_default_configs()
+    cols = pipeline_bpnet.TFAnnotationCols
+    parts = pd.DataFrame({"tf": sorted({p for label in labels for p in label_parts(label)})})
+    pipeline_bpnet.annotate_family(parts, "tf")
+    pipeline_bpnet.annotate_tfclass(parts, "tf", pipeline_bpnet.load_tfclass(tfclass_path))
+    pipeline_bpnet.annotate_humantf(parts, "tf", pd.read_csv(humantf_path))
+    mask = (
+        parts[cols.tfclass_family_name_col].astype(str).str.contains("zinc|ZF", case=False, na=False)
+        | parts[cols.humantf_dbd_col].astype(str).str.contains("C2H2", case=False, na=False)
+        | parts[cols.family_col].astype(str).str.contains("ZNF|ZSCAN|ZKSCAN|ZBTB", case=False, na=False)
+        | parts[cols.family_col].astype(str).str.lower().str.startswith("z", na=False)
+    )
+    logging.info(f"ZNF label parts: {int(mask.sum())} of {len(parts)}")
+    return set(parts.loc[mask, "tf"])
+
+
+def classes(encode: pd.DataFrame, znf: set) -> pd.DataFrame:
+    """Per final motif (by name): composite (its core and flank reference subunits); ZNF (a part of its readable
+    label is a ZNF's: znf_parts()), and those parts; its direct types and B1H ZNF references (of its constituents)."""
     direct = encode["direct_type"].astype(str)
     b1h = encode["znf_reference_name_constit_all"].astype(str)
     out = pd.DataFrame({
         "composite": examples.has_composite_reference(encode).to_numpy(),
         "composite_core": encode[f"{examples.COMPOSITE_REF}_name0"].to_numpy(),
         "composite_flank": encode[f"{examples.COMPOSITE_REF}_name1"].to_numpy(),
+        "znf_label_parts": [",".join(p for p in label_parts(label) if p in znf) for label in encode["label_readable"]],
         "direct_type": np.where(direct.isin(EMPTY), "", direct).astype(str),
         "znf_b1h": np.where(b1h.isin(EMPTY), "", b1h).astype(str),
     }, index=encode["name"].to_numpy())
-    out["znf"] = out["direct_type"].map(lambda v: znf_direct_type in [x.strip() for x in v.split(",")]).to_numpy()
+    out["znf"] = out["znf_label_parts"] != ""
     return out
 
 
@@ -125,7 +158,7 @@ def paged(draw, items: list, stem: str) -> list:
 #### REPORT -------------------------------------------------------------------------------------------------------
 REPORT_COLUMNS = ["name", "label_readable", "n_hits_total", "assay", "atlas", "head"]
 TABLE_COLUMNS = ["best_database", "best_name", "best_score", "composite", "composite_core", "composite_flank", "znf",
-                 "direct_type", "znf_b1h", "panel"]
+                 "znf_label_parts", "direct_type", "znf_b1h", "panel"]
 
 
 def write_report(path: str, mc_encode, databases: dict, table: pd.DataFrame, names: list) -> None:
@@ -160,8 +193,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", help="Default: <run-dir>/analysis/examples_unique")
     parser.add_argument("--threshold", type=float, default=0.75,
                         help="Unique: no database motif matches above it (default: 0.75)")
-    parser.add_argument("--znf-direct-type", default="B-Z",
-                        help="A ZNF motif's direct type classification contains this (default: B-Z)")
+    parser.add_argument("--tf-class", required=True, help="TFClass (tfclass.tsv), as pipeline_bpnet's --tf-class")
+    parser.add_argument("--human-tf", required=True,
+                        help="The Human Transcription Factors (DatabaseExtract csv), as pipeline_bpnet's --human-tf")
     parser.add_argument("--tss-cache", help="Default: <run-dir>/analysis/examples/dist_to_tss_hist.npz (extended)")
     parser.add_argument("--b1h-cache-dir", help="examples.py's B1H alignments; default: <run-dir>/analysis/examples")
     parser.add_argument("--filter-flag-col", default="flag_remove")
@@ -191,7 +225,8 @@ def main() -> None:
     matches, databases, mc_encode = database_matches(encode_path, refs, args.filter_flag_col)
     table = encode.set_index("name")[["label_readable", "n_hits_total", "assay", "atlas", "head"]].rename(
         columns={"label_readable": "readable", "n_hits_total": "n_instances"})
-    table = table.join(matches, how="inner").join(classes(encode, args.znf_direct_type))
+    table = table.join(matches, how="inner").join(
+        classes(encode, znf_parts(encode["label_readable"], args.tf_class, args.human_tf)))
     table["unique"] = table["best_score"] <= args.threshold
     logging.info(f"Unique (no database match > {args.threshold:g}): {int(table['unique'].sum())} of {len(table)}")
     for col, source, labels in (("assays", "assay", examples.ASSAYS), ("models", "atlas", examples.MODELS),
