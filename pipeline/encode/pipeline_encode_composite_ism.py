@@ -9,6 +9,15 @@ orientation (spacing ISM) and alone (solo ISM), and the contributions are comput
 (DeepLIFT/SHAP). Per (motif, model), in <output-dir>/<motif>/<ID>/: results.tsv, the mean-reduced predictions and
 contributions, and the figures; pipeline_encode_composite.py reads results.tsv and contribs_mean.h5.
 
+A tri-composite (composite_reference_motif_string2 a non-empty string: subunits A core, B flank, C subflank) gets that
+same run for its core + flank pair (motif_string0/1, composite_reference_spacing: exactly a di-composite's run, so a
+finished one can be reused), and the tri test at its discovered arrangement in <motif>/<ID>/tri/ (run_tri_ism): the
+three subunits, each pair and each single inserted where they sit in the composite motif (no sweep), ABC against each
+pair plus the remaining single, an intersection-union test (p = the largest split p-value). tri/ holds config.tsv,
+results.tsv, contribs_mean.h5 (DeepLIFT/SHAP on the ABC sequences), predictions_tri_mean.h5,
+summarized_effects_tri.tsv, effect_boxplot_tri.pdf and .done (last). A tri-composite's run is done once both <ID>/.done
+and <ID>/tri/.done exist.
+
 Runs in a torch environment with bpnetlite and tangermeme (not MotifCompendium's). The ISM helpers are
 utils_composite_ism.py (HDMA's tangermeme_utils, copied). A SLURM array runs one model per task (--model-idx N);
 without --model-idx, every model of --run-metadata is run, one after the other (a model that fails, e.g. a missing
@@ -68,12 +77,13 @@ from utils_composite_ism import (
     plot_effect_zscores, plot_effect_spacing, plot_effect_spacing_lines,
     plot_effect_solo, plot_profiles_spacing, plot_profiles_solo,
     plot_mean_contributions, plot_contributions_heatmap, plot_profile_heatmap_z,
-    plot_effect_boxplot,
+    plot_effect_boxplot, plot_effect_boxplot_tri,
 )
 
 # The cooperativity test (selection-adjusted Wilcoxon), shared with pipeline_encode_composite_ism_pvalues.py
 utils_ism_stats = _load_sibling("utils_ism_stats", "utils_ism_stats.py")
 from utils_ism_stats import P_VALUE_METHOD, N_FLIPS, excess_matrix, wilcoxon_selection_adjusted
+from utils_ism_stats import TRI_P_VALUE_METHOD, TRI_SPLITS, tri_test
 
 # Column names: the ENCODE configs (configs.py)
 configs = _load_sibling("configs_encode", "configs.py")
@@ -100,8 +110,8 @@ def setup_parser():
     parser.add_argument("--n-flips", type=int, default=N_FLIPS, help=f"Sign flips of the cooperativity test's null distribution (default: {N_FLIPS}; p-values down to 1 / (n_flips + 1)).")
 
     parser.add_argument("--seed", type=int, default=100, help="Random seed for reproducibility (default: 100).")
-    parser.add_argument("--overwrite-all", action="store_true", help="Overwrite existing output files (every step recomputed, the contributions included). Without it, a saved run (finished, or the saved steps of an unfinished one) is reused only if its config.tsv has this run's inputs (motif_name, ENCID, seqA, seqB, observed_spacing, n_spaces and the swept overlaps); else it is recomputed.")
-    parser.add_argument("--skip-done", action="store_true", help="With --overwrite-all: still skip motifs whose .done exists (with this run's inputs in config.tsv), and recompute every step of the others instead of reusing their saved files (reruns of failed runs, whose partial files may be truncated, e.g. by a full disk).")
+    parser.add_argument("--overwrite-all", action="store_true", help="Overwrite existing output files (every step recomputed, the contributions included). Without it, a saved run (finished, or the saved steps of an unfinished one) is reused only if its config.tsv has this run's inputs (motif_name, ENCID, seqA, seqB, observed_spacing, n_spaces and the swept overlaps); else it is recomputed. The same for a tri-composite's tri test, in tri/ (its inputs: the three subunits and their starts, the backgrounds and the folds).")
+    parser.add_argument("--skip-done", action="store_true", help="With --overwrite-all: still skip motifs whose .done exists (with this run's inputs in config.tsv), and recompute every step of the others instead of reusing their saved files (reruns of failed runs, whose partial files may be truncated, e.g. by a full disk). A tri-composite's di run and tri test (tri/.done) are skipped or recomputed each on its own.")
     parser.add_argument("--save-all", action="store_true", help="Additionally save the full per-fold/per-sequence arrays (contribs.h5, predictions.h5, predictions_solo.h5). The mean-reduced files are always written; these are much larger and are not needed by anything downstream.")
 
     parser.add_argument("--skip-interpret", dest="run_interpret", action="store_false", help="Skip model interpretation step.")
@@ -220,11 +230,14 @@ def saved_config_matches(path_config, config_df, input_motifs, max_overlap_fract
     Whether the run saved in a directory, as its config.tsv records it, had this run's inputs (config_df): the same
     motif_name, ENCID, seqA, seqB and observed_spacing, and the same spacing sweep: n_spaces and the swept overlaps of
     each orientation (a config.tsv without max_overlap_fraction is from before that option: motif 2 shaved down to one
-    base). False when config.tsv is missing or cannot be read.
+    base). False when config.tsv is missing or cannot be read, and for a tri test's config.tsv (mode "tri"; a di run's
+    has no mode column).
     """
     try:
         saved = pd.read_csv(path_config, sep="\t", dtype=str, keep_default_na=False).iloc[0]
         new = config_df.iloc[0]
+        if "mode" in saved.index and saved["mode"] != "di":
+            return False
         if any(saved[col] != str(new[col]) for col in ("motif_name", "ENCID", "seqA", "seqB")):
             return False
         spacings = pd.to_numeric(pd.Series([saved["observed_spacing"], new["observed_spacing"]], dtype=object), errors="coerce")
@@ -420,6 +433,282 @@ def rasterized_plot_data(zorder=2.5, dpi=150):
 
 
 
+#### ISM: TRI-COMPOSITES --------------------------------------------------------
+# A tri-composite (tri_subunits: three subunits, A core, B flank and C subflank) gets the usual di run of its core +
+# flank pair in <motif>/<ID>/ and, in <motif>/<ID>/tri/, the tri test at its discovered arrangement (run_tri_ism), on the
+# same models and backgrounds. Its run is done once both .done files exist.
+TRI_SUBSETS = ("ABC", "AB", "AC", "BC", "A", "B", "C")  # every subset of the three subunits inserted
+# The inputs of a tri test, as its config.tsv records them: a saved one is reused only with all of them the same
+TRI_CONFIG_COLUMNS = ("mode", "motif_name", "ENCID", "seqA", "seqB", "seqC", "startA", "startB", "startC",
+                      "n_background_seqs", "seed", "folds")
+
+
+def is_tri_composite(metadata_row):
+    """Whether a composite (its metadata row) is a tri-composite: composite_reference_motif_string2 a non-empty string
+    (a di-composite: no such column, or an empty one: NaN, None)."""
+    seqC = metadata_row.get(f"{composite_ref_col}_{motif_string_col}2")
+    return isinstance(seqC, str) and bool(seqC.strip())
+
+
+def tri_subunits(metadata_row):
+    """
+    The subunits of a tri-composite in role order, {"A": (motif string, start), "B": ..., "C": ...} (A core, B flank,
+    C subflank: composite_reference_motif_string{0,1,2}, each oriented as it matched, and composite_reference_start{j},
+    its first column in the composite motif).
+    """
+    return {role: (str(metadata_row[f"{composite_ref_col}_{motif_string_col}{j}"]),
+                   int(float(metadata_row[f"{composite_ref_col}_start{j}"])))
+            for j, role in enumerate("ABC")}
+
+
+def tri_frame(subunits, length=2 * MIDPOINT):
+    """
+    Where the tri test puts the subunits in a sequence of `length`: their span, [min start, max end) in the composite
+    motif's columns (end = start + the string's length), as one block centred as multisubstitute centres a di
+    arrangement (its first base at length // 2 - span // 2). Returns (frame_start, frame_end, {role: (start, end)}),
+    0-based [start, end) in the sequence.
+    """
+    first = min(start for _, start in subunits.values())
+    span = max(start + len(seq) for seq, start in subunits.values()) - first
+    frame_start = length // 2 - span // 2
+    coords = {role: (frame_start + start - first, frame_start + start - first + len(seq))
+              for role, (seq, start) in subunits.items()}
+    return frame_start, frame_start + span, coords
+
+
+def tri_insert(seqs, subunits, members, frame_start):
+    """
+    The background sequences with the subunits of `members` (e.g. "AC") inserted at their positions in the frame
+    (tri_frame), every other position kept. The members are written in order of start, a later-starting one
+    overwriting the bases it overlaps (also when it is nested in an earlier one), into one frame-long string with N
+    where no member is, which substitute keeps from the background. multisubstitute cannot express this: it places
+    motifs end to end and, for an overlap, shaves the front off the later motif instead.
+    """
+    first = min(start for _, start in subunits.values())
+    span = max(start + len(seq) for seq, start in subunits.values()) - first
+    frame = ["N"] * span
+    for role in sorted(members, key=lambda role: (subunits[role][1], role)):
+        seq, start = subunits[role]
+        frame[start - first:start - first + len(seq)] = seq
+    return substitute(seqs, "".join(frame), start=frame_start)
+
+
+def tri_config_matches(path_config, config_df):
+    """
+    Whether the tri test saved in a tri/ directory, as its config.tsv records it, had this run's inputs (config_df):
+    every TRI_CONFIG_COLUMNS the same (mode "tri", so never a di run's config.tsv). False when config.tsv is missing or
+    cannot be read.
+    """
+    try:
+        saved = pd.read_csv(path_config, sep="\t", dtype=str, keep_default_na=False).iloc[0]
+        new = config_df.iloc[0]
+        return all(saved[col] == str(new[col]) for col in TRI_CONFIG_COLUMNS)
+    except (FileNotFoundError, pd.errors.EmptyDataError, pd.errors.ParserError, KeyError, IndexError, ValueError):
+        return False
+
+
+def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_seq_pairs):
+    """
+    The tri test of one tri-composite (metadata_row: its composite metadata row, read by tri_subunits) and model, in
+    <out_dir>/tri/ (out_dir: its di run's directory, whose files it does not touch), at the discovered arrangement (no
+    sweep): each subset of the three subunits (TRI_SUBSETS) inserted into the backgrounds at its members' positions
+    (tri_frame, tri_insert), with the models and backgrounds of the di run (get_model_seq_pairs(), the (model,
+    backgrounds) pair of each fold); per background, its effect on the log counts, averaged over folds; ABC against
+    each pair plus the remaining single, by sign flips per split and the intersection-union test over the splits
+    (utils_ism_stats.tri_test); and DeepLIFT/SHAP on the ABC sequences.
+
+    Writes config.tsv (its inputs), predictions_tri_mean.h5 (per subset, the fold-averaged log counts per background
+    before and after the insertion: [subset][y_before|y_after]['counts_foldmean'], as predictions_solo_mean.h5),
+    summarized_effects_tri.tsv, contribs_mean.h5 (as the di run's: (backgrounds, 4, length), float16, folds averaged;
+    with --save-all also contribs.h5, per fold), results.tsv, effect_boxplot_tri.pdf, then .done. A saved tri test is
+    reused or recomputed as a di run is (tri_config_matches, --overwrite-all, --skip-done, --overwrite-interpret). An
+    error is logged as "Error processing <name> in <ID>: tri test: ..." (as ism_failures.py reads di errors) and leaves
+    no .done; the di run goes on.
+    """
+    tri_dir = os.path.join(out_dir, "tri")
+    os.makedirs(tri_dir, exist_ok=True)
+
+    datetimenow = datetime.datetime.now().strftime("%Y-%m-%d-%H:%M:%S")
+    tri_ch = logging.FileHandler(os.path.join(tri_dir, f'{encid_j}--{name_i.replace("/", ".")}--tri--{datetimenow}.log'))
+    tri_ch.setLevel(logging.INFO)
+    tri_ch.setFormatter(logging.Formatter('%(asctime)s %(levelname)-8s %(message)s'))
+    ism_logger.addHandler(tri_ch)
+
+    try:
+        path_done = os.path.join(tri_dir, ".done")
+        path_config = os.path.join(tri_dir, "config.tsv")
+        path_predictions_hdf5 = os.path.join(tri_dir, "predictions_tri_mean.h5")
+        path_effects_df = os.path.join(tri_dir, "summarized_effects_tri.tsv")
+        path_contribs_mean_hdf5 = os.path.join(tri_dir, "contribs_mean.h5")
+        path_contribs_all_hdf5 = os.path.join(tri_dir, "contribs.h5")
+        path_results_df = os.path.join(tri_dir, "results.tsv")
+
+        subunits = tri_subunits(metadata_row)
+        frame_start, frame_end, coords = tri_frame(subunits)
+        config_df = pd.DataFrame([{
+            "motif_name": name_i,
+            "ENCID": encid_j,
+            "mode": "tri",
+            **{f"seq{role}": seq for role, (seq, _) in subunits.items()},
+            **{f"start{role}": start for role, (_, start) in subunits.items()},
+            "n_background_seqs": args.n_background_seqs,
+            "seed": args.seed,
+            "folds": ",".join(map(str, folds)),
+            # where the subunits are inserted, 0-based [start, end) in the input window (derived, not compared)
+            "frame_start": frame_start,
+            "frame_end": frame_end,
+        }])
+
+        # A saved tri test (finished, or the saved files of an unfinished one) is reused only with this run's inputs
+        same_inputs = tri_config_matches(path_config, config_df)
+        saved_outputs = [path_done, path_predictions_hdf5, path_effects_df, path_contribs_mean_hdf5, path_contribs_all_hdf5, path_results_df]
+        if not same_inputs and any(os.path.exists(path) for path in saved_outputs):
+            ism_logger.info(f"{name_i} ({encid_j}): the saved tri test has other inputs or no readable config.tsv, recomputing it")
+            for path in saved_outputs:
+                if os.path.exists(path):
+                    os.remove(path)
+        elif (args.skip_done or not args.overwrite_all) and os.path.exists(path_done):
+            ism_logger.info(f"{name_i} ({encid_j}) tri test already done, skipping")
+            return
+        overwrite = args.overwrite_all or not same_inputs
+
+        if os.path.exists(path_done):
+            os.remove(path_done)
+        write_tsv(config_df, path_config)
+
+        ism_logger.info(f"{name_i} ({encid_j}): tri test, " + ", ".join(f"{role}={seq} at {start}" for role, (seq, start) in subunits.items())
+                        + f"; inserted at [{frame_start}, {frame_end})")
+
+        # Every subset inserted -------------------------------------------
+        if not overwrite and os.path.exists(path_predictions_hdf5) and os.path.exists(path_effects_df):
+            ism_logger.info("\tLoading precomputed tri ISM...")
+            tri_reduced = load_nested_h5(path_predictions_hdf5)
+        else:
+            ism_logger.info("\tRunning tri ISM...")
+            y_before_list, y_after_lists = [], {subset: [] for subset in TRI_SUBSETS}
+            with torch.no_grad():
+                for model, seqs in get_model_seq_pairs():
+                    # log counts only: the test reads nothing else
+                    y_before_list.append(predict(model, seqs)[1])
+                    for subset in TRI_SUBSETS:
+                        X_subset = tri_insert(seqs, subunits, subset, frame_start)
+                        y_after_lists[subset].append(predict(model, X_subset)[1])
+                        del X_subset
+            torch.cuda.empty_cache()
+
+            y_before = torch.stack(y_before_list)  # (folds, backgrounds, 1)
+            tri_reduced, effects_rows = {}, []
+            for subset in TRI_SUBSETS:
+                y_after = torch.stack(y_after_lists[subset])
+                y_after_mean, y_after_sd = summarize_across_folds(mean_across_sequences(y_after))
+                y_effect_mean, y_effect_sd = summarize_across_folds(mean_across_sequences(y_after - y_before))
+                # averaged over folds, per background, as reduce_pred_dict's counts_foldmean
+                tri_reduced[subset] = {
+                    "y_before": {"counts_foldmean": y_before.mean(dim=0)},
+                    "y_after": {"counts_foldmean": y_after.mean(dim=0)},
+                }
+                effects_rows.append({
+                    "key": subset,
+                    "counts_after_mean": y_after_mean.squeeze().item(),
+                    "counts_after_sd": y_after_sd.squeeze().item(),
+                    "effect_mean": y_effect_mean.squeeze().item(),
+                    "effect_sd": y_effect_sd.squeeze().item(),
+                })
+            save_nested_h5(path_predictions_hdf5, tri_reduced)
+            write_tsv(pd.DataFrame(effects_rows), path_effects_df)
+
+        # DeepLIFT/SHAP contributions on the ABC sequences --------------------
+        if args.run_interpret:
+            if not (overwrite or args.overwrite_interpret or not os.path.exists(path_contribs_mean_hdf5)):
+                ism_logger.info("\tKeeping the precomputed deep lift shap values")
+            else:
+                ism_logger.info("\tRunning deep lift shap...")
+                tri_attrs = {
+                    "mode": "tri", "frame_start": frame_start, "frame_end": frame_end,
+                    **{f"seq{role}": seq for role, (seq, _) in subunits.items()},
+                    # each subunit's [start, end) in the input window
+                    **{f"{side}_{role}": coord for role, (start, end) in coords.items() for side, coord in (("start", start), ("end", end))},
+                }
+                contributions_list = []
+                for model, seqs in get_model_seq_pairs():
+                    X_abc = tri_insert(seqs, subunits, "ABC", frame_start)
+                    contributions_list.append(deep_lift_shap(CountWrapper(model.model), X_abc.float(), random_state=0, batch_size=16))
+                contributions = torch.stack(contributions_list, dim=0)
+
+                # folds averaged, sequences kept, as the di run's
+                save_array_h5(path_contribs_mean_hdf5, contributions.mean(dim=0), dtype=np.float16, attrs=tri_attrs)
+                if args.save_all:
+                    save_array_h5(path_contribs_all_hdf5, contributions, dtype=np.float16, attrs=tri_attrs)
+
+                del contributions_list, contributions
+                torch.cuda.empty_cache()
+
+        # The test: ABC against each pair plus the remaining single, every split must pass (utils_ism_stats.tri_test)
+        test = tri_test(tri_reduced, n_flips=args.n_flips)
+        results_dict = {
+            "motif_name": name_i,
+            "ENCID": encid_j,
+            "mode": "tri",
+            # role order (core, flank, subflank), at their starts in the composite motif
+            "seq1": subunits["A"][0],
+            "seq2": subunits["B"][0],
+            "seq3": subunits["C"][0],
+            "start1": subunits["A"][1],
+            "start2": subunits["B"][1],
+            "start3": subunits["C"][1],
+            # no sweep: one arrangement, the discovered one
+            "best_orientation": "fixed",
+            "best_spacing": np.nan,
+            "max_Z": np.nan,
+            "entropy": np.nan,
+            "joint_vs_ind_med_distance": np.nan,
+            # the mean ABC effect over backgrounds, from the saved per-background predictions (the same when reloaded)
+            "joint_effect": (tri_reduced["ABC"]["y_after"]["counts_foldmean"].double() - tri_reduced["ABC"]["y_before"]["counts_foldmean"].double()).mean().item(),
+        }
+        for split in TRI_SPLITS:
+            results_dict[f"excess_{split}"] = test[f"excess_{split}"]
+            results_dict[f"p_value_{split}"] = test[f"p_value_{split}"]
+            results_dict[f"p_value_naive_{split}"] = test[f"p_value_naive_{split}"]
+        results_dict.update({
+            "joint_vs_ind_max": test["effect"],
+            "joint_vs_sum_p_value": test["p_value"],
+            "joint_vs_sum_p_value_naive": test["p_value_naive"],
+            "joint_vs_sum_p_value_method": TRI_P_VALUE_METHOD,
+            "joint_vs_sum_n_flips": test["n_flips"],
+            # where the subunits were inserted, 0-based [start, end) in the input window (the contributions' footprint)
+            "frame_start": frame_start,
+            "frame_end": frame_end,
+        })
+        ism_logger.info(results_dict)
+        write_tsv(pd.DataFrame([results_dict]), path_results_df)
+
+        # plot: per background, ABC, each pair plus the remaining single, the pairs and the singles
+        effects = {
+            subset: (tri_reduced[subset]["y_after"]["counts_foldmean"] - tri_reduced[subset]["y_before"]["counts_foldmean"]).reshape(-1).numpy()
+            for subset in TRI_SUBSETS
+        }
+        df_pred_effect = pd.DataFrame({
+            "example": np.arange(len(effects["ABC"])),
+            "ABC": effects["ABC"],
+            **{f"{pair} + {single}": effects[pair] + effects[single] for pair, single in TRI_SPLITS.values()},
+            **{subset: effects[subset] for subset in TRI_SUBSETS[1:]},
+        })
+        plot_effect_boxplot_tri(df_pred_effect, f"Tri test at the discovered arrangement: p = {test['p_value']:.3g}, "
+                                f"smallest mean excess {test['effect']:.3f}", fig_path=os.path.join(tri_dir, "effect_boxplot_tri.pdf"))
+        plt.close("all")
+
+        open(path_done, 'a').close()
+        ism_logger.info(f"\tDone with the tri test of {name_i} in {encid_j}.")
+
+    except Exception as e:
+        ism_logger.error(f"Error processing {name_i} in {encid_j}: tri test: {e}")
+
+    finally:
+        ism_logger.removeHandler(tri_ch)
+        tri_ch.close()
+        torch.cuda.empty_cache()
+
+
 #### ISM: ONE MODEL -------------------------------------------------------------
 def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc_encode_composite_metadata_model_df,
                             encid_metadata_df, genome_fa):
@@ -476,6 +765,12 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
 
         out_dir = os.path.join(args.output_dir, name_i_safe, encid_j)
         os.makedirs(out_dir, exist_ok=True)
+
+        # A tri-composite: first its tri test, in out_dir/tri/ (own config.tsv, log and .done; errors logged there), with
+        # this model's loaded folds; then, as for every composite, the di run of its core + flank pair below
+        if is_tri_composite(mc_encode_composite_metadata_df_i.iloc[0]):
+            run_tri_ism(args, name_i, encid_j, mc_encode_composite_metadata_df_i.iloc[0], out_dir, model_folds_for(encid_metadata_j),
+                        lambda: model_seq_pairs)
 
         datetimenow = datetime.datetime.now().strftime("%Y-%m-%d-%H:%M:%S")
         ism_ch2 = logging.FileHandler(os.path.join(out_dir, f'{encid_j}--{name_i_safe}--{datetimenow}.log'))

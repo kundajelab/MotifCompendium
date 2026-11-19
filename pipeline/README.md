@@ -504,13 +504,16 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
 
 10. `encode-combine` (`pipeline_encode.py`): force-clusters the modelclusters
     into allmodelclusters, annotates and filters them, and decomposes the filtered
-    ones into reference monomers (modified Bellman-Ford), before exporting
-    them (and, at `encode-propagate`, to every level below). Each composite's two
-    subunits (the ISM inputs) are placed by Bellman-Ford too: the best pair of one
-    reference motif of its core label and one of its flank label
-    (`subunit_groups`), trimmed and placed as Bellman-Ford trims and places them
-    (`composite_reference_{name,start,end,motif_string,...}{0,1}`: 0 core, 1
-    flank). The composites and their subunits are written to
+    ones into reference monomers (modified Bellman-Ford, up to 3 subunits: a
+    third makes a tri-composite, its label `core::flank::subflank`), before
+    exporting them (and, at `encode-propagate`, to every level below). Each
+    composite's subunits (the ISM inputs) are placed by Bellman-Ford too, exactly
+    as many as its labels: the best pair of one reference motif of its core label
+    and one of its flank label, a tri-composite's best set of one of each of its
+    core, flank and subflank labels (`subunit_groups`), trimmed and placed as
+    Bellman-Ford trims and places them
+    (`composite_reference_{name,start,end,motif_string,...}{0,1,2}`: 0 core, 1
+    flank, 2 subflank; `num_subunit`). The composites and their subunits are written to
     `encode/` (`export/motifcompendium_encode_composite_metadata{,_model}.tsv`,
     `mc/motifcompendium_encode_composite.mc`). `--all-paths-tsv` (optional)
     adds each model's model, assay and atlas to the per-model table. Its
@@ -518,14 +521,19 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     level's compendia (all, filtered, removed: `.mc`, metadata TSV, MEME, HTML)
     and the motif indexes, with their allmodelclusters.
 11. `encode-composite-ism` (`pipeline_encode_composite_ism.py`): ISM
-    cooperativity of every composite in every model it was found in. It needs
+    cooperativity of every composite in every model it was found in: the sweep of
+    its core and flank over spacings and orientations (`ism/<name>/<model>/`),
+    and for a tri-composite also its discovered arrangement (`ism/<name>/<model>/tri/`:
+    ABC against the best pair plus the remaining single, every split). It needs
     torch, bpnetlite and tangermeme, so `pipeline_encode_full.py` runs it as a
     subprocess of `--ism-python`, model after model; for the full collection,
     run it as a SLURM array instead (`--model-idx`, one model per task), then
     the remaining stages. Its helpers, `utils_composite_ism.py`, are HDMA's
     `tangermeme_utils` (https://github.com/GreenleafLab/HDMA/), copied.
 12. `encode-composite` (`pipeline_encode_composite.py`): classifies the
-    composites by cooperativity (hard, soft, no synergy), merges the duplicate
+    composites by cooperativity (hard, soft, no synergy; a tri run hard or no
+    synergy; a tri-composite without a hard tri run is the di-composite of its
+    core and flank, classed by its sweep: `ism_mode`), merges the duplicate
     ones and the soft and no-synergy ones of the same reference clusters,
     removes the no-synergy ones, and combines the rest with the singles: the
     encodecluster level (C6), written like an allmodelcluster level to

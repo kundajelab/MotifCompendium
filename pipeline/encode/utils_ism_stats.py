@@ -11,6 +11,11 @@ together, are symmetric about 0, as the signed-rank test already assumes at one 
 background's whole row keeps that null, and each flip repeats the selection and the statistic, so the p-value
 accounts for the selection.
 
+A tri-composite (three subunits: A core, B flank, C subflank) is tested only at its discovered arrangement (tri_test):
+nothing is selected, so each split's null is the same sign-flip test on one column. It must beat the best pair plus
+the remaining single for every split (AB+C, AC+B, BC+A): an intersection-union test, whose p-value is the largest of
+the three.
+
 Lightweight (numpy, scipy). Two identical copies: software pipeline/encode/utils_ism_stats.py (used by
 pipeline_encode_composite_ism.py and by the recomputation of finished runs, pipeline_encode_composite_ism_pvalues.py)
 and motifcompendium/encode/src/composite/ism_stats.py (used by ism_composite_models.py, ism_composite_motifs.py, the
@@ -20,8 +25,12 @@ import numpy as np
 from scipy.stats import rankdata, wilcoxon
 
 P_VALUE_METHOD = "wilcoxon_signflip_selection"  # results.tsv joint_vs_sum_p_value_method
+TRI_P_VALUE_METHOD = "signflip_fixed_iut"  # the same of a tri run (tri/results.tsv)
 N_FLIPS = 10000  # p-values down to 1 / (N_FLIPS + 1)
 SEED = 0
+
+# The tri test's splits: the joint effect of A, B and C against a pair's joint effect plus the remaining single's
+TRI_SPLITS = {"AB_C": ("AB", "C"), "AC_B": ("AC", "B"), "BC_A": ("BC", "A")}
 
 
 def _numpy(x):
@@ -102,3 +111,45 @@ def wilcoxon_selection_adjusted(excess, best, n_flips=N_FLIPS, seed=SEED, batch=
         "statistic": float(statistic),
         "n_flips": int(n_flips),
     }
+
+
+def tri_excess(tri_reduced):
+    """
+    Per split XY_Z of TRI_SPLITS and background j: the excess d_j = e_j(ABC) - e_j(XY) - e_j(Z) of the joint effect of
+    the three subunits over the pair's joint effect plus the remaining single's (e: the predicted log-count change from
+    the unedited background, averaged over folds), from the tri test's mean-reduced predictions (tri/
+    predictions_tri_mean.h5: tri_reduced[subset][stage]['counts_foldmean'], per background, for the subsets ABC, AB, AC,
+    BC, A, B, C). Returns {split: d, shape (N,)}.
+    """
+    def effect(subset):
+        stages = tri_reduced[subset]
+        after, before = (_numpy(stages[stage]["counts_foldmean"]).reshape(-1) for stage in ("y_after", "y_before"))
+        return after - before
+
+    return {split: effect("ABC") - effect(pair) - effect(single) for split, (pair, single) in TRI_SPLITS.items()}
+
+
+def tri_test(tri_reduced, n_flips=N_FLIPS, seed=SEED):
+    """
+    The cooperativity test of a tri-composite at its one (discovered) arrangement: per split, the one-sided signed-rank
+    test of d > 0 (tri_excess) with wilcoxon_selection_adjusted's sign-flip null on that one column (nothing to select,
+    so it is the plain sign-flip test of the fixed arrangement), with the same n_flips and seed as a di run. The
+    tri-composite is cooperative only if every split is (its joint effect beats each pair plus the remaining single):
+    an intersection-union test, p = the largest split p-value (level alpha without a multiplicity correction), and its
+    effect the smallest mean excess.
+
+    Returns a dict: per split S, excess_S (mean over backgrounds), p_value_S, p_value_naive_S (scipy's Wilcoxon) and
+    statistic_S; p_value (max over S), p_value_naive (max over S), effect (min over S of excess_S), n_flips.
+    """
+    out = {}
+    for split, d in tri_excess(tri_reduced).items():
+        test = wilcoxon_selection_adjusted(d[:, None], 0, n_flips=n_flips, seed=seed)
+        out[f"excess_{split}"] = float(d.mean())
+        out[f"p_value_{split}"] = test["p_value"]
+        out[f"p_value_naive_{split}"] = test["p_value_naive"]
+        out[f"statistic_{split}"] = test["statistic"]
+    out["p_value"] = max(out[f"p_value_{split}"] for split in TRI_SPLITS)
+    out["p_value_naive"] = max(out[f"p_value_naive_{split}"] for split in TRI_SPLITS)
+    out["effect"] = min(out[f"excess_{split}"] for split in TRI_SPLITS)
+    out["n_flips"] = int(n_flips)
+    return out

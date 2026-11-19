@@ -12,7 +12,9 @@ run directory (reused ISM runs) is split and only this --ism-dir's copy changes.
     python pipeline_encode_composite_ism_pvalues.py --ism-dir <run>/encode/ism [--processes 16] [--n-flips 10000]
         [--overwrite] [--dry-run] [--summary <tsv>]
 
-Runs already recomputed (joint_vs_sum_p_value_method present) are skipped unless --overwrite. --summary (default
+Runs already recomputed (joint_vs_sum_p_value_method present) are skipped unless --overwrite. A tri-composite's tri
+test (<motif>/<ID>/tri/, pipeline_encode_composite_ism.py run_tri_ism) is never read: it is written with its final
+p-value (joint_vs_sum_p_value_method signflip_fixed_iut) and has no sweep to recompute it from. --summary (default
 <ism-dir>/../export/motifcompendium_encode_composite_ism_pvalues.tsv): per run the earlier and the adjusted
 p-value, and checks (the stored best arrangement is the largest mean saved effect; the earlier p-value recomputed).
 """
@@ -47,7 +49,7 @@ NEW_COLUMNS = ["joint_vs_sum_p_value_naive", "joint_vs_sum_p_value_method", "joi
 
 
 def find_runs(ism_dir):
-    """Finished runs: <ism-dir>/<motif>/<ID>/ with .done and results.tsv."""
+    """Finished di runs: <ism-dir>/<motif>/<ID>/ with .done and results.tsv (never a tri test, <motif>/<ID>/tri/)."""
     runs = []
     for motif in sorted(os.listdir(ism_dir)):
         motif_dir = os.path.join(ism_dir, motif)
@@ -82,6 +84,9 @@ def recompute(task):
         results = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
         if len(results) != 1:
             raise ValueError(f"{len(results)} rows in results.tsv")
+        if "mode" in results.columns and results.iloc[0]["mode"] == "tri":  # a tri test's results.tsv: its final p-value
+            out["status"] = "skipped (tri test)"
+            return out
         if "joint_vs_sum_p_value_method" in results.columns and not overwrite:
             out["status"] = "skipped (already recomputed)"
             return out
