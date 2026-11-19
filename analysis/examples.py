@@ -11,11 +11,11 @@ labelled under the bottom row). Logos: MotifCompendium's (LogoPlottingInput, its
 
   encode                the top --top-motifs (20) final motifs by instances; also the best label reference (TF,
                         source) and its logo, oriented as the motif
-  encode-composites     the top --top-composites (5) composite final motifs by instances ("::" in the name) whose
-                        Bellman-Ford decomposition has two subunits; under each, its two subunits (TF, source), their
-                        logos aligned to the composite's (the stored start refined to the best cosine within
-                        +/- --refine-window bp: some stored starts are off by one); a grey box over the three rows
-                        where the two subunits' logos overlap
+  encode-composites     the top --top-composites (5) composite final motifs by instances ("::" in the name) with
+                        their core and flank subunits; under each, those two (TF, source, role), their logos aligned
+                        to the composite's, as the ENCODE pipeline places them for its ISM (composite_reference_*:
+                        the best pair, by the modified Bellman-Ford, of a reference motif of the core label and one
+                        of the flank label); a grey box over the three rows where the two subunits' logos overlap
   bpnet-znfs            the top --top-znfs (5) BPNet ZNF motifs (C1: <run>/bpnet/{counts,profile}/mc/
                         motifcompendium_motif_filtered.mc, of the TFs with a B1H motif) by B1H alignment score, one
                         per final motif; the instances columns: its final motif's (encodecluster_name); under each,
@@ -94,14 +94,12 @@ def read_metadata(path: str) -> pd.DataFrame:
 
 
 def read_motifs(path: str, positions) -> np.ndarray:
-    """Rows of a MotifCompendium file's motifs (positions as its metadata's), without loading the rest."""
-    positions = np.asarray(positions)
-    order = np.argsort(positions)
+    """Rows of a MotifCompendium file's motifs (positions as its metadata's, in any order, repeats allowed: e.g. a
+    composite's core and flank the same reference motif), without loading the rest."""
+    unique, inverse = np.unique(np.asarray(positions, dtype=int), return_inverse=True)
     with h5py.File(path, "r") as f:
-        rows = f["motifs"][positions[order]]
-    out = np.empty_like(rows)
-    out[order] = rows
-    return out
+        rows = f["motifs"][unique]  # h5py: increasing, no repeats
+    return rows[inverse]
 
 
 def ref_label(name: str, tfs: dict) -> str:
@@ -240,20 +238,28 @@ def draw_logo(ax, motif: np.ndarray, pos: int, xmin: int, xmax: int, revcomp: bo
     ax.set_axis_off()
 
 
-def draw_trimmed_logo(ax, motif: np.ndarray, width: int, revcomp: bool = False) -> None:
-    """MotifCompendium's logo (as plot_motif's) of the motif trimmed at TRIM / L (L its stored length), centred on an
-    axis width positions wide (letters as wide in every row of a column)."""
+def logo_trim(motif: np.ndarray) -> float:
+    """The logos' trimming threshold, TRIM / L (L the stored length); 0 (zero flanks only) for a motif so flat that
+    it would trim every position away."""
     trim = TRIM / motif.shape[0]
+    return trim if utils_motif.trim_motif(motif, trim) is not None else 0
+
+
+def draw_trimmed_logo(ax, motif: np.ndarray, width: int, revcomp: bool = False) -> None:
+    """MotifCompendium's logo (as plot_motif's) of the motif trimmed at TRIM / L (L its stored length; logo_trim()),
+    centred on an axis width positions wide (letters as wide in every row of a column)."""
+    trim = logo_trim(motif)
     logo = utils_plotting.LogoPlottingInput(motif=motif, revcomp=revcomp, trim=trim, encode=False, ax=ax)
     utils_plotting._plot_motif_logo(logo)
-    n = len(utils_motif.trim_motif(motif, trim))
+    n = trimmed_length(motif)
     pad = (width - n) / 2
     ax.set_xlim(-0.5 - pad, n - 0.5 + pad)
     ax.set_axis_off()
 
 
 def trimmed_length(motif: np.ndarray) -> int:
-    return len(utils_motif.trim_motif(motif, TRIM / motif.shape[0]))
+    trimmed = utils_motif.trim_motif(motif, logo_trim(motif))
+    return len(trimmed) if trimmed is not None else motif.shape[0]  # all zeros: the whole (empty) motif
 
 
 def text_cell(ax, text: str, sub: str | None = None) -> None:
@@ -364,6 +370,33 @@ def stats_cells(fig, grid, row: int, columns: list, motif: dict, xmax: float, la
             dots_cell(ax, motif[field], keys, last)
 
 
+def axis_cells(fig, grid, row: int, columns: list, xmax: float) -> None:
+    """The stats columns' x axes alone, in their own row (under every row and subrow above it): instances, region
+    types (its legend under it), distance to the TSS, the dot columns' item labels."""
+    for c, (key, _, _) in enumerate(columns):
+        if key not in ("hits", "region", "tss") and key not in DOT_KEYS:
+            continue
+        ax = fig.add_subplot(grid[row, c])
+        ax.patch.set_visible(False)
+        if key == "hits":
+            ax.set_xlim(0, xmax)
+            finish_axis(ax, True, FuncFormatter(lambda x, _: f"{x / 1e6:,.0f}M"))
+        elif key == "region":
+            ax.set_xlim(0, 1)
+            ax.set_xticks([0, 0.5, 1])
+            finish_axis(ax, True, FuncFormatter(lambda x, _: f"{x:.0%}"))
+            region_legend(ax)
+        elif key == "tss":
+            ax.set_xscale("log")
+            ax.set_xlim(1, 1e7)
+            ax.set_xticks([1e1, 1e3, 1e5])
+            finish_axis(ax, True)
+        else:
+            dots_cell(ax, set(), DOT_KEYS[key][1], True)
+            for artist in ax.collections:  # the labels only
+                artist.remove()
+
+
 def panel_figure(columns: list, heights: list):
     """A figure of exact row heights and column widths (inches); no layout engine to rearrange them."""
     widths = [w for *_, w in columns]
@@ -390,7 +423,7 @@ def save(fig, path_stem: str) -> None:
 
 
 #### PANELS -------------------------------------------------------------------------------------------------------
-HEADER_H, ROW_H, SUB_H, FINGER_H, GAP_H = 0.25, 0.42, 0.36, 0.26, 0.14  # inches
+HEADER_H, ROW_H, SUB_H, FINGER_H, GAP_H, AXIS_H = 0.25, 0.42, 0.36, 0.26, 0.14, 0.02  # inches
 
 
 def motif_record(row: pd.Series, motif: np.ndarray, hists: dict) -> dict:
@@ -450,14 +483,16 @@ def subunit_overlap(subunits: list) -> tuple | None:
 
 
 def panel_composites(composites: list, xmax: float, path_stem: str) -> None:
-    """Per composite: its row (name, logo, instances columns), then its two subunits' (TF, source; logo aligned to
-    the composite's); a grey box over the three rows where the subunits overlap. Logos: MotifCompendium's, on the
-    composite's positions: each subunit trimmed at TRIM / L (L its stored length), the window the composite's
-    TRIM / L span widened to its subunits (as plot_motif_stack's trim of a stack)."""
+    """Per composite: its row (name, logo, instances columns), then its two subunits' (TF, source, role: core,
+    flank; logo aligned to the composite's); a grey box over the three rows where the subunits overlap; the x axes
+    under the last subrow. Logos: MotifCompendium's, on the composite's positions: each subunit trimmed at TRIM / L
+    (L its stored length), the window the composite's TRIM / L span widened to its subunits (as plot_motif_stack's
+    trim of a stack)."""
     columns = [c for c in COLUMNS if c[0] not in ("ref_name", "ref_logo")]
     heights = [HEADER_H]
     for k, comp in enumerate(composites):
         heights += [ROW_H] + [SUB_H] * len(comp["subunits"]) + ([GAP_H] if k < len(composites) - 1 else [])
+    heights += [AXIS_H]  # the x axes, under the last subrow
     fig, grid = panel_figure(columns, heights)
     headers(fig, grid, 0, columns)
     rows, r = [], 1
@@ -478,15 +513,15 @@ def panel_composites(composites: list, xmax: float, path_stem: str) -> None:
         text_cell(fig.add_subplot(grid[r, 0]), m["readable"], m["name"])
         draw_logo(fig.add_subplot(grid[r, 1]), m["motif"], 0, xmin, xmax_logo)
         for j, u in enumerate(subunits, start=1):
-            text_cell(fig.add_subplot(grid[r + j, 0]), u["label"])
+            text_cell(fig.add_subplot(grid[r + j, 0]), u["label"], u["role"])
             draw_logo(fig.add_subplot(grid[r + j, 1]), u["display"], u["display_start"], xmin, xmax_logo)
-        last = k == len(composites) - 1
-        stats_cells(fig, grid, r, columns, m, xmax, last)
+        stats_cells(fig, grid, r, columns, m, xmax, False)
         rows.append({**common_columns(m), "motif_length": len(m["motif"]),
                      "overlap": f"{overlap[0]}-{overlap[1] - 1}" if overlap else None,
                      **{f"subunit{j}_{key}": u[key] for j, u in enumerate(subunits, 1)
-                        for key in ("name", "orientation", "start", "stored_start")}})
+                        for key in ("role", "name", "orientation", "start", "end", "score")}})
         r += 1 + len(subunits) + 1
+    axis_cells(fig, grid, len(heights) - 1, columns, xmax)
     save(fig, path_stem)
     write_table(rows, path_stem)
 
@@ -494,12 +529,13 @@ def panel_composites(composites: list, xmax: float, path_stem: str) -> None:
 def panel_znfs(znfs: list, xmax: float, path_stem: str) -> None:
     """Per ZNF motif: its row (name, logo, its final motif's instances columns), then its matched B1H fingers, one
     per row under the logo, each at the height of the motif window it matched; dashed lines at the fingers' edges
-    (logo red: start, logo blue: end) over the motif and every finger. The motif's logo: MotifCompendium's, trimmed
-    at TRIM / L, widened to every finger."""
+    (logo red: start, logo blue: end) over the motif and every finger; the x axes under the last finger. The motif's
+    logo: MotifCompendium's, trimmed at TRIM / L, widened to every finger."""
     columns = [c for c in COLUMNS if c[0] not in ("ref_name", "ref_logo")]
     heights = [HEADER_H]
     for k, z in enumerate(znfs):
         heights += [ROW_H * 1.2] + [FINGER_H] * len(z["fingers"]) + ([GAP_H] if k < len(znfs) - 1 else [])
+    heights += [AXIS_H]  # the x axes, under the last finger
     fig, grid = panel_figure(columns, heights)
     headers(fig, grid, 0, columns)
     rows, r = [], 1
@@ -527,54 +563,80 @@ def panel_znfs(znfs: list, xmax: float, path_stem: str) -> None:
             for x in starts:
                 ax.axvline(x - 0.5, color=LOGO_COLORS["T"], linestyle="--", linewidth=0.4, alpha=0.7)
                 ax.axvline(x + 2.5, color=LOGO_COLORS["C"], linestyle="--", linewidth=0.4, alpha=0.7)
-        stats_cells(fig, grid, r, columns, m, xmax, k == len(znfs) - 1)
+        stats_cells(fig, grid, r, columns, m, xmax, False)
         rows.append({**common_columns(m), "bpnet_motif": z["c1_name"], "head": z["head"],
                      "b1h_score": z["score"], "b1h_isoform": z["isoform"], "orientation": z["orientation"],
                      "alignment": z["alignment"],
                      "fingers": ",".join(f"F{f['finger'] + 1}@{f['start']}" for f in fingers)})
         r += 1 + n_f + 1
+    axis_cells(fig, grid, len(heights) - 1, columns, xmax)
     save(fig, path_stem)
     write_table(rows, path_stem)
 
 
 #### SELECTION ----------------------------------------------------------------------------------------------------
+COMPOSITE_REF = "composite_reference"  # The pipeline's core and flank subunits (pipeline_encode: identify_composites)
+
+
+def has_composite_reference(encode: pd.DataFrame) -> pd.Series:
+    """The composites with their two subunits: a reference motif of the core label and one of the flank label."""
+    return encode[f"{COMPOSITE_REF}_name0"].notna() & encode[f"{COMPOSITE_REF}_name1"].notna()
+
+
 def select_composites(encode: pd.DataFrame, n: int) -> pd.DataFrame:
-    """The top n composites ("::" in the name) by hits whose Bellman-Ford decomposition has two subunits."""
+    """The top n composites ("::" in the name) by hits with their core and flank reference subunits."""
     composite = encode["simple_name"].astype(str).str.contains("::", regex=False)
-    two = encode["bellman_composite_name"].astype(str).str.count("::") == 1
+    paired = has_composite_reference(encode)
     ranked = encode[composite].sort_values("n_hits_total", ascending=False)
-    skipped = ranked[~two.loc[ranked.index]].head(n)
-    chosen = ranked[two.loc[ranked.index]].head(n)
+    chosen = ranked[paired.loc[ranked.index]].head(n)
+    skipped = ranked[~paired.loc[ranked.index]]
     skipped = skipped[skipped["n_hits_total"] > chosen["n_hits_total"].min()]
     if len(skipped):
-        logging.info(f"Composites above the 5th left out (one Bellman-Ford subunit): {skipped['name'].tolist()}")
+        logging.info(f"Composites above the {n}th left out (no core and flank reference): {skipped['name'].tolist()}")
     return chosen
 
 
-def composite_subunits(row: pd.Series, motif: np.ndarray, ref: pd.DataFrame, ref_path: str, window: int,
-                       tfs: dict) -> list:
-    """The two Bellman-Ford subunits of a composite: IC-scaled, trimmed as the decomposition trims them (1/M of
-    the padded length M), reverse complemented when "rev", placed at the stored start refined to the best cosine
-    within +/- window; drawn ("display") trimmed at TRIM / M, at the position that keeps that placement."""
-    names = row["bellman_composite_name"].split("::")
-    orients = row["bellman_composite_orientation"].split("::")
-    starts = [int(s) for s in str(row["bellman_composite_alignment"]).split("::")]
+def composite_subunits(row: pd.Series, stored: np.ndarray, ref: pd.DataFrame, ref_path: str, tfs: dict) -> list:
+    """The composite's two subunits as the ENCODE pipeline places them for its ISM (identify_composites(): the best
+    pair, by the modified Bellman-Ford, of a reference motif of its core label and one of its flank label): per role
+    (0: core, 1: flank), composite_reference_name, _alignment_rc, _start, _end (the stored motif's columns) and
+    _score. Each subunit: the reference motif IC-scaled, its span as Bellman trims it (subunit_trim_spans()), reverse
+    complemented when matched so, at its start on the motif without its zero flanks; drawn ("display") trimmed at
+    TRIM / M (M the reference's length) within that span, at the position that keeps the placement."""
+    first_col = int(np.flatnonzero(np.abs(stored).sum(axis=1) > 0)[0])
+    names = [row[f"{COMPOSITE_REF}_name{j}"] for j in (0, 1)]
     positions = [int(np.flatnonzero(ref["name"].to_numpy() == name)[0]) for name in names]
-    stack = read_motifs(ref_path, positions)
+    stack = utils_motif.ic_scale(read_motifs(ref_path, positions))  # as the pipeline loads its references
+    spans = utils_composite.subunit_trim_spans(stack, True, ic_scale=True)  # Bellman's trimming
     M = stack.shape[1]
     subunits = []
-    for name, orient, start, full in zip(names, orients, starts, stack):
-        full = utils_motif.ic_scale(full[np.newaxis])[0]
-        if orient == "rev":
-            full = full[::-1, ::-1]
-        a1, b1 = span(full, (1 / M) * (1 - 1e-9))  # the decomposition's (trim_motif keeps > threshold x total)
-        sub = full[a1:b1]
-        cosines = window_cosines(motif, sub)
-        refined = max(range(start - window, start + window + 1), key=lambda s: cosines.get(s, -1))
+    for j, (name, full, (s0, s1)) in enumerate(zip(names, stack, spans)):
+        rc = bool(row[f"{COMPOSITE_REF}_alignment_rc{j}"])
+        start = int(row[f"{COMPOSITE_REF}_start{j}"]) - first_col  # on the motif without its zero flanks
+        if rc:
+            full, (s0, s1) = full[::-1, ::-1], (M - s1, M - s0)
         a2, b2 = span(full, TRIM / M)
-        subunits.append({"name": name, "label": ref_label(name, tfs), "orientation": orient, "stored_start": start,
-                         "start": refined, "motif": sub, "display": full[a2:b2], "display_start": refined + a2 - a1})
+        a2, b2 = max(a2, s0), min(b2, s1)
+        subunits.append({"name": name, "label": ref_label(name, tfs), "role": ("core", "flank")[j],
+                         "orientation": "rev" if rc else "for", "start": start, "end": start + (s1 - s0),
+                         "score": float(row[f"{COMPOSITE_REF}_score{j}"]), "motif": full[s0:s1],
+                         "display": full[a2:b2], "display_start": start + a2 - s0})
     return subunits
+
+
+def composite_items(rows: pd.DataFrame, encode_path: str, ref: pd.DataFrame, ref_path: str, hists: dict,
+                    tfs: dict) -> list:
+    """panel_composites()'s composites: per row (of the final compendium's metadata, its index the motif's row),
+    its record and its core and flank subunits."""
+    items = []
+    for (_, row), motif in zip(rows.iterrows(), read_motifs(encode_path, rows.index.to_numpy())):
+        record = motif_record(row, motif, hists)
+        items.append({"record": record, "subunits": composite_subunits(row, motif, ref, ref_path, tfs)})
+        overlap = subunit_overlap(items[-1]["subunits"])
+        logging.info(f"{row['name']}: " + ", ".join(f"{u['role']} {u['name']} {u['orientation']} at {u['start']}"
+                                                   for u in items[-1]["subunits"])
+                     + f"; overlap: {f'{overlap[0]}-{overlap[1] - 1}' if overlap else 'none'}")
+    return items
 
 
 def bpnet_c0_motifs(run_dir: str, encode_names: set, b1h_tfs: set) -> pd.DataFrame:
@@ -714,6 +776,27 @@ def znf_fingers(row: pd.Series, b1h: pd.DataFrame, b1h_path: str, motif: np.ndar
     return out
 
 
+def znf_items(znfs: pd.DataFrame, encode: pd.DataFrame, encode_path: str, b1h: pd.DataFrame, b1h_path: str,
+              hists: dict, alignment: str, chain_rev: bool) -> list:
+    """panel_znfs()'s ZNF motifs: per BPNet motif (a row of bpnet_c0_motifs(), aligned), its final motif's record,
+    the motif without its zero flanks and its matched B1H fingers."""
+    final_positions = {name: int(i) for i, name in enumerate(encode["name"])}
+    items = []
+    for _, row in znfs.iterrows():
+        stored = read_motifs(row["_path"], [row["_position"]])[0]
+        motif = utils_motif.trim_motif(stored, 0)
+        erow = encode.iloc[final_positions[row["encodecluster_name"]]]
+        record = motif_record(erow, read_motifs(encode_path, [final_positions[erow["name"]]])[0], hists)
+        items.append({"record": record, "motif": motif, "L": stored.shape[0],
+                      "fingers": znf_fingers(row, b1h, b1h_path, motif, chain_rev),
+                      "isoform": row["smith-waterman_name"], "score": float(row["smith-waterman_score"]),
+                      "orientation": row["smith-waterman_orientation"], "c1_name": row["name"],
+                      "head": row["_head"], "alignment": alignment,
+                      "detail": f"{row['target']} ChIP-seq, {row['biosample']}\n{HEAD_LABEL[row['_head']]}; "
+                                f"final: {erow['name']}"})
+    return items
+
+
 #### MAIN ---------------------------------------------------------------------------------------------------------
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -728,8 +811,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--znf-dbd", default="C2H2-ZF",
                         help="bpnet-znfs-instances: a ZNF motif's best label reference's DBD contains this "
                              "(default: C2H2-ZF)")
-    parser.add_argument("--refine-window", type=int, default=2,
-                        help="The composites' subunits: the stored start refined within +/- this (bp)")
     parser.add_argument("--stored-alignments", action="store_true",
                         help="The ZNF panels: the v27 run's stored B1H alignments (its penalties and \"rev\"), not "
                              "recomputed with the MotifCompendium imported")
@@ -800,35 +881,13 @@ def main() -> None:
                      "revcomp": best_orientation(record["motif"], utils_motif.trim_motif(stored, 0))})
     panel_encode(records, refs, xmax, os.path.join(output_dir, "encode"))
 
-    # (2) The top composites, with their Bellman-Ford subunits
-    comp_motifs = read_motifs(encode_path, composites.index.to_numpy())
-    comps = []
-    for (_, row), motif in zip(composites.iterrows(), comp_motifs):
-        record = motif_record(row, motif, hists)
-        comps.append({"record": record, "subunits": composite_subunits(row, record["motif"], ref, args.ref_direct,
-                                                                       args.refine_window, tfs)})
-        overlap = subunit_overlap(comps[-1]["subunits"])
-        logging.info(f"{row['name']}: " + ", ".join(f"{u['name']} {u['orientation']} at {u['start']} (stored "
-                                                   f"{u['stored_start']})" for u in comps[-1]["subunits"])
-                     + f"; overlap: {f'{overlap[0]}-{overlap[1] - 1}' if overlap else 'none'}")
-    panel_composites(comps, xmax, os.path.join(output_dir, "encode-composites"))
+    # (2) The top composites, with their core and flank reference subunits
+    panel_composites(composite_items(composites, encode_path, ref, args.ref_direct, hists, tfs), xmax,
+                     os.path.join(output_dir, "encode-composites"))
 
     # (3) The top BPNet ZNF motifs (by B1H alignment score; by instances), with their B1H fingers
-    final_positions = {name: int(i) for i, name in enumerate(encode["name"])}
     for stem, znfs in znf_panels.items():
-        items = []
-        for _, row in znfs.iterrows():
-            stored = read_motifs(row["_path"], [row["_position"]])[0]
-            motif = utils_motif.trim_motif(stored, 0)
-            erow = encode.iloc[final_positions[row["encodecluster_name"]]]
-            record = motif_record(erow, read_motifs(encode_path, [final_positions[erow["name"]]])[0], hists)
-            items.append({"record": record, "motif": motif, "L": stored.shape[0],
-                          "fingers": znf_fingers(row, b1h, args.b1h, motif, not args.stored_alignments),
-                          "isoform": row["smith-waterman_name"], "score": float(row["smith-waterman_score"]),
-                          "orientation": row["smith-waterman_orientation"], "c1_name": row["name"],
-                          "head": row["_head"], "alignment": alignment,
-                          "detail": f"{row['target']} ChIP-seq, {row['biosample']}\n{HEAD_LABEL[row['_head']]}; "
-                                    f"final: {erow['name']}"})
+        items = znf_items(znfs, encode, encode_path, b1h, args.b1h, hists, alignment, not args.stored_alignments)
         logging.info(f"{stem}: " + ", ".join(f"{z['record']['name']} ({z['detail'].splitlines()[0]}, B1H "
                                              f"{z['isoform']} {z['score']:.3f})" for z in items))
         panel_znfs(items, xmax, os.path.join(output_dir, stem))

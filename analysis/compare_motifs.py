@@ -13,8 +13,8 @@ exist, or with --rebuild-ref-all).
 Outputs (--output-dir):
   mc_figure_<set>.{svg,png}  per ENCODE set (ENCODEMotifCompendium, ENCODEBPNet, ENCODEChromBPNet, ENCODEProCapNet),
                              against every set: left, each set's motifs by their best match in it (red); right, its
-                             motifs by their best match in each set (green); then the final compendium's motifs by
-                             model (a Venn diagram: BPNet, ChromBPNet, ProCapNet)
+                             motifs by their best match in each set (green); in ENCODEMotifCompendium's, then its
+                             motifs by model (a Venn diagram: BPNet, ChromBPNet, ProCapNet)
   mc_figure_<set>.tsv        their counts: panel (left: sets_in_<set>, right: <set>_in_sets), set (the motifs
                              counted), against (the set of their best matches), bin, count, fraction
   mc_figure_stacked.{svg,png}
@@ -406,13 +406,21 @@ def main() -> None:
         n_i = pd.Series(len(mc_i), index=counts_i.columns)
         n_j = pd.Series({name_j: len(mc_j) for name_j, mc_j in alls})
         stacked.append({"name": name_i, "counts_j": counts_j, "n_j": n_j, "counts_i": counts_i, "n_i": n_i})
-        fig = plt.figure(figsize=(21, 8))
-        grid = fig.add_gridspec(1, 3, width_ratios=[1, 1, 0.42])
-        axes = [fig.add_subplot(grid[0, c]) for c in range(3)]
+        with_venn = name_i == encode_name  # the final compendium's figure: its motifs by model as well
+        fig = plt.figure(figsize=(20, 8) if with_venn else (16, 8))
+        grid = fig.add_gridspec(1, 3 if with_venn else 2, width_ratios=[1, 1, 0.42] if with_venn else [1, 1])
+        axes = [fig.add_subplot(grid[0, c]) for c in range(3 if with_venn else 2)]
         plot_panel(axes[0], counts_j, n_j, red_cmap)
         plot_panel(axes[1], counts_i, n_i, green_cmap)
-        draw_venn3(axes[2], venn["counts"], venn["labels"], venn["title"], fontsize=14)
+        if with_venn:
+            draw_venn3(axes[2], venn["counts"], venn["labels"], venn["title"], fontsize=14)
         plt.tight_layout()
+        if with_venn:  # the Venn diagram just right of the green panel's legend
+            fig.canvas.draw()
+            legend_right = axes[1].get_legend().get_window_extent().transformed(fig.transFigure.inverted()).x1
+            box = axes[2].get_position()
+            axes[2].set_anchor("W")
+            axes[2].set_position([legend_right + 0.01, box.y0, box.width, box.height])
         stem = os.path.join(args.output_dir, f"mc_figure_{name_i.replace(chr(10), '')}")
         for fmt in ("svg", "png"):
             fig.savefig(f"{stem}.{fmt}", format=fmt, bbox_inches="tight", dpi=300, transparent=True)
