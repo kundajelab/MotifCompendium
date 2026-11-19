@@ -205,6 +205,14 @@ class Encode_LabelCols:
 
     label_flank_readable_col: str = 'label_flank_readable'  # Composite: Subunit TF family
 
+    # Tri-composites (three subunits: core, flank, subflank; label "core::flank::subflank"): the third subunit
+    label_subflank_col: str = 'label_subflank'  # Tri-composite: third subunit TF
+    label_subflank_col_set: str = 'label_subflank_set'
+    label_subflank_constit_1_col: str = 'label_subflank_constit_prev'
+    label_subflank_constit_all_col: str = 'label_subflank_constit_all'
+
+    label_subflank_readable_col: str = 'label_subflank_readable'  # Tri-composite: third subunit TF family
+
     label_conf_col: str = 'label_confidence'
     label_confs: Tuple[str, ...] = ('high', 'medium', 'low', 'flag')
     label_confs_simple: Tuple[str, ...] = ('high', 'med', 'low', '')
@@ -858,12 +866,13 @@ class Encode_VisualizeArgs:
     encodecluster_simple_name_col: str = 'encodecluster_simple_name'
     encodecluster_flag_type_col: str = 'encodecluster_flag_type'
     # Its encodecluster's labels at every level below (the propagate, export_encodecluster_constituents()): whether it
-    # is a composite, its label ("core::flank" for a composite), core and flank labels, and simple name. Each level's
-    # own label columns stay its own
+    # is a composite, its label ("core::flank", a tri-composite's "core::flank::subflank"), core, flank and subflank
+    # labels, and simple name. Each level's own label columns stay its own
     encodecluster_composite_col: str = 'encodecluster_composite'
     encodecluster_label_col: str = 'encodecluster_label'
     encodecluster_label_core_col: str = 'encodecluster_label_core'
     encodecluster_label_flank_col: str = 'encodecluster_label_flank'
+    encodecluster_label_subflank_col: str = 'encodecluster_label_subflank'
     atlas_col: str = 'atlas'
     sort_col: str = 'sort'
 
@@ -885,7 +894,7 @@ class Encode_VisualizeArgs:
         for field_name in ["logo", "name", "score"]
     ] + [
         Encode_LabelCols.direct_label_col, Encode_LabelCols.label_col, Encode_LabelCols.direct_label_core_col,
-        Encode_LabelCols.label_core_col, Encode_LabelCols.label_flank_col,
+        Encode_LabelCols.label_core_col, Encode_LabelCols.label_flank_col, Encode_LabelCols.label_subflank_col,
         Encode_VisualizeArgs.motif_string_col,
         Encode_DirectTypeArgs.tf_direct_col, Encode_MetadataCols.tf_col, Encode_DirectTypeArgs.family_direct_col, Encode_TFAnnotationCols.family_col,
         Encode_TFAnnotationCols.tfclass_family_name_col, Encode_TFAnnotationCols.tfclass_family_id_col, Encode_TFAnnotationCols.humantf_dbd_col,
@@ -986,6 +995,8 @@ class Encode_ClusterArgs:
         (Encode_LabelCols.direct_label_core_readable_constit_all_col, "concat", Encode_LabelCols.direct_label_core_readable_constit_all_col),
         (Encode_LabelCols.label_flank_col, "concat", Encode_LabelCols.label_flank_constit_1_col),  # [Dimer-style notation] Flank
         (Encode_LabelCols.label_flank_constit_all_col, "concat", Encode_LabelCols.label_flank_constit_all_col),
+        (Encode_LabelCols.label_subflank_col, "concat", Encode_LabelCols.label_subflank_constit_1_col),  # Subflank (tri-composites)
+        (Encode_LabelCols.label_subflank_constit_all_col, "concat", Encode_LabelCols.label_subflank_constit_all_col),
         (Encode_ReferenceMatchCols.ref_name_col, "concat", Encode_ReferenceMatchCols.ref_name_constit_1_col),  # All unique reference motifs
         (Encode_ReferenceMatchCols.ref_name_constit_all_col, "concat", Encode_ReferenceMatchCols.ref_name_constit_all_col),
         (Encode_ReferenceMatchCols.direct_ref_name_col, "concat", Encode_ReferenceMatchCols.direct_ref_name_constit_1_col),  # All unique direct reference motifs
@@ -1030,6 +1041,7 @@ class Encode_ClusterArgs:
         (Encode_LabelCols.label_core_constit_1_col, "merge", Encode_LabelCols.label_core_constit_all_col),
         (Encode_LabelCols.label_core_readable_constit_1_col, "merge", Encode_LabelCols.label_core_readable_constit_all_col),
         (Encode_LabelCols.label_flank_constit_1_col, "merge", Encode_LabelCols.label_flank_constit_all_col),
+        (Encode_LabelCols.label_subflank_constit_1_col, "merge", Encode_LabelCols.label_subflank_constit_all_col),
         (Encode_LabelCols.direct_label_constit_1_col, "merge", Encode_LabelCols.direct_label_constit_all_col),
         (Encode_LabelCols.direct_label_core_constit_1_col, "merge", Encode_LabelCols.direct_label_core_constit_all_col),
         (Encode_LabelCols.direct_label_core_readable_constit_1_col, "merge", Encode_LabelCols.direct_label_core_readable_constit_all_col),
@@ -1121,7 +1133,7 @@ class Encode_CompositeArgs:
     subunit_sim_min_threshold: float = 0.0
     bellman_subunit_motif_trim: bool = True  # Trim each reference subunit (as logo_trimming: True = 1/M)
     bellman_overlap_penalty_fraction: float = 0.0  # Of the incoming subunit's own match score where earlier subunits cover it (0: no penalty)
-    bellman_match_count_max: int = 2
+    bellman_match_count_max: int = 3  # Up to 3 subunits: a tri-composite (core, flank, subflank; user, 2026-11-19)
     bellman_match_count_penalty: float = 0.05  # Per match, subtracted from the score (cosine units)
     bellman_match_count_fraction: float = 1
     bellman_target_similarity: float = 0.9
@@ -1181,8 +1193,8 @@ class Encode_CompositeArgs:
 
     # Subunits: reference matches per composite
     composite_ref_col: str = "composite_reference"
-    max_submotifs_composite: int = 3  # Reference submotifs re-matched to the merged composites (C6); identify_composites(): 2 (core, flank)
-    composite_error_prefix: str = "_"  # Composites with a core or flank label starting with it are dropped
+    max_submotifs_composite: int = 3  # Reference submotifs re-matched to the merged composites (C6); identify_composites(): 2 (core, flank) or 3 (+ subflank)
+    composite_error_prefix: str = "_"  # Composites with a core, flank or subflank label starting with it are dropped
     families: List[str] = field(default_factory=lambda: [
         'ARID', 'ARNT', 'BCL', 'BHLH', 'CEBP', 'CREB', 'CDX', 'DMRT', 'ESRR', 'ELS',
         'ETS', 'ETL', 'ETV', 'E2F', 'FOS', 'FOX', 'GABP', 'GATA', 'GFI', 'HMG',
@@ -1212,6 +1224,13 @@ class Encode_CompositeArgs:
     ism_identity_col: str = 'ism_identity'
     ism_class_col: str = 'ism_class'  # "hard & soft", "hard", "soft", "no synergy"
     ism_class_rank_col: str = 'ism_class_rank'
+    # Tri-composites: besides the di run of their core + flank pair (<ism dir>/<name>/<ID>/, the 804-arrangement sweep),
+    # a tri run at their discovered arrangement (<ism dir>/<name>/<ID>/<ism_tri_dir>/: ABC against the best pair plus
+    # the remaining single, every split; its p-value the largest of the splits', its effect the smallest excess)
+    ism_mode_col: str = 'ism_mode'  # ism_mode_di, ism_mode_tri: the run a composite's ISM columns come from
+    ism_mode_di: str = 'di'
+    ism_mode_tri: str = 'tri'
+    ism_tri_dir: str = 'tri'
 
     ism_similarity_threshold: float = 0.95
     ism_spacing_threshold: int = 1
@@ -1219,7 +1238,8 @@ class Encode_CompositeArgs:
     # Classification thresholds, matching HDMA's 04c-plot_cooperativity_results.Rmd:
     # "hard" = synergy is sharply spacing-dependent (peaked at one spacing/orientation);
     # "soft" = synergy persists broadly across a medium-distance (20-150bp) spacing window;
-    # a pair can be both, or neither ("no synergy").
+    # a pair can be both, or neither ("no synergy"). A tri run (one arrangement: no z-score, no spacing window) is
+    # "hard" when its adjusted p-value is below p_val_thresh and its effect above delta_thresh (user, 2026-11-19).
     p_val_thresh: float = 0.001
     z_thresh: float = 4
     delta_thresh: float = 0.15
@@ -1270,6 +1290,8 @@ class Encode_CompositeArgs:
         Encode_CompositeArgs.ism_effect_medium_col,
         Encode_CompositeArgs.ism_identity_col,
         Encode_CompositeArgs.ism_class_col,
+        Encode_CompositeArgs.ism_mode_col,
+        Encode_MetadataCols.num_subunit_col,
         Encode_CompositeArgs.ism_spacing_col,
         f'{Encode_CompositeArgs.composite_ref_col}_spacing',
         Encode_CompositeArgs.ism_spacing_diff_col,
