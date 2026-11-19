@@ -6,26 +6,26 @@ The final compendium (C6: <run>/encode/mc/motifcompendium_encodecluster_filtered
 motifcompendium_encode_filtered.mc or motifcompendium_encode.mc: examples.encode_mc_path()) is labelled
 by its best match in each of the five databases (JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20,
 CAP-SELEX Taipale-2025; IC-scaled), as compare_motifs.py labels it (annotate_from_compendium: one submotif, unsigned).
-A motif is unique at t when no database motif matches it with a similarity above t: its best over the five <= t, for
-each of --thresholds (0.75, 0.80).
+A motif is unique when no database motif matches it with a similarity above --threshold (0.75): its best over the
+five <= the threshold.
 
-Of the unique motifs (at the highest threshold, so at every one):
+Of the unique motifs:
   composites  those with a core and a flank reference subunit (composite_reference_*, as the ENCODE pipeline places
               them for its ISM), drawn as examples.py's encode-composites
-  ZNFs        those with a constituent labelled by a B1H ZNF (znf_reference_name_constit_all), or whose best label
-              reference's DBD (HumanTF_DBD) contains --znf-dbd (C2H2-ZF); drawn as examples.py's bpnet-znfs, each
+  ZNFs        those whose direct type classification (direct_type, its constituents' types joined) contains
+              --znf-direct-type (B-Z: direct beta, ZNF, by B1H alignment); drawn as examples.py's bpnet-znfs, each
               with its best B1H-aligned BPNet motif (aligned as pipeline_bpnet aligns them, with the imported
               MotifCompendium's defaults; examples.py's cache, --b1h-cache-dir, reused), those that have one
 Their instances columns as examples.py's (the distance to the TSS: its cache, --tss-cache, extended), on its scale
 (the axis to the final compendium's top motif).
 
 Outputs (--output-dir, by default <run>/analysis/examples_unique):
-  examples_unique.html  MotifCompendium's summary table (summary_table_html) of the motifs unique at the highest
-                        threshold, by instances: their logos, label, instances, sources, unique at each threshold,
-                        the best match over the databases, each database's best match (name, score, logo), the
-                        composite and ZNF classes, the panel page each is drawn on
-  examples_unique.tsv   every final motif: its best match in each database (name, score), the best over them, unique
-                        at each threshold, composite, ZNF
+  examples_unique.html  MotifCompendium's summary table (summary_table_html) of the unique motifs, by instances:
+                        their logos, label, instances, sources, the best match over the databases, each database's
+                        best match (name, score, logo), the composite and ZNF classes, the panel page each is drawn
+                        on
+  examples_unique.tsv   every final motif: its best match in each database (name, score), the best over them, unique,
+                        composite, ZNF
   unique-composites-<k>.{svg,png}, unique-znfs-<k>.{svg,png}  the panels, PAGE (10) motifs per page; their
                         tables joined in unique-composites.tsv, unique-znfs.tsv
 
@@ -33,6 +33,7 @@ Outputs (--output-dir, by default <run>/analysis/examples_unique):
       --b1h <b1h.mc> [--use-gpu]
 """
 import argparse
+import glob
 import logging
 import os
 
@@ -87,25 +88,27 @@ def database_matches(encode_path: str, refs: dict, filter_flag_col: str) -> tupl
     return table.set_index("name"), loaded, mc_encode
 
 
-def classes(encode: pd.DataFrame, ref: pd.DataFrame, znf_dbd: str) -> pd.DataFrame:
-    """Per final motif (by name): composite (its core and flank reference subunits), ZNF (a constituent labelled by a
-    B1H ZNF; or its best label reference's DBD)."""
-    dbd = encode["best_label_reference_name0"].map(ref.set_index("name")["HumanTF_DBD"]).astype(str)
+def classes(encode: pd.DataFrame, znf_direct_type: str) -> pd.DataFrame:
+    """Per final motif (by name): composite (its core and flank reference subunits); ZNF (its direct type
+    classification contains znf_direct_type); its direct types and B1H ZNF references (of its constituents)."""
+    direct = encode["direct_type"].astype(str)
     b1h = encode["znf_reference_name_constit_all"].astype(str)
     out = pd.DataFrame({
         "composite": examples.has_composite_reference(encode).to_numpy(),
         "composite_core": encode[f"{examples.COMPOSITE_REF}_name0"].to_numpy(),
         "composite_flank": encode[f"{examples.COMPOSITE_REF}_name1"].to_numpy(),
+        "direct_type": np.where(direct.isin(EMPTY), "", direct).astype(str),
         "znf_b1h": np.where(b1h.isin(EMPTY), "", b1h).astype(str),
-        "best_label_dbd": np.where(dbd.isin(EMPTY), "", dbd).astype(str),
     }, index=encode["name"].to_numpy())
-    out["znf"] = (out["znf_b1h"] != "") | out["best_label_dbd"].str.contains(znf_dbd, regex=False)
+    out["znf"] = out["direct_type"].map(lambda v: znf_direct_type in [x.strip() for x in v.split(",")]).to_numpy()
     return out
 
 
 def paged(draw, items: list, stem: str) -> list:
     """draw(items, page stem) per PAGE items: <stem>-<k>.{svg,png,tsv}; the pages' TSVs then joined in <stem>.tsv.
     Returns the pages' file names (without extension)."""
+    for old in glob.glob(f"{stem}-[0-9][0-9].*"):  # an earlier run's pages
+        os.remove(old)
     pages = []
     for k in range(0, len(items), PAGE):
         page = f"{stem}-{k // PAGE + 1:02d}"
@@ -122,25 +125,24 @@ def paged(draw, items: list, stem: str) -> list:
 #### REPORT -------------------------------------------------------------------------------------------------------
 REPORT_COLUMNS = ["name", "label_readable", "n_hits_total", "assay", "atlas", "head"]
 TABLE_COLUMNS = ["best_database", "best_name", "best_score", "composite", "composite_core", "composite_flank", "znf",
-                 "znf_b1h", "best_label_dbd", "panel"]
+                 "direct_type", "znf_b1h", "panel"]
 
 
-def write_report(path: str, mc_encode, databases: dict, table: pd.DataFrame, names: list, thresholds: list) -> None:
-    """MotifCompendium's summary table of the motifs named (in that order): the final compendium's columns, unique at
-    each threshold, the best match over the databases, each database's best match (name, score and logo: the
-    annotation again, for these motifs, with its images), the classes and panel page."""
+def write_report(path: str, mc_encode, databases: dict, table: pd.DataFrame, names: list) -> None:
+    """MotifCompendium's summary table of the motifs named (in that order): the final compendium's columns, the best
+    match over the databases, each database's best match (name, score and logo: the annotation again, for these
+    motifs, with its images), the classes and panel page."""
     mc = mc_encode[mc_encode["name"].isin(names)]
     for key, mc_ref in databases.items():
         annotation.annotate_from_compendium(mc, mc_ref, save_col_prefix=key, max_composite_size=1,
                                             min_match_similarity=0, label_unsigned=True, save_images=True,
                                             logo_plotting_kws={"ic_scale": False, "trim": True})
-    unique_cols = [f"unique_{t:g}" for t in thresholds]
-    for col in unique_cols + TABLE_COLUMNS:
+    for col in TABLE_COLUMNS:
         mc[col] = mc["name"].map(table[col]).to_numpy()
     order = {name: i for i, name in enumerate(names)}
     mc["_order"] = mc["name"].map(order).to_numpy()
     mc.sort(by="_order", inplace=True)
-    columns = (REPORT_COLUMNS + unique_cols + TABLE_COLUMNS
+    columns = (REPORT_COLUMNS + TABLE_COLUMNS
                + [f"{key}_{x}" for key in databases for x in ("name0", "score0", "logo0")])
     mc.summary_table_html(path, columns=columns)
     logging.info(f"Saved {path}")
@@ -156,8 +158,10 @@ def parse_args() -> argparse.Namespace:
                         help="The reference motifs of the best labels and the composites' subunits (PFMs)")
     parser.add_argument("--b1h", required=True, help="The B1H ZNF motifs (one row per isoform, 3-bp fingers)")
     parser.add_argument("--output-dir", help="Default: <run-dir>/analysis/examples_unique")
-    parser.add_argument("--thresholds", type=float, nargs="+", default=[0.75, 0.8])
-    parser.add_argument("--znf-dbd", default="C2H2-ZF", help="A ZNF's best label reference's DBD contains this")
+    parser.add_argument("--threshold", type=float, default=0.75,
+                        help="Unique: no database motif matches above it (default: 0.75)")
+    parser.add_argument("--znf-direct-type", default="B-Z",
+                        help="A ZNF motif's direct type classification contains this (default: B-Z)")
     parser.add_argument("--tss-cache", help="Default: <run-dir>/analysis/examples/dist_to_tss_hist.npz (extended)")
     parser.add_argument("--b1h-cache-dir", help="examples.py's B1H alignments; default: <run-dir>/analysis/examples")
     parser.add_argument("--filter-flag-col", default="flag_remove")
@@ -177,7 +181,6 @@ def main() -> None:
     output_dir = args.output_dir or os.path.join(args.run_dir, "analysis", "examples_unique")
     examples_dir = os.path.join(args.run_dir, "analysis", "examples")
     os.makedirs(output_dir, exist_ok=True)
-    thresholds = sorted(args.thresholds)
     encode_path = examples.encode_mc_path(args.run_dir)
     encode = examples.read_metadata(encode_path)  # its rows: the file's
     ref = examples.read_metadata(args.ref_direct)
@@ -188,16 +191,14 @@ def main() -> None:
     matches, databases, mc_encode = database_matches(encode_path, refs, args.filter_flag_col)
     table = encode.set_index("name")[["label_readable", "n_hits_total", "assay", "atlas", "head"]].rename(
         columns={"label_readable": "readable", "n_hits_total": "n_instances"})
-    table = table.join(matches, how="inner").join(classes(encode, ref, args.znf_dbd))
-    for t in thresholds:
-        table[f"unique_{t:g}"] = table["best_score"] <= t
-        logging.info(f"Unique at {t:g} (no database match > {t:g}): {int(table[f'unique_{t:g}'].sum())} of "
-                     f"{len(table)}")
+    table = table.join(matches, how="inner").join(classes(encode, args.znf_direct_type))
+    table["unique"] = table["best_score"] <= args.threshold
+    logging.info(f"Unique (no database match > {args.threshold:g}): {int(table['unique'].sum())} of {len(table)}")
     for col, source, labels in (("assays", "assay", examples.ASSAYS), ("models", "atlas", examples.MODELS),
                                 ("contribs", "head", examples.CONTRIBS)):
         names = dict(labels)
         table[col] = table[source].map(lambda v: ", ".join(names.get(x, x) for x in sorted(examples.split_list(v))))
-    unique = table[table[f"unique_{thresholds[-1]:g}"]].sort_values("n_instances", ascending=False)
+    unique = table[table["unique"]].sort_values("n_instances", ascending=False)
 
     # The panels: the unique composites and ZNFs
     examples.set_plot_style(args.font_path)
@@ -234,11 +235,10 @@ def main() -> None:
                 for name in best["encodecluster_name"].iloc[k * PAGE:(k + 1) * PAGE]:
                     table.loc[name, "panel"] = ", ".join(x for x in (table.loc[name, "panel"], f"{page}.png") if x)
             n_znf = len(best)
-    logging.info(f"Unique at {thresholds[-1]:g}: {len(comp_rows)} composites, {len(znf_names)} ZNFs ({n_znf} drawn)")
+    logging.info(f"Unique: {len(comp_rows)} composites, {len(znf_names)} ZNFs ({n_znf} drawn)")
 
     # The report: MotifCompendium's summary table, by instances
-    write_report(os.path.join(output_dir, "examples_unique.html"), mc_encode, databases, table, list(unique.index),
-                 thresholds)
+    write_report(os.path.join(output_dir, "examples_unique.html"), mc_encode, databases, table, list(unique.index))
     tsv = os.path.join(output_dir, "examples_unique.tsv")
     table.drop(columns=["assay", "atlas", "head"]).sort_values("best_score").to_csv(tsv, sep="\t")
     logging.info(f"Saved {tsv}")
