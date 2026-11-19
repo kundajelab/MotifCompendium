@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The final motifs of an ENCODE MotifCompendium run that no motif database matches: an HTML report, with their
-composites and ZNFs drawn as examples.py's panels.
+"""The final motifs of an ENCODE MotifCompendium run that no motif database matches: MotifCompendium's summary table
+(HTML) of them, with their composites and ZNFs drawn as examples.py's panels.
 
 The final compendium (C6: <run>/encode/mc/motifcompendium_encodecluster_filtered.mc, else the earlier runs'
 motifcompendium_encode_filtered.mc or motifcompendium_encode.mc: examples.encode_mc_path()) is labelled
@@ -20,9 +20,10 @@ Their instances columns as examples.py's (the distance to the TSS: its cache, --
 (the axis to the final compendium's top motif).
 
 Outputs (--output-dir, by default <run>/analysis/examples_unique):
-  examples_unique.html  a table per threshold of its unique motifs, by instances: logo, label, instances, sources,
-                        composite and ZNF classes, the best match over the databases (its logo, oriented as it
-                        matched) and the best score in each; the composite and ZNF panels
+  examples_unique.html  MotifCompendium's summary table (summary_table_html) of the motifs unique at the highest
+                        threshold, by instances: their logos, label, instances, sources, unique at each threshold,
+                        the best match over the databases, each database's best match (name, score, logo), the
+                        composite and ZNF classes, the panel page each is drawn on
   examples_unique.tsv   every final motif: its best match in each database (name, score), the best over them, unique
                         at each threshold, composite, ZNF
   unique-composites-<k>.{svg,png}, unique-znfs-<k>.{svg,png}  the panels, PAGE (10) motifs per page; their
@@ -32,9 +33,6 @@ Outputs (--output-dir, by default <run>/analysis/examples_unique):
       --b1h <b1h.mc> [--use-gpu]
 """
 import argparse
-import base64
-import html
-import io
 import logging
 import os
 
@@ -44,10 +42,9 @@ import pandas as pd
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
 
 import MotifCompendium  # noqa: E402
-import MotifCompendium.utils.motif as utils_motif  # noqa: E402
+import MotifCompendium.analysis.annotation as annotation  # noqa: E402
 
 import compare_motifs  # noqa: E402
 import examples  # noqa: E402
@@ -66,7 +63,7 @@ PAGE = 10  # motifs per panel page
 #### MATCHES ------------------------------------------------------------------------------------------------------
 def database_matches(encode_path: str, refs: dict, filter_flag_col: str) -> tuple:
     """Per final motif (by name), its best match in each database (name, score, orientation), the best over them;
-    and the databases (IC-scaled) for the logos of the best matches."""
+    the databases (IC-scaled); and the final compendium (annotated)."""
     mc_encode = compare_motifs.load_compendium(encode_path, filter_flag_col)
     annotate = compare_motifs.Annotator(max_submotifs=1, min_score=0)
     loaded = {}
@@ -87,7 +84,7 @@ def database_matches(encode_path: str, refs: dict, filter_flag_col: str) -> tupl
     table["best_score"] = scores.max(axis=1)
     table["best_name"] = [table.at[i, f"{keys[b]}_name"] for i, b in enumerate(best)]
     table["best_rc"] = [table.at[i, f"{keys[b]}_rc"] for i, b in enumerate(best)]
-    return table.set_index("name"), loaded
+    return table.set_index("name"), loaded, mc_encode
 
 
 def classes(encode: pd.DataFrame, ref: pd.DataFrame, znf_dbd: str) -> pd.DataFrame:
@@ -122,99 +119,30 @@ def paged(draw, items: list, stem: str) -> list:
     return [os.path.basename(p) for p in pages]
 
 
-#### HTML ---------------------------------------------------------------------------------------------------------
-def logo_png(motif: np.ndarray, revcomp: bool = False) -> str:
-    """MotifCompendium's logo of the motif (trimmed at examples.TRIM / L), as a base64 PNG."""
-    fig = plt.figure(figsize=(2.2, 0.55))
-    ax = fig.add_axes([0, 0, 1, 1])
-    examples.draw_trimmed_logo(ax, motif, examples.trimmed_length(motif), revcomp=revcomp)
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", dpi=150, transparent=True)
-    plt.close(fig)
-    return base64.b64encode(buffer.getvalue()).decode("ascii")
+#### REPORT -------------------------------------------------------------------------------------------------------
+REPORT_COLUMNS = ["name", "label_readable", "n_hits_total", "assay", "atlas", "head"]
+TABLE_COLUMNS = ["best_database", "best_name", "best_score", "composite", "composite_core", "composite_flank", "znf",
+                 "znf_b1h", "best_label_dbd", "panel"]
 
 
-CSS = """
-:root { --ink: #1f1f1f; --muted: #6b6b6b; --rule: #d9d9d9; --band: #f5f5f5; --accent: #2a78d6; --surface: #ffffff; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --ink: #e8e8e8; --muted: #a0a0a0; --rule: #3a3a3a; --band: #202020;
-    --accent: #6aa6ec; --surface: #141414; }
-  :root:not([data-theme="light"]) img.logo, :root:not([data-theme="light"]) img.panel { background: #ffffff; }
-}
-body { font-family: Arial, Helvetica, sans-serif; color: var(--ink); background: var(--surface); margin: 24px 16px;
-  font-size: 13px; line-height: 1.4; }
-h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 28px 0 6px; }
-p.note { color: var(--muted); max-width: 80ch; margin: 4px 0 12px; }
-.wrap { overflow-x: auto; } table { border-collapse: collapse; }
-th, td { padding: 4px 8px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: middle; }
-th { position: sticky; top: 0; background: var(--surface); font-size: 12px; border-bottom: 2px solid var(--ink); }
-tr:nth-child(even) td { background: var(--band); }
-td.num { text-align: right; font-variant-numeric: tabular-nums; } td.sub { color: var(--muted); font-size: 11px; }
-img.logo { height: 34px; display: block; } img.panel { max-width: 100%; display: block; margin: 8px 0; }
-a { color: var(--accent); }
-"""
-
-
-def html_table(rows: pd.DataFrame, logos: dict, best_logos: dict) -> str:
-    head = ["#", "Motif", "Logo", "Instances", "Sources", "Class", "Best database match", "Its logo"] + \
-        [key for key, _, _ in DATABASES]
-    out = ["<div class='wrap'><table><thead><tr>" + "".join(f"<th>{html.escape(h)}</th>" for h in head)
-           + "</tr></thead><tbody>"]
-    for i, (name, r) in enumerate(rows.iterrows(), start=1):
-        cls = []
-        if r["composite"]:
-            cls.append(f"composite: {html.escape(str(r['composite_core']))} :: "
-                       f"{html.escape(str(r['composite_flank']))} (<a href='#composites'>panel</a>)")
-        if r["znf"]:
-            why = f"B1H {r['znf_b1h']}" if r["znf_b1h"] else f"best label DBD {r['best_label_dbd']}"
-            panel = " (<a href='#znfs'>panel</a>)" if r["znf_panel"] else ""
-            cls.append(f"ZNF: {html.escape(why)}{panel}")
-        sources = "<br>".join(html.escape(x) for x in (r["assays"], r["models"], r["contribs"]))
-        cells = [
-            f"<td class='num'>{i}</td>",
-            f"<td>{html.escape(str(r['readable']))}<br><span class='sub'>{html.escape(name)}</span></td>",
-            f"<td><img class='logo' alt='logo of {html.escape(name)}' src='data:image/png;base64,{logos[name]}'></td>",
-            f"<td class='num'>{int(r['n_instances']):,}</td>",
-            f"<td class='sub'>{sources}</td>",
-            f"<td>{'<br>'.join(cls) or '&ndash;'}</td>",
-            f"<td>{html.escape(str(r['best_database']))}: {html.escape(str(r['best_name']))}<br>"
-            f"<span class='sub'>similarity {r['best_score']:.3f}</span></td>",
-            f"<td><img class='logo' alt='best match' src='data:image/png;base64,{best_logos[name]}'></td>" if
-            best_logos.get(name) else "<td>&ndash;</td>",
-        ] + [f"<td class='num'>{r[f'{key}_score']:.3f}</td>" for key, _, _ in DATABASES]
-        out.append("<tr>" + "".join(cells) + "</tr>")
-    out.append("</tbody></table></div>")
-    return "\n".join(out)
-
-
-def write_html(path: str, run_dir: str, thresholds: list, table: pd.DataFrame, logos: dict, best_logos: dict,
-               panels: dict) -> None:
-    n = len(table)
-    parts = ["<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-             f"<title>Unique final motifs</title><style>{CSS}</style></head><body>",
-             "<h1>Final motifs no database matches</h1>",
-             f"<p class='note'>{html.escape(os.path.basename(os.path.normpath(run_dir)))}: {n:,} final motifs "
-             "labelled by their best match in each of JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook "
-             "Top20 and CAP-SELEX Taipale-2025 (MotifCompendium similarity, one submotif, unsigned). A motif is "
-             "unique at a threshold when no database motif matches it above it. Rows by instances.</p>"]
-    for t in thresholds:
-        rows = table[table[f"unique_{t:g}"]].sort_values("n_instances", ascending=False)
-        parts.append(f"<h2>No database match &gt; {t:.2f}: {len(rows):,} motifs</h2>")
-        parts.append(html_table(rows, logos, best_logos) if len(rows) else "<p class='note'>None.</p>")
-    for anchor, title, stem, (pages, count, note) in (("composites", "Composites", "unique-composites",
-                                                       panels["composites"]),
-                                                      ("znfs", "ZNFs", "unique-znfs", panels["znfs"])):
-        parts.append(f"<h2 id='{anchor}'>{title} (unique at {max(thresholds):.2f}): {count}</h2>")
-        parts.append(f"<p class='note'>{html.escape(note)}</p>")
-        if pages:
-            parts.append(f"<p class='note'><a href='{stem}.tsv'>TSV</a> (all pages)</p>")
-        for k, page in enumerate(pages, start=1):
-            parts.append(f"<p class='note'>Page {k} of {len(pages)} (<a href='{page}.svg'>SVG</a>)</p>"
-                         f"<img class='panel' alt='{title} panel, page {k}' src='{page}.png' loading='lazy'>")
-    parts.append("</body></html>")
-    with open(path, "w") as f:
-        f.write("\n".join(parts))
+def write_report(path: str, mc_encode, databases: dict, table: pd.DataFrame, names: list, thresholds: list) -> None:
+    """MotifCompendium's summary table of the motifs named (in that order): the final compendium's columns, unique at
+    each threshold, the best match over the databases, each database's best match (name, score and logo: the
+    annotation again, for these motifs, with its images), the classes and panel page."""
+    mc = mc_encode[mc_encode["name"].isin(names)]
+    for key, mc_ref in databases.items():
+        annotation.annotate_from_compendium(mc, mc_ref, save_col_prefix=key, max_composite_size=1,
+                                            min_match_similarity=0, label_unsigned=True, save_images=True,
+                                            logo_plotting_kws={"ic_scale": False, "trim": True})
+    unique_cols = [f"unique_{t:g}" for t in thresholds]
+    for col in unique_cols + TABLE_COLUMNS:
+        mc[col] = mc["name"].map(table[col]).to_numpy()
+    order = {name: i for i, name in enumerate(names)}
+    mc["_order"] = mc["name"].map(order).to_numpy()
+    mc.sort(by="_order", inplace=True)
+    columns = (REPORT_COLUMNS + unique_cols + TABLE_COLUMNS
+               + [f"{key}_{x}" for key in databases for x in ("name0", "score0", "logo0")])
+    mc.summary_table_html(path, columns=columns)
     logging.info(f"Saved {path}")
 
 
@@ -257,7 +185,7 @@ def main() -> None:
 
     # Best matches in each database; unique motifs; composite, ZNF
     refs = [(key, label, getattr(args, arg)) for key, label, arg in DATABASES]
-    matches, databases = database_matches(encode_path, refs, args.filter_flag_col)
+    matches, databases, mc_encode = database_matches(encode_path, refs, args.filter_flag_col)
     table = encode.set_index("name")[["label_readable", "n_hits_total", "assay", "atlas", "head"]].rename(
         columns={"label_readable": "readable", "n_hits_total": "n_instances"})
     table = table.join(matches, how="inner").join(classes(encode, ref, args.znf_dbd))
@@ -278,14 +206,13 @@ def main() -> None:
     hists = examples.dist_to_tss(os.path.join(args.run_dir, "encode", "export", "hits_annotated"),
                                  list(unique.index), args.tss_cache or os.path.join(examples_dir, "dist_to_tss_hist.npz"),
                                  args.processes, False)
-    panels = {}
     comp_rows = encode.iloc[[rows_by_name[n] for n in unique.index[unique["composite"]]]]
     comp_pages = paged(lambda items, stem: examples.panel_composites(items, xmax, stem),
                        examples.composite_items(comp_rows, encode_path, ref, args.ref_direct, hists, tfs)
                        if len(comp_rows) else [], os.path.join(output_dir, "unique-composites"))
-    panels["composites"] = (comp_pages, len(comp_rows),
-                            "By instances, each with its core and flank reference subunits as the ENCODE pipeline "
-                            f"places them for its ISM (composite_reference_*); {PAGE} per page.")
+    table["panel"] = ""
+    for k, page in enumerate(comp_pages):  # each composite's page
+        table.loc[comp_rows["name"].iloc[k * PAGE:(k + 1) * PAGE], "panel"] = f"{page}.png"
     znf_names = set(unique.index[unique["znf"]])
     b1h = examples.read_metadata(args.b1h)
     znf_c1 = examples.bpnet_c0_motifs(args.run_dir, znf_names, set(b1h["TF"]))
@@ -303,24 +230,15 @@ def main() -> None:
                               examples.znf_items(best, encode, encode_path, b1h, args.b1h, hists, alignment, True),
                               os.path.join(output_dir, "unique-znfs"))
             table.loc[best["encodecluster_name"], "znf_panel"] = True
+            for k, page in enumerate(znf_pages):  # each ZNF's page (after its composite page, if both)
+                for name in best["encodecluster_name"].iloc[k * PAGE:(k + 1) * PAGE]:
+                    table.loc[name, "panel"] = ", ".join(x for x in (table.loc[name, "panel"], f"{page}.png") if x)
             n_znf = len(best)
-    panels["znfs"] = (znf_pages, n_znf,
-                      f"Of {len(znf_names)} unique ZNF motifs, those with a B1H-aligned BPNet constituent (its best "
-                      "alignment, with the current alignment defaults), by instances; the others are in the tables "
-                      f"only. {PAGE} per page.")
     logging.info(f"Unique at {thresholds[-1]:g}: {len(comp_rows)} composites, {len(znf_names)} ZNFs ({n_znf} drawn)")
 
-    # The report
-    motifs = examples.read_motifs(encode_path, [rows_by_name[n] for n in unique.index])
-    logos = {name: logo_png(m) for name, m in zip(unique.index, motifs)}
-    best_logos = {}
-    for name, r in unique.iterrows():
-        mc_ref = databases[r["best_database"]]
-        hit = np.flatnonzero(mc_ref.metadata["name"].astype(str).to_numpy() == str(r["best_name"]))
-        if len(hit):
-            best_logos[name] = logo_png(np.asarray(mc_ref.motifs[int(hit[0])]), revcomp=bool(r["best_rc"]))
-    write_html(os.path.join(output_dir, "examples_unique.html"), args.run_dir, thresholds,
-               table.loc[unique.index], logos, best_logos, panels)
+    # The report: MotifCompendium's summary table, by instances
+    write_report(os.path.join(output_dir, "examples_unique.html"), mc_encode, databases, table, list(unique.index),
+                 thresholds)
     tsv = os.path.join(output_dir, "examples_unique.tsv")
     table.drop(columns=["assay", "atlas", "head"]).sort_values("best_score").to_csv(tsv, sep="\t")
     logging.info(f"Saved {tsv}")
