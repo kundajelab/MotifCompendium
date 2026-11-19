@@ -2618,6 +2618,9 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     to stage_3 single / composite; stage_2 single / composite, each by class; stage_1 and stage_0 also
     not_in_encodecluster (the motifs of no final encodecluster: filtered at some level). A row of stage_5 to stage_2
     in no final encodecluster: not_in_encodecluster too (a warning; none expected).
+    Then validated_unvalidated: the same stages split by whether their final encodecluster is validated (a reference
+    label) or unvalidated (named MetadataCols.name_unknown, as motif_category_types() tells the unvalidated class);
+    stage_2 by its totals (its classes already hold the unvalidated ones).
     Then levels: each level's all / filtered / removed (C5: also those in an encodecluster; cluster: by direct type;
     motif: hits of the filtered too). A level whose files are missing: null.
     encodecluster_metadata: the encodecluster level's (C6) metadata; membership: export_encodecluster_level()'s.
@@ -2625,21 +2628,27 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
     paths = allmodelcluster_paths(args)
     name_col, flag_col, id_col = MetadataCols.name_col, FilterArgs.filter_flag_col, MetadataCols.unique_id_col
     encodecluster_names = encodecluster_metadata[name_col]
-    # The single / composite split: each row by its final encodecluster's classification (by its name, as the
-    # propagate's VisualizeArgs.encodecluster_composite_col)
+    # The splits: each row by its final encodecluster, by the encodecluster's name: single / composite (its
+    # classification, as the propagate's VisualizeArgs.encodecluster_composite_col) and validated / unvalidated (named
+    # MetadataCols.name_unknown, as motif_category_types())
     composite_of = encodecluster_label_values(encodecluster_metadata)[VisualizeArgs.encodecluster_composite_col].to_dict()
     split_none = "not_in_encodecluster"
+    split_kinds = {"single_composite": ("single", "composite"), "validated_unvalidated": ("validated", "unvalidated")}
+    split_of = {
+        "single_composite": {name: ("composite" if composite else "single") for name, composite in composite_of.items()},
+        "validated_unvalidated": {name: ("unvalidated" if MetadataCols.name_unknown in name else "validated") for name in composite_of},
+    }
 
-    def single_composite(names):
-        """Each row's split (names: its encodecluster's): "single", "composite", or split_none."""
-        return np.array([split_none if not isinstance(name, str) or name not in composite_of
-                         else ("composite" if composite_of[name] else "single") for name in names], dtype=object)
+    def split_names(names, kind):
+        """Each row's split of kind (names: its encodecluster's): one of split_kinds[kind], or split_none."""
+        of = split_of[kind]
+        return np.array([of.get(name, split_none) if isinstance(name, str) else split_none for name in names], dtype=object)
 
-    def split_counts(split, weights=None, always_none=False, what=""):
-        """{single, composite[, split_none]} counts of split (weights: their sum instead, e.g. hits). split_none:
+    def split_counts(split, kind, weights=None, always_none=False, what=""):
+        """{split_kinds[kind][, split_none]} counts of split (weights: their sum instead, e.g. hits). split_none:
         always_none, else only when some (a warning: rows of a final level in no final encodecluster)."""
         weights = np.ones(len(split), dtype=np.int64) if weights is None else np.asarray(weights)
-        counts = {s: int(weights[split == s].sum()) for s in ("single", "composite")}
+        counts = {s: int(weights[split == s].sum()) for s in split_kinds[kind]}
         n_none = int(weights[split == split_none].sum())
         if always_none:
             counts[split_none] = n_none
@@ -2669,13 +2678,19 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
             return None
         return {"all": len(df), "filtered": int((~df[flag_col]).sum()), "removed": int(df[flag_col].sum())}
 
-    def level_split(df, kept=True):
-        """single_composite() of a level's rows (kept: its _filtered only), or None (no level, or no encodecluster
+    def level_names(df, kept=True):
+        """A level's encodecluster names (kept: its _filtered rows only), or None (no level, or no encodecluster
         names: a level before the propagate)."""
         if df is None or VisualizeArgs.encodecluster_name_col not in df.columns:
             return None
         names = df[VisualizeArgs.encodecluster_name_col]
-        return single_composite(names[~df[flag_col]] if kept else names)
+        return names[~df[flag_col]] if kept else names
+
+    def level_splits(names, what, weights=None, always_none=False):
+        """{kind: split_counts()} of a level's encodecluster names (level_names()), or None for each kind."""
+        return {kind: None if names is None else split_counts(split_names(names, kind), kind, weights=weights,
+                                                               always_none=always_none, what=what)
+                for kind in split_kinds}
 
     def class_counts(atlas, category, direct_type, rows):
         """stage_2's classes of the rows (bool) of a level's kept clusters: TF direct by direct type (B = B-NZ + B-Z),
@@ -2704,33 +2719,34 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
         return classes
 
     stages = {}
-    splits = {}
+    splits = {kind: {} for kind in split_kinds}
     levels = {}
     # C6, C5
     removed_path = getattr(cpaths, "metadata_encodecluster_removed_path", None)
     n_c6_removed = (len(pd.read_csv(removed_path, sep="\t", usecols=[0])) if removed_path and os.path.exists(removed_path)
                     else None)
     stages["stage_6"] = {"level": "encodecluster (C6)", "motifs": len(encodecluster_metadata)}
-    splits["stage_6"] = {"level": "encodecluster (C6)", **split_counts(single_composite(encodecluster_names), what="encodeclusters")}
+    for kind, counts in level_splits(encodecluster_names, "encodeclusters").items():
+        splits[kind]["stage_6"] = {"level": "encodecluster (C6)", **counts}
     levels["encodecluster"] = {"filtered": len(encodecluster_metadata), "removed": n_c6_removed}
     c5 = pd.read_csv(paths.metadata_allmodelcluster_path, sep="\t", usecols=[id_col, flag_col], keep_default_na=False, na_values=[""])
     c5_flag = _as_flag(c5[flag_col])
     in_encodecluster = membership[VisualizeArgs.encodecluster_cluster_col].notna()
     # Its rows in the final C6, as stages 3 to 1 (its filtered ones also hold the composites C6 removes: levels)
     stages["stage_5"] = {"level": "allmodelcluster (C5)", "motifs": int(in_encodecluster.sum())}
-    splits["stage_5"] = {"level": "allmodelcluster (C5)"}
-    if VisualizeArgs.encodecluster_name_col in membership.columns:
-        splits["stage_5"].update(split_counts(single_composite(membership.loc[in_encodecluster, VisualizeArgs.encodecluster_name_col]),
-                                              what="allmodelclusters"))
-    else:
-        splits["stage_5"]["motifs"] = None
+    names = (membership.loc[in_encodecluster, VisualizeArgs.encodecluster_name_col]
+             if VisualizeArgs.encodecluster_name_col in membership.columns else None)
+    for kind, counts in level_splits(names, "allmodelclusters").items():
+        splits[kind]["stage_5"] = {"level": "allmodelcluster (C5)", **(counts if counts is not None else {"motifs": None})}
     levels["allmodelcluster"] = {"all": len(c5), "filtered": int((~c5_flag).sum()), "removed": int(c5_flag.sum()),
                               "in_encodecluster": int(in_encodecluster.sum())}
 
     # The atlas levels
     stage_4, stage_3, stage_2, stage_1, stage_0 = ({"level": level} for level in (
         "modelcluster (C4)", "contribcluster (C3)", "cluster (C2)", "motif (C1)", "hits (C0)"))
-    split_4, split_3, split_2, split_1, split_0 = ({"level": stage["level"]} for stage in (stage_4, stage_3, stage_2, stage_1, stage_0))
+    atlas_stages = {"stage_4": stage_4, "stage_3": stage_3, "stage_2": stage_2, "stage_1": stage_1, "stage_0": stage_0}
+    for kind in split_kinds:
+        splits[kind].update({st: {"level": stage["level"]} for st, stage in atlas_stages.items()})
     levels.update({level: {} for level in level_suffixs})
     for atlas, model in MOTIF_COUNTS_MODELS.items():
         if atlas not in paths.mc_dirs:
@@ -2738,25 +2754,29 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
         df = level_metadata(atlas, "all-heads", "modelcluster")
         levels["modelcluster"][model] = all_filtered_removed(df)
         stage_4[model] = None if df is None else int((~df[flag_col]).sum())
-        split = level_split(df)
-        split_4[model] = None if split is None else split_counts(split, what=f"{model} modelclusters")
+        for kind, counts in level_splits(level_names(df), f"{model} modelclusters").items():
+            splits[kind]["stage_4"][model] = counts
         for level in ("contribcluster", "cluster", "motif"):
             levels[level][model] = {}
-        for stage in (stage_3, stage_2, stage_1, stage_0, split_3, split_2, split_1, split_0):
+        for stage in (stage_3, stage_2, stage_1, stage_0):
             stage[model] = {}
+        for kind in split_kinds:
+            for st in ("stage_3", "stage_2", "stage_1", "stage_0"):
+                splits[kind][st][model] = {}
         for head, score in MOTIF_COUNTS_SCORES.items():
             # C3
             df = level_metadata(atlas, head, "contribcluster")
             levels["contribcluster"][model][score] = all_filtered_removed(df)
             stage_3[model][score] = None if df is None else int((~df[flag_col]).sum())
-            split = level_split(df)
-            split_3[model][score] = None if split is None else split_counts(split, what=f"{model} {score} contribclusters")
+            for kind, counts in level_splits(level_names(df), f"{model} {score} contribclusters").items():
+                splits[kind]["stage_3"][model][score] = counts
             # C2: by class
             df = level_metadata(atlas, head, "cluster")
             levels["cluster"][model][score] = all_filtered_removed(df)
             if df is None:
                 stage_2[model][score] = None
-                split_2[model][score] = None
+                for kind in split_kinds:
+                    splits[kind]["stage_2"][model][score] = None
             else:
                 if DirectTypeArgs.direct_type_col not in df.columns:
                     df[DirectTypeArgs.direct_type_col] = DirectTypeArgs.direct_types[-1]
@@ -2774,33 +2794,40 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
                 if atlas == EncodeCombineArgs.tfatlas_id:  # The direct ones by direct type (B: B-NZ + B-Z)
                     levels["cluster"][model][score]["direct_types"] = {
                         t: int((is_direct & (direct_type == t)).sum()) for t in DirectTypeArgs.direct_types[:4]}
-                # Each split by class (its rows in no final encodecluster: counted, not classed)
-                split = level_split(kept)
-                if split is None:
-                    split_2[model][score] = None
+                # single / composite: each by class (its rows in no final encodecluster: counted, not classed);
+                # validated / unvalidated: its totals (the classes already hold the unvalidated ones)
+                names = level_names(kept)
+                splits["validated_unvalidated"]["stage_2"][model][score] = level_splits(
+                    names, f"{model} {score} clusters")["validated_unvalidated"]
+                if names is None:
+                    splits["single_composite"]["stage_2"][model][score] = None
                 else:
-                    split_2[model][score] = {s: class_counts(atlas, category, direct_type, split == s) for s in ("single", "composite")}
+                    split = split_names(names, "single_composite")
+                    split_2 = {s: class_counts(atlas, category, direct_type, split == s) for s in split_kinds["single_composite"]}
                     n_none = int((split == split_none).sum())
                     if n_none:
                         logging.warning(f"motif_counts: {model} {score} clusters: {n_none} in no final encodecluster ({split_none})")
-                        split_2[model][score][split_none] = n_none
+                        split_2[split_none] = n_none
+                    splits["single_composite"]["stage_2"][model][score] = split_2
             # C1, hits
             df = level_metadata(atlas, head, "motif")
             levels["motif"][model][score] = all_filtered_removed(df)
             stage_1[model][score] = None if df is None else len(df)
-            split = level_split(df, kept=False)
-            split_1[model][score] = None if split is None else split_counts(split, always_none=True)
+            names = level_names(df, kept=False)
+            for kind, counts in level_splits(names, f"{model} {score} motifs", always_none=True).items():
+                splits[kind]["stage_1"][model][score] = counts
             if df is None or MetadataCols.num_hits_col not in df.columns:
                 stage_0[model][score] = None
-                split_0[model][score] = None
+                for kind in split_kinds:
+                    splits[kind]["stage_0"][model][score] = None
             else:
                 hits = pd.to_numeric(df[MetadataCols.num_hits_col], errors="coerce").fillna(0)
                 stage_0[model][score] = int(hits.sum())
-                split_0[model][score] = None if split is None else split_counts(split, weights=hits.to_numpy(), always_none=True)
+                for kind, counts in level_splits(names, f"{model} {score} hits", weights=hits.to_numpy(), always_none=True).items():
+                    splits[kind]["stage_0"][model][score] = counts
                 levels["motif"][model][score]["hits_all"] = int(hits.sum())
                 levels["motif"][model][score]["hits_filtered"] = int(hits[~df[flag_col]].sum())
-    stages.update({"stage_4": stage_4, "stage_3": stage_3, "stage_2": stage_2, "stage_1": stage_1, "stage_0": stage_0})
-    splits.update({"stage_4": split_4, "stage_3": split_3, "stage_2": split_2, "stage_1": split_1, "stage_0": split_0})
+    stages.update(atlas_stages)
 
     out_path = os.path.join(os.path.dirname(cpaths.metadata_encodecluster_motif_index_path), "motif_counts.yaml")
     run_name = os.path.basename(os.path.dirname(os.path.normpath(args.output_dir)))
@@ -2812,10 +2839,11 @@ def export_motif_counts(args, cpaths, encodecluster_metadata, membership):
         "# ChromBPNet: chromatin, ProCapNet: ProCap), score (Counts, Profile) and class (TF: direct by direct type A,",
         "# B = B-NZ + B-Z, C; indirect; unvalidated. Chrom, ProCap: validated, unvalidated). single_composite: the same stages",
         "# split by their final encodecluster's (C6) classification, single or composite, trickled down by its name (C2 also by",
-        "# class; C1, C0 also not_in_encodecluster: the motifs of no final encodecluster). levels: all / filtered / removed.",
+        "# class; C1, C0 also not_in_encodecluster: the motifs of no final encodecluster). validated_unvalidated: the same,",
+        "# by whether that encodecluster is validated or unvalidated (C2: totals). levels: all / filtered / removed.",
     ]
     content = {"run": run_name, "written": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()), **stages,
-               "single_composite": splits, "levels": levels}
+               **splits, "levels": levels}
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as fh:
         fh.write("\n".join(header + _yaml_lines(content)) + "\n")
