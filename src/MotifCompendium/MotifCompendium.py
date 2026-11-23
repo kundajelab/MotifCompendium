@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from collections import defaultdict
+from collections.abc import Callable
 import json
 import os
 import re
@@ -1013,6 +1014,153 @@ class MotifCompendium:
         else:
             raise TypeError("MotifCompendium column names must be strings.")
 
+    def update(
+        self,
+        other: pd.DataFrame | pd.Series | MotifCompendium,
+        *,
+        on: str | None = None,
+        overwrite: bool = True,
+        filter_func: Callable[[np.ndarray], np.ndarray] | None = None,
+        errors: str = "ignore",
+    ) -> None:
+        """Modifies the metadata in place using non-NA values from another table.
+
+        Updates the metadata as pandas.DataFrame.update() does: the rows of other are
+        aligned with the motifs on the metadata index (or on a key column, on), and in
+        each column that the metadata and other both have, the non-NA values of other
+        overwrite the metadata's values. NA values in other never overwrite. Only the
+        metadata's own columns are updated: columns of other that the metadata does not
+        have are ignored (no column is added, as in pandas), as are rows of other that
+        match no motif (a left join). Saved images are not changed.
+
+        A column keeps its dtype when its new values fit it (an int column receiving
+        ints stays int, also when other has NA in the rows it does not update);
+        otherwise it takes the dtype that holds both (float for ints and floats, object
+        for mixed types).
+
+        Args:
+            other: The new values: a pd.DataFrame, a named pd.Series (one column), or a
+              MotifCompendium, whose metadata is used. Without on, its index labels are
+              the motifs' metadata index labels (0 to N-1).
+            on: A column of both the metadata and other to align the rows on instead of
+              the index, such as "name". Its values must be unique in each (NA values
+              are not matched); the column itself is not updated.
+            overwrite: How to handle the metadata's non-NA values: if True, they are
+              overwritten by other's non-NA values; if False, only NA values of the
+              metadata are filled.
+            filter_func: A function that takes a column of the metadata (as an array)
+              and returns a boolean array of the same length, True where values may be
+              updated (by other's non-NA values). If given, overwrite and errors are not
+              used (as in pandas).
+            errors: "ignore" or "raise". If "raise", a ValueError is raised, before
+              anything is updated, if the metadata and other both have a non-NA value
+              in the same cell (of a column they both have), as in pandas (also with
+              overwrite=False).
+
+        Raises:
+            TypeError: If other is not a pd.DataFrame, pd.Series or MotifCompendium, or
+              filter_func does not return booleans.
+            KeyError: If on is not a column of the metadata and of other.
+            ValueError: If errors is neither "ignore" nor "raise", other is a pd.Series
+              without a name, the index of other (without on) or the values of on (in
+              the metadata or in other) are not unique, filter_func does not return one
+              value per motif, or, with errors="raise", values overlap.
+
+        Note:
+            Unlike pandas, the values of other are used as they are: pandas first makes
+            an int column of other a float column when other has no row for some motifs
+            (and then writes 5.0 for 5 into an object column). A column whose new values
+            fit its dtype keeps it (pandas gives int64 for an int32 column), and a value
+            that is not a category of a categorical column makes it an object column
+            (pandas raises a TypeError).
+
+        Example:
+            >>> labels = pd.DataFrame({"name": ["m3", "m1"], "label": ["CTCF", np.nan]})
+            >>> mc.update(labels, on="name")  # m3's label is CTCF; m1's is unchanged
+            >>> mc.update(labels, on="name", overwrite=False)  # Only NA labels are set
+            >>> mc.update(mc_annotated, on="name")  # From another compendium's metadata
+        """
+        # Check inputs
+        if errors not in ("ignore", "raise"):
+            raise ValueError('errors must be "ignore" or "raise".')
+        if isinstance(other, MotifCompendium):
+            other = other.metadata
+        elif isinstance(other, pd.Series):
+            if other.name is None:
+                raise ValueError("A pd.Series other must have a name (its column).")
+            other = other.to_frame()
+        elif not isinstance(other, pd.DataFrame):
+            raise TypeError(
+                "other must be a pd.DataFrame, a pd.Series or a MotifCompendium."
+            )
+        # Row of other per motif (-1: no row)
+        if on is None:
+            if not other.index.is_unique:
+                raise ValueError("The index of other must be unique.")
+            rows = other.index.get_indexer(self.metadata.index)
+        else:
+            if on not in self.metadata.columns or on not in other.columns:
+                raise KeyError(f"on {on} must be a column of the metadata and other.")
+            keys = self.metadata[on]
+            other = other[other[on].notna()]
+            if not (keys.dropna().is_unique and other[on].is_unique):
+                raise ValueError(f"The values of {on} must be unique in each table.")
+            rows = pd.Index(other[on]).get_indexer(keys)
+        matched = rows >= 0
+        # Cells to keep (mask) per column, checked before anything is updated
+        updates = {}
+        for col in self.metadata.columns.intersection(other.columns):
+            if col == on:
+                continue
+            this = self.metadata[col]
+            that = np.full(len(self), np.nan, dtype=object)
+            that[matched] = other[col].astype(object).to_numpy()[rows[matched]]
+            that = pd.Series(that, index=self.metadata.index)
+            that_na = that.isna().to_numpy()
+            if filter_func is not None:
+                update = filter_func(this.values)
+                if isinstance(update, pd.api.extensions.ExtensionArray):
+                    update = update.to_numpy(dtype=bool, na_value=False)  # NA: no
+                update = np.asarray(update)
+                if update.shape != (len(self),):
+                    raise ValueError("filter_func must return one value per motif.")
+                if update.dtype != bool:
+                    raise TypeError("filter_func must return booleans.")
+                mask = ~update | that_na
+            else:
+                this_na = this.isna().to_numpy()
+                if errors == "raise" and (~that_na & ~this_na).any():
+                    raise ValueError(f"Data overlaps in column {col}.")
+                mask = that_na if overwrite else ~this_na
+            if not mask.all():  # Don't overwrite columns unnecessarily
+                updates[col] = (mask, that)
+        # Update
+        for col, (mask, that) in updates.items():
+            this = self.metadata[col]
+            with warnings.catch_warnings():  # Downcasting in where, as pandas
+                warnings.filterwarnings(
+                    "ignore", message="Downcasting", category=FutureWarning
+                )
+                try:
+                    new = this.where(mask, that)
+                except (TypeError, ValueError):  # Such as a new category
+                    new = this.astype(object).where(mask, that)
+            if new.dtype == object and this.dtype != object:
+                new = new.infer_objects()
+            # Numbers that fit the column's numpy dtype keep it (as pandas)
+            numeric = [
+                isinstance(s.dtype, np.dtype) and s.dtype.kind in "iuf"
+                for s in (this, new)
+            ]
+            if all(numeric) and new.dtype != this.dtype:
+                values = new.to_numpy()
+                with np.errstate(all="ignore"):
+                    cast = values.astype(this.dtype)
+                back = cast.astype(values.dtype)
+                if np.array_equal(back, values, equal_nan=True):
+                    new = pd.Series(cast, index=new.index, name=new.name)
+            self.metadata[col] = new
+
     # IMAGES
     def images(self) -> list[str]:
         """Returns a list of the images saved in the MotifCompendium."""
@@ -1419,8 +1567,10 @@ class MotifCompendium:
               cluster_within column and cluster on top of the cluster_on column.
             cluster_on_weight: The name of the column in metadata containing weights to
               use when averaging motifs while doing a cluster_on. If None, all motifs
-              are equally weighted. cluster_on_weight can only be set when cluster_on or
-              cluster_within_on is set. It acts as weight_col when weight_col is None.
+              are equally weighted. It acts as weight_col when weight_col is None, so
+              with cluster_within (or without cluster_on and cluster_within_on) its
+              weights are passed to the algorithms that support weights, per
+              cluster_within group, as weight_col's are.
             init_clustering_col: The name of the column in metadata containing initial
               cluster annotations, for algorithms that support initialization. If None,
               no initialization is used. Cannot be used with cluster_on or
@@ -1470,15 +1620,6 @@ class MotifCompendium:
             algorithm = [algorithm]
         elif len(algorithm) == 0:
             raise ValueError("algorithm must contain at least one clustering algorithm.")
-        if (
-            (cluster_within is not None)
-            and (cluster_on is None)
-            and (cluster_within_on is None)
-            and (cluster_on_weight is not None)
-        ):
-            raise ValueError(
-                "cluster_on_weight can only be set when cluster_on or cluster_within_on is set."
-            )
         if (init_clustering_col is not None) and (
             (cluster_on is not None) or (cluster_within_on is not None)
         ):
@@ -2330,52 +2471,9 @@ class MotifCompendium:
               of motif clusters. Consider doing
               mc.cluster_averages(cluster).summary_table_html(html_out, summary_cols).
         """
-        if column_desc_dict is not None and not (
-            isinstance(column_desc_dict, dict)
-            and all(isinstance(v, str) for v in column_desc_dict.values())
-        ):
-            raise TypeError("column_desc_dict must be a dict from column name to str.")
-        # Check columns
-        all_columns = self.metadata.columns.tolist() + self._images.columns.tolist()
-        if columns is None:
-            columns = list(self.metadata.columns)
-        elif not all(c in all_columns for c in columns):
-            missing_columns = [c for c in columns if c not in all_columns]
-            raise KeyError(f"{missing_columns} not in metadata or saved images.")
-        # If forward and reverse logos aren't in _images, create and add them
-        if "logo (fwd)" not in self.images():
-            self.add_logos(
-                self.motifs,
-                "logo (fwd)",
-                logo_plotting_kws=logo_plotting_kws,
-            )
-        if "logo (rev)" not in self.images():
-            self.add_logos(
-                utils_motif.reverse_complement(self.motifs),
-                "logo (rev)",
-                logo_plotting_kws=logo_plotting_kws,
-            )
-        # Build table
-        columns = ["logo (fwd)", "logo (rev)"] + columns
-        table_columns = []
-        image_column = []
-        for c in columns:
-            if c in self.metadata.columns:
-                if c in self._images.columns:
-                    raise KeyError(
-                        f"Column {c} is a column in metadata and _images. Object invalid."
-                    )
-                else:
-                    table_columns.append(self.metadata[c])
-                    image_column.append(False)
-            elif c in self._images.columns:
-                table_columns.append(self._images[c])
-                image_column.append(True)
-            else:
-                raise KeyError(
-                    f"{c} must be a column in metadata or a generated image."
-                )
-        table_df = pd.concat(table_columns, axis=1)
+        table_df, image_column = self._summary_table(
+            columns, logo_plotting_kws, column_desc_dict
+        )
         utils_visualization.table_html(
             table_df, image_column, html_out, editable, column_desc_dict=column_desc_dict
         )
@@ -2469,27 +2567,17 @@ class MotifCompendium:
         # Write back only the cells the HTML changed: compare each cell with what the current
         # metadata exports (JSON values compare numerically, as the browser re-serializes
         # them), so untouched cells keep their values and dtypes (arrays stay arrays)
+        edits = {}
         for col in text_cols:
             current = self.metadata[col]
-            numeric = pd.api.types.is_numeric_dtype(current) and not pd.api.types.is_bool_dtype(current)
-            changes = []
-            for pos, row in zip(positions, rows_data):
-                value = row.get(col)
-                if value == exported(current.iat[pos]):
-                    continue
-                if value is None or (isinstance(value, str) and value.strip() == ""):
-                    value = np.nan  # Cleared in the browser
-                elif isinstance(value, str) and numeric:
-                    try:  # A number typed into a numeric column
-                        value = pd.to_numeric(value)
-                    except (ValueError, TypeError):
-                        pass
-                changes.append((pos, value))
+            changes = [
+                (pos, row.get(col))
+                for pos, row in zip(positions, rows_data)
+                if row.get(col) != exported(current.iat[pos])
+            ]
             if changes:
-                column = current.astype(object)
-                for pos, value in changes:
-                    column.iat[pos] = value
-                self.metadata[col] = column if current.dtype == object else column.infer_objects()
+                edits[col] = changes
+        self._write_table_edits(edits)
 
     def summary_table_excel(
         self,
@@ -2497,6 +2585,7 @@ class MotifCompendium:
         columns: None | list[str] = None,
         *,
         logo_plotting_kws: dict = {"trim": ("trim", True)},
+        column_desc_dict: dict[str, str] | None = None,
     ) -> None:
         """Creates an Excel (.xlsx) file summarizing all motifs and metadata about them.
 
@@ -2507,21 +2596,153 @@ class MotifCompendium:
         object (which can be viewed with MotifCompendium.images()) can be displayed as
         columns in the summary table.
 
+        The table is the table of .summary_table_html(), written with
+        utils_visualization.df_to_xlsx(): the first column holds the motifs' metadata
+        index, image columns hold their images placed over the cells, and text columns
+        are formatted as text. Edits made to the file in a spreadsheet program can be
+        read back with .update_from_excel().
+
         Args:
-            xlsx_out: The path to save the .xlsx file.
+            xlsx_out: The path to save the .xlsx file (".xlsx" is appended if missing).
             columns: The list of column names in the metadata or saved images to display
-              as columns in the summary table. If not, uses all columns.
+              as columns in the summary table. If not provided, uses all columns.
             logo_plotting_kws: A dictionary of keyword arguments to pass to the
               .add_logos() method that specify how motifs should be plotted. This will
               only be used if `logo (fwd)` and `logo (rev)` are not already in the saved
               images. Please refer to the .add_logos() method for more details. The
               default, {"trim": ("trim", True)}, trims the logos at 1/L.
+            column_desc_dict: A dictionary from column name to a description, added as
+              the comment (note) of that column's header cell. Columns without one get
+              no comment.
+
+        Raises:
+            KeyError: If a column is not in the metadata or saved images.
+            TypeError: If column_desc_dict is not a dict from column name to str, or a
+              logo_plotting_kws value has the wrong type (see .add_logos()).
+            ValueError: If logo_plotting_kws has a key that is not allowed or a wrong
+              "trim" tuple (see .add_logos()).
 
         Note:
             It is highly suggested that this function just be run on a MotifCompendium
               of motif clusters. Consider doing
               mc.cluster_averages(cluster).summary_table_excel(xlsx_out, summary_cols).
+
+        Example:
+            >>> mc.summary_table_excel("summary.xlsx", ["name", "num_seqlets"])
+            >>> # Edit summary.xlsx in a spreadsheet program and save it, then
+            >>> mc.update_from_excel("summary.xlsx")
         """
+        table_df, image_column = self._summary_table(
+            columns, logo_plotting_kws, column_desc_dict
+        )
+        utils_visualization.df_to_xlsx(
+            table_df, image_column, xlsx_out, column_desc_dict=column_desc_dict
+        )
+
+    def update_from_excel(self, xlsx_loc: str) -> None:
+        """Updates object based on an edited Excel summary table.
+
+        Takes an Excel (.xlsx) summary table as input. This summary table should have
+        been generated by the .summary_table_excel() method, and edited and saved in a
+        spreadsheet program (or with openpyxl). The values in that file are read and
+        used to update the metadata of the calling MotifCompendium, as
+        .update_from_summary_table() does for an HTML summary table.
+
+        The rows are matched to the motifs by the file's first column (the motifs'
+        metadata index, as .summary_table_excel() writes it), so rows may be sorted or
+        filtered in the spreadsheet but must all be kept. The columns are matched by
+        their header: the columns named after metadata columns are read (in any order),
+        and other columns (the image columns, renamed or added columns) are ignored.
+
+        Args:
+            xlsx_loc: The location of the edited .xlsx summary table.
+
+        Raises:
+            FileNotFoundError: If xlsx_loc does not exist.
+            ValueError: If the file has no header row or two columns with the same
+              name, or its rows do not match the metadata (the first column must hold
+              each motif's metadata index once).
+
+        Note:
+            Only cells whose value differs from what .summary_table_excel() writes for
+              the current metadata are updated (numbers to a relative precision of
+              1e-14, as a .xlsx file keeps 15 to 17 significant digits), so untouched
+              cells keep their values and types. A cleared cell becomes NaN, and text
+              that is a number in a numeric column is read as a number. Other values
+              keep the type the spreadsheet program stores them with: numbers, booleans
+              (TRUE/FALSE), text (text columns are formatted as text, so what is typed
+              into them stays text, as in the HTML table) and dates. Formulas are read
+              as the values the spreadsheet program last computed for them.
+
+        Example:
+            >>> mc.summary_table_excel("summary.xlsx", ["name", "label"])
+            >>> # Edit labels in summary.xlsx in a spreadsheet program and save it, then
+            >>> mc.update_from_excel("summary.xlsx")
+        """
+        if not os.path.exists(xlsx_loc):
+            raise FileNotFoundError(f"{xlsx_loc} does not exist.")
+        table = utils_visualization.read_xlsx(xlsx_loc)
+        if len(table) != len(self.metadata):
+            raise ValueError(
+                f"Row count mismatch: Excel file has {len(table)} rows, "
+                f"but metadata has {len(self.metadata)} rows. "
+                "Ensure the Excel file was generated from the current metadata."
+            )
+        # Match the rows by the index column (the first)
+        index_col = table.columns[0]
+        try:
+            index_values = [int(v) for v in table[index_col]]
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"Excel file column {index_col} does not hold the metadata index."
+            ) from None
+        positions = self.metadata.index.get_indexer(index_values)
+        if (positions < 0).any() or len(set(index_values)) != len(index_values):
+            raise ValueError(
+                "Excel file rows do not match the metadata: each motif's index must be "
+                f"in column {index_col} once."
+            )
+        text_cols = [c for c in table.columns[1:] if c in self.metadata.columns]
+        # Write back only the cells the file changed: compare each cell with what the
+        # current metadata exports, so untouched cells keep their values and dtypes
+        edits = {}
+        for col in text_cols:
+            current = self.metadata[col]
+            changes = [
+                (pos, value)
+                for pos, value in zip(positions, table[col])
+                if not utils_visualization.same_xlsx_value(value, current.iat[pos])
+            ]
+            if changes:
+                edits[col] = changes
+        self._write_table_edits(edits)
+
+    def _summary_table(
+        self,
+        columns: None | list[str],
+        logo_plotting_kws: dict,
+        column_desc_dict: dict[str, str] | None,
+    ) -> tuple[pd.DataFrame, list[bool]]:
+        """The table of .summary_table_html() and .summary_table_excel().
+
+        Checks the arguments, and adds the "logo (fwd)" and "logo (rev)" images if they
+        are not saved images yet.
+
+        Args:
+            columns: The metadata columns and saved images to show after the logos (all
+              metadata columns if None).
+            logo_plotting_kws: The logo_plotting_kws of .add_logos() for the logos.
+            column_desc_dict: The column descriptions (checked only).
+
+        Returns:
+            The table (one column per shown column) and, per column, whether it is an
+            image column.
+        """
+        if column_desc_dict is not None and not (
+            isinstance(column_desc_dict, dict)
+            and all(isinstance(v, str) for v in column_desc_dict.values())
+        ):
+            raise TypeError("column_desc_dict must be a dict from column name to str.")
         # Check columns
         all_columns = self.metadata.columns.tolist() + self._images.columns.tolist()
         if columns is None:
@@ -2562,8 +2783,36 @@ class MotifCompendium:
                 raise KeyError(
                     f"{c} must be a column in metadata or a generated image."
                 )
-        table_df = pd.concat(table_columns, axis=1)
-        utils_visualization.df_to_xlsx(table_df, image_column, xlsx_out)
+        return pd.concat(table_columns, axis=1), image_column
+
+    def _write_table_edits(self, edits: dict[str, list[tuple[int, object]]]) -> None:
+        """Writes the edited cells of a summary table into the metadata.
+
+        A cleared cell (None, or text that is empty or only whitespace) becomes NaN, and
+        text that is a number in a numeric column is read as a number. An object column
+        stays an object column; another column takes the dtype of its new values.
+
+        Args:
+            edits: A dictionary from metadata column to its edited cells, as (row
+              position, value) pairs.
+        """
+        for col, changes in edits.items():
+            current = self.metadata[col]
+            is_bool = pd.api.types.is_bool_dtype(current)
+            numeric = pd.api.types.is_numeric_dtype(current) and not is_bool
+            column = current.astype(object)
+            for pos, value in changes:
+                if value is None or (isinstance(value, str) and value.strip() == ""):
+                    value = np.nan  # Cleared
+                elif isinstance(value, str) and numeric:
+                    try:  # A number typed into a numeric column
+                        value = pd.to_numeric(value)
+                    except (ValueError, TypeError):
+                        pass
+                column.iat[pos] = value
+            self.metadata[col] = (
+                column if current.dtype == object else column.infer_objects()
+            )
 
     def heatmap(
         self,

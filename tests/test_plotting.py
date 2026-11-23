@@ -154,7 +154,7 @@ def test_plot_signatures():
         ["self", "motifs_stack_list", "image_name", "alignment_rc_list", "alignment_h_list"], ["logo_plotting_kws"]
     )
     assert split(MotifCompendium.MotifCompendium.summary_table_excel) == (["self", "xlsx_out", "columns"],
-                                                                         ["logo_plotting_kws"])
+                                                                         ["logo_plotting_kws", "column_desc_dict"])
     for method in ("summary_table_html", "summary_table_excel"):
         default = inspect.signature(getattr(MotifCompendium.MotifCompendium, method)).parameters["logo_plotting_kws"]
         assert default.default == {"trim": ("trim", True)}
@@ -278,7 +278,7 @@ def test_summary_tables_default_trim(tmp_path, monkeypatch):
     mc.summary_table_html(str(tmp_path / "a.html"), ["name"])
     assert mc.get_images("logo (fwd)") == utils_plotting.plot_motifs(motifs, ("trim", True), True)
     # Only the logos of summary_table_excel (not its .xlsx writer)
-    monkeypatch.setattr(utils_visualization, "df_to_xlsx", lambda *args: None, raising=False)
+    monkeypatch.setattr(utils_visualization, "df_to_xlsx", lambda *args, **kwargs: None)
     mc = _compendium(motifs)
     mc.summary_table_excel(str(tmp_path / "a.xlsx"), ["name"], logo_plotting_kws={"trim": ("trim", 0)})
     assert mc.get_images("logo (rev)") == utils_plotting.plot_motifs(
