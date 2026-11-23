@@ -83,7 +83,9 @@ def resolve_head(name: str) -> str:
     """Accept ``profile``/``counts`` shorthands for the HDF5 head names."""
     key = str(name).strip().lower()
     if key not in _HEAD_ALIASES:
-        raise ValueError(f"unknown head {name!r}; expected one of {HEADS} (or profile/counts)")
+        raise ValueError(
+            f"unknown head {name!r}; expected one of {HEADS} (or profile/counts)"
+        )
     return _HEAD_ALIASES[key]
 
 
@@ -91,8 +93,8 @@ def resolve_head(name: str) -> str:
 class ShapData:
     """SHAP attributions for one cCRE and one head (profile or counts)."""
 
-    X: np.ndarray                      # (N, 4, L) float64
-    experiments: np.ndarray            # (N,) str
+    X: np.ndarray  # (N, 4, L) float64
+    experiments: np.ndarray  # (N,) str
     head: str
     ccre_id: str
     attrs: dict[str, Any] = field(default_factory=dict)
@@ -112,7 +114,9 @@ class ShapData:
 
     def flatten(self) -> np.ndarray:
         """``(N, 4, L)`` -> ``(N, 4*L)`` in channel-major (C) order."""
-        return np.ascontiguousarray(self.X.reshape(self.n_examples, -1), dtype=np.float64)
+        return np.ascontiguousarray(
+            self.X.reshape(self.n_examples, -1), dtype=np.float64
+        )
 
     def unflatten(self, F: np.ndarray) -> np.ndarray:
         """Inverse of :meth:`flatten`, also valid for basis matrices ``(M, 4*L)``."""
@@ -209,7 +213,11 @@ def read_shap(path: str, head: str, index: int | None = None) -> ShapData:
     # absolute, so a model bundle written from any working directory can still
     # point a downstream tool (e.g. the dynseq viewer) back at its input
     return ShapData(
-        X=X, experiments=exps, head=head, ccre_id=ccre, attrs=attrs,
+        X=X,
+        experiments=exps,
+        head=head,
+        ccre_id=ccre,
+        attrs=attrs,
         path=os.path.abspath(path),
     )
 
@@ -224,17 +232,25 @@ def _read_stacked(path: str, head: str, r: int) -> ShapData:
         g = f[head]
         ds = g["shap_scores"]
         if ds.ndim != 4 or ds.shape[2] != 4:
-            raise ValueError(f"{path}:{head}/shap_scores must be (R, N, 4, L), got {ds.shape}")
+            raise ValueError(
+                f"{path}:{head}/shap_scores must be (R, N, 4, L), got {ds.shape}"
+            )
         R = ds.shape[0]
         if not 0 <= r < R:
             raise IndexError(f"cCRE index {r} out of range for {path} (R = {R})")
         n = int(g["n_experiments"][r]) if "n_experiments" in g else ds.shape[1]
         L = int(f["core_width"][r]) if "core_width" in f else ds.shape[3]
         X = np.asarray(ds[r, :n, :, :L], dtype=np.float64)
-        exps = (_decode(g["experiments"][r, :n]) if "experiments" in g
-                else np.asarray([f"exp{i}" for i in range(n)], dtype=object))
-        attrs = {k: _clean_attr(v) for k, v in f.attrs.items()
-                 if k not in ("format", "format_version")}
+        exps = (
+            _decode(g["experiments"][r, :n])
+            if "experiments" in g
+            else np.asarray([f"exp{i}" for i in range(n)], dtype=object)
+        )
+        attrs = {
+            k: _clean_attr(v)
+            for k, v in f.attrs.items()
+            if k not in ("format", "format_version")
+        }
         for k in _STACKED_ROOT:
             if k in f:
                 v = f[k][r]
@@ -243,8 +259,14 @@ def _read_stacked(path: str, head: str, r: int) -> ShapData:
     attrs.setdefault("core_width", L)
     ccre = str(attrs.get("ccre_id", f"region{r}"))
     attrs["source_index"] = r
-    return ShapData(X=X, experiments=exps, head=head, ccre_id=ccre, attrs=attrs,
-                    path=os.path.abspath(path))
+    return ShapData(
+        X=X,
+        experiments=exps,
+        head=head,
+        ccre_id=ccre,
+        attrs=attrs,
+        path=os.path.abspath(path),
+    )
 
 
 def write_stacked(
@@ -261,11 +283,15 @@ def write_stacked(
     for p in files:
         with h5py.File(p, "r") as f:
             a = {k: _clean_attr(v) for k, v in f.attrs.items()}
-            meta["ccre_id"].append(str(a.get("ccre_id", os.path.splitext(os.path.basename(p))[0])))
+            meta["ccre_id"].append(
+                str(a.get("ccre_id", os.path.splitext(os.path.basename(p))[0]))
+            )
             for k in ("chrom", "core_start", "core_end", "core_width"):
                 meta[k].append(a.get(k, "" if k == "chrom" else -1))
             for h in heads:
-                shapes[h].append(tuple(f[h]["shap_scores"].shape[::2]) if h in f else (0, 0))
+                shapes[h].append(
+                    tuple(f[h]["shap_scores"].shape[::2]) if h in f else (0, 0)
+                )
     R = len(files)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with h5py.File(out_path, "w") as out:
@@ -280,11 +306,15 @@ def write_stacked(
             l_max = max(l for _, l in shapes[h])
             g = out.create_group(h)
             ds = g.create_dataset(
-                "shap_scores", shape=(R, n_max, 4, l_max), dtype=np.float32,
-                chunks=(1, max(n_max, 1), 4, max(l_max, 1)), compression=compression,
+                "shap_scores",
+                shape=(R, n_max, 4, l_max),
+                dtype=np.float32,
+                chunks=(1, max(n_max, 1), 4, max(l_max, 1)),
+                compression=compression,
             )
-            ex = g.create_dataset("experiments", shape=(R, n_max),
-                                  dtype=h5py.special_dtype(vlen=str))
+            ex = g.create_dataset(
+                "experiments", shape=(R, n_max), dtype=h5py.special_dtype(vlen=str)
+            )
             n_exp = np.zeros(R, dtype=np.int64)
             for r, p in enumerate(files):
                 with h5py.File(p, "r") as f:
@@ -301,7 +331,9 @@ def write_stacked(
     return R
 
 
-def apply_row_scaling(X: np.ndarray, method: str = "l2") -> tuple[np.ndarray, np.ndarray]:
+def apply_row_scaling(
+    X: np.ndarray, method: str = "l2"
+) -> tuple[np.ndarray, np.ndarray]:
     """Rescale rows before fitting; returns ``(X_scaled, scales)``.
 
     Why this matters: the weights are constrained to sum to one, so a convex
@@ -348,7 +380,9 @@ def _str_dset(g: h5py.Group, name: str, values: Iterable[Any]) -> None:
     g.create_dataset(name, data=data, dtype=h5py.special_dtype(vlen=str))
 
 
-def write_results_h5(path: str, payload: dict[str, Any], group: str | None = None) -> None:
+def write_results_h5(
+    path: str, payload: dict[str, Any], group: str | None = None
+) -> None:
     """Write one result bundle.
 
     ``payload`` keys: ``arrays`` (name -> ndarray), ``strings`` (name -> list of
@@ -369,7 +403,9 @@ def write_results_h5(path: str, payload: dict[str, Any], group: str | None = Non
 
 def _write_payload(g: h5py.Group, payload: dict[str, Any]) -> None:
     for name, arr in payload.get("arrays", {}).items():
-        g.create_dataset(name, data=np.asarray(arr), compression="gzip", compression_opts=4)
+        g.create_dataset(
+            name, data=np.asarray(arr), compression="gzip", compression_opts=4
+        )
     for name, values in payload.get("strings", {}).items():
         _str_dset(g, name, values)
     for name, value in payload.get("attrs", {}).items():
@@ -396,7 +432,9 @@ def write_json(path: str, obj: Any) -> None:
         json.dump(obj, fh, indent=2, default=default)
 
 
-def write_csv(path: str, rows: Sequence[dict[str, Any]], columns: Sequence[str] | None = None) -> None:
+def write_csv(
+    path: str, rows: Sequence[dict[str, Any]], columns: Sequence[str] | None = None
+) -> None:
     import csv
 
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -406,7 +444,11 @@ def write_csv(path: str, rows: Sequence[dict[str, Any]], columns: Sequence[str] 
         return
     # every key of every row, first seen first: rows can differ (a greedy
     # basis annotation has one set of match columns per round it needed)
-    cols = list(columns) if columns is not None else list(dict.fromkeys(k for r in rows for k in r))
+    cols = (
+        list(columns)
+        if columns is not None
+        else list(dict.fromkeys(k for r in rows for k in r))
+    )
     with open(path, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
@@ -443,11 +485,11 @@ class ModelBundle:
     path: str
     ccre_id: str
     head: str
-    weights: np.ndarray                       # (N, M)
-    basis: np.ndarray                         # (M, 4, L)
-    row_scales: np.ndarray                    # (N,)
-    experiments: np.ndarray                   # (N,) str
-    memberships: dict[str, dict[str, Any]]    # space -> labels/label_names/...
+    weights: np.ndarray  # (N, M)
+    basis: np.ndarray  # (M, 4, L)
+    row_scales: np.ndarray  # (N,)
+    experiments: np.ndarray  # (N,) str
+    memberships: dict[str, dict[str, Any]]  # space -> labels/label_names/...
     attrs: dict[str, Any] = field(default_factory=dict)
     #: per-basis motif labels from `MotifCompendium.analysis.ss_nmf.annotation` ("" = unmatched); None
     #: when the bundle was never annotated
@@ -485,7 +527,7 @@ class ModelBundle:
         return str(chrom), int(start), int(end)
 
     def membership(self, space: str = "weights") -> dict[str, Any]:
-        space = {"reconstruction": "uniform"}.get(space, space)   # the old name
+        space = {"reconstruction": "uniform"}.get(space, space)  # the old name
         if space not in self.memberships:
             raise KeyError(
                 f"no membership_{space} in {self.path} "
@@ -507,8 +549,10 @@ class ModelBundle:
         if recorded:
             candidates.append(str(recorded))
             candidates.append(
-                os.path.join(os.path.dirname(os.path.abspath(self.path)),
-                             os.path.basename(str(recorded)))
+                os.path.join(
+                    os.path.dirname(os.path.abspath(self.path)),
+                    os.path.basename(str(recorded)),
+                )
             )
         for cand in candidates:
             if cand and os.path.isfile(cand):
@@ -535,15 +579,13 @@ def read_model_h5(path: str) -> ModelBundle:
             if not key.startswith("membership_"):
                 continue
             g = f[key]
-            space = key[len("membership_"):]
+            space = key[len("membership_") :]
             # "uniform" was called "reconstruction" before 2026-10-15
             space = {"reconstruction": "uniform"}.get(space, space)
             memberships[space] = {
                 "labels": np.asarray(g["labels"][:], dtype=np.int64),
                 "label_names": _decode(g["label_names"][:]),
-                "reference_names": [
-                    str(x) for x in _decode(g["reference_names"][:])
-                ],
+                "reference_names": [str(x) for x in _decode(g["reference_names"][:])],
                 "references": np.asarray(g["references"][:], dtype=np.float64),
                 "distance_to_assigned": np.asarray(
                     g["distance_to_assigned"][:], dtype=np.float64
@@ -585,7 +627,9 @@ def _read_annotation(f: h5py.File) -> dict[str, Any] | None:
     }
 
 
-def write_annotation_h5(path: str, payload: dict[str, Any], basis_names: Sequence[str]) -> None:
+def write_annotation_h5(
+    path: str, payload: dict[str, Any], basis_names: Sequence[str]
+) -> None:
     """Add (or replace) the basis annotation of an existing model bundle."""
     file_path, group = split_address(path)
     with h5py.File(file_path, "a") as root:

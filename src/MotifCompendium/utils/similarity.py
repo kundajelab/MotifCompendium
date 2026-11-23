@@ -137,7 +137,10 @@ def _l2_normalize(motif_stack: np.ndarray) -> np.ndarray:
     """L2 normalizes each motif. An all-zero motif stays zero, so its similarity is 0."""
     norm = np.linalg.norm(motif_stack, axis=(1, 2), keepdims=True)
     return np.divide(
-        motif_stack, norm, out=np.zeros_like(motif_stack, dtype=float), where=(norm != 0)
+        motif_stack,
+        norm,
+        out=np.zeros_like(motif_stack, dtype=float),
+        where=(norm != 0),
     )
 
 

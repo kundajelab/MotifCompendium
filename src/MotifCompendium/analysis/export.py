@@ -101,7 +101,9 @@ def cluster_average_and_export_modisco(
     )
     # Order clusters as mc_avg.sort("source_cluster") orders the cluster averages
     order = (
-        pd.DataFrame({"source_cluster": clusters}).sort_values(by="source_cluster").index
+        pd.DataFrame({"source_cluster": clusters})
+        .sort_values(by="source_cluster")
+        .index
     )
     clusters = [clusters[k] for k in order]
     cluster_rows = [cluster_rows[k] for k in order]
@@ -201,7 +203,9 @@ def export_meme(
                     f"Skipping motif {name} in MEME export: nothing left after trimming."
                 )
                 continue
-            if probabilities:  # |motif| normalized at each position; all-zero positions uniform
+            if (
+                probabilities
+            ):  # |motif| normalized at each position; all-zero positions uniform
                 motif = np.abs(motif)
                 position_totals = np.sum(motif, axis=1, keepdims=True)
                 motif = np.divide(
@@ -213,9 +217,13 @@ def export_meme(
             # Write motif
             f.write(f"\nMOTIF {name}\n")
             motif_size_line = f"letter-probability matrix: alength= {motif.shape[1]} w= {motif.shape[0]}"
-            if num_seqlets is not None and pd.notna(num_seqlets[i]):  # No nsites for a missing count
+            if num_seqlets is not None and pd.notna(
+                num_seqlets[i]
+            ):  # No nsites for a missing count
                 nsites = num_seqlets[i]
-                if float(nsites).is_integer():  # A count, written as an integer (not e.g. 5.0)
+                if float(
+                    nsites
+                ).is_integer():  # A count, written as an integer (not e.g. 5.0)
                     nsites = int(nsites)
                 motif_size_line += f" nsites= {nsites}\n"
             else:

@@ -72,10 +72,10 @@ _METRICS = ("euclidean", "l1", "cosine")
 class MembershipResult:
     """Assignment of ``N`` examples to reference mixtures."""
 
-    labels: np.ndarray                 # (N,) index into `references`
-    label_names: np.ndarray            # (N,) e.g. "B0+B2"
-    distances: np.ndarray              # (N, n_refs) distance to every reference
-    references: np.ndarray             # (n_refs, M) reference weights
+    labels: np.ndarray  # (N,) index into `references`
+    label_names: np.ndarray  # (N,) e.g. "B0+B2"
+    distances: np.ndarray  # (N, n_refs) distance to every reference
+    references: np.ndarray  # (n_refs, M) reference weights
     reference_names: list[str]
     space: str
     metric: str
@@ -103,9 +103,11 @@ class MembershipResult:
                 {
                     "reference_index": int(ref_idx),
                     "membership": self.reference_names[int(ref_idx)],
-                    "subset_size": int(self.subset_sizes[int(ref_idx)])
-                    if self.subset_sizes is not None
-                    else int(np.count_nonzero(self.references[int(ref_idx)])),
+                    "subset_size": (
+                        int(self.subset_sizes[int(ref_idx)])
+                        if self.subset_sizes is not None
+                        else int(np.count_nonzero(self.references[int(ref_idx)]))
+                    ),
                     "n_members": int(sel.sum()),
                     "frac_members": float(sel.mean()),
                     "mean_distance": float(d[sel].mean()),
@@ -138,7 +140,9 @@ def reference_set(
     return refs, names, sizes
 
 
-def _pairwise_weight_distance(A: np.ndarray, refs: np.ndarray, metric: str) -> np.ndarray:
+def _pairwise_weight_distance(
+    A: np.ndarray, refs: np.ndarray, metric: str
+) -> np.ndarray:
     if metric == "euclidean":
         d2 = (
             np.einsum("ij,ij->i", A, A)[:, None]
@@ -162,7 +166,7 @@ def _pairwise_reconstruction_distance(
 ) -> np.ndarray:
     """Distance from each row of ``X`` to each reference reconstruction ``r @ B``."""
     G = B @ B.T
-    XBt = X @ B.T                                   # (N, M)
+    XBt = X @ B.T  # (N, M)
     ref_sq = np.einsum("ij,jk,ik->i", refs, G, refs)  # ||r B||^2, (n_refs,)
     if metric == "euclidean":
         x_sq = np.einsum("ij,ij->i", X, X)
@@ -175,7 +179,7 @@ def _pairwise_reconstruction_distance(
         return 1.0 - num / den
     if metric == "l1":
         # No low-rank shortcut for L1: materialise the reference reconstructions.
-        recon = refs @ B                            # (n_refs, D)
+        recon = refs @ B  # (n_refs, D)
         out = np.empty((X.shape[0], recon.shape[0]), dtype=np.float64)
         for j in range(recon.shape[0]):
             out[:, j] = np.abs(X - recon[j]).sum(axis=1)
@@ -201,9 +205,9 @@ def _face_fits(G, Q_host, x_sq, S: np.ndarray, a0, max_iter: int, tol: float):
 
     xp = array_module(G)
     n, k = G.shape[0], S.shape[1]
-    Qk_host = Q_host[S[:, :, None], S[:, None, :]]                      # (n_S, k, k)
+    Qk_host = Q_host[S[:, :, None], S[:, None, :]]  # (n_S, k, k)
     Qk = xp.asarray(Qk_host)
-    gk = G[:, xp.asarray(S)]                                            # (n, n_S, k)
+    gk = G[:, xp.asarray(S)]  # (n, n_S, k)
 
     def f(a):
         quad = xp.einsum("nsk,skl,nsl->ns", a, Qk, a)
@@ -314,8 +318,11 @@ def subset_choice(
         # the lower bound: the best fit with every basis vector (a small slack
         # keeps it a bound when that fit is not solved to the last digit)
         everything = np.arange(M)[None, :]
-        full = _to_numpy(_face_fits(G, Q, x_sq, everything, _face_start(W, everything, N, xp),
-                                    max_iter, tol))[:, 0]
+        full = _to_numpy(
+            _face_fits(
+                G, Q, x_sq, everything, _face_start(W, everything, N, xp), max_iter, tol
+            )
+        )[:, 0]
         bound = np.maximum(full - 1e-9 * _to_numpy(x_sq), 0.0)
     for k in np.unique(sizes):
         if prune:
@@ -327,23 +334,30 @@ def subset_choice(
         S = np.stack([np.flatnonzero(supp[j]) for j in idx])
         r = xp.asarray(rows)
         Wr = None if W is None else W[r]
-        L = _to_numpy(_face_fits(G[r], Q, x_sq[r], S, _face_start(Wr, S, rows.size, xp),
-                                 max_iter, tol))
+        L = _to_numpy(
+            _face_fits(
+                G[r], Q, x_sq[r], S, _face_start(Wr, S, rows.size, xp), max_iter, tol
+            )
+        )
         loss[np.ix_(rows, idx)] = L
         obj = L + pen[rows, None] * k
-        j = np.argmin(obj, axis=1)                      # ties within a size: reference order
+        j = np.argmin(obj, axis=1)  # ties within a size: reference order
         val = obj[np.arange(rows.size), j]
-        better = val < best[rows]                       # ties across sizes: the smaller set
+        better = val < best[rows]  # ties across sizes: the smaller set
         best[rows[better]] = val[better]
         choice[rows[better]] = idx[j[better]]
     return choice, loss
 
 
-def _penalised_choice(loss: np.ndarray, sizes: np.ndarray, penalty: np.ndarray) -> np.ndarray:
+def _penalised_choice(
+    loss: np.ndarray, sizes: np.ndarray, penalty: np.ndarray
+) -> np.ndarray:
     """argmin_S loss[i, S] + penalty[i] * |S|; ties go to fewer basis vectors."""
     obj = loss + penalty[:, None] * sizes[None, :]
     best = obj.min(axis=1, keepdims=True)
-    return np.argmin(np.where(obj <= best, sizes[None, :], np.iinfo(np.int64).max), axis=1)
+    return np.argmin(
+        np.where(obj <= best, sizes[None, :], np.iinfo(np.int64).max), axis=1
+    )
 
 
 def assign_membership(
@@ -394,19 +408,22 @@ def assign_membership(
         if X is None or components is None:
             raise ValueError("space='subsets' needs both X and components")
         if alpha is None or not np.isfinite(alpha) or alpha < 0:
-            raise ValueError("space='subsets' needs alpha >= 0 (penalty per basis vector)")
+            raise ValueError(
+                "space='subsets' needs alpha >= 0 (penalty per basis vector)"
+            )
         X = np.ascontiguousarray(X, dtype=np.float64)
         B = np.ascontiguousarray(components, dtype=np.float64)
         if B.shape[0] != M:
             raise ValueError(
                 f"components has {B.shape[0]} rows but weights has {M} columns"
             )
-        labels, loss = subset_choice(X, B, refs, float(alpha) * np.einsum("ij,ij->i", X, X),
-                                     weights=A)
+        labels, loss = subset_choice(
+            X, B, refs, float(alpha) * np.einsum("ij,ij->i", X, X), weights=A
+        )
         return MembershipResult(
             labels=labels.astype(np.int64),
             label_names=np.asarray([names[i] for i in labels], dtype=object),
-            distances=np.sqrt(loss),               # distance to each face; NaN if skipped
+            distances=np.sqrt(loss),  # distance to each face; NaN if skipped
             references=refs,
             reference_names=names,
             space=space,
@@ -485,7 +502,7 @@ def kmeans_reassign(
     rows = np.arange(X.shape[0])
     it = 0
     for it in range(1, int(max_iterations) + 1):
-        S = _cosine_to(X, _centroids(X, g))                   # (N, k)
+        S = _cosine_to(X, _centroids(X, g))  # (N, k)
         hyp = S.argmax(axis=1)
         move = S[rows, hyp] - S[rows, g] >= assignment_threshold
         new = np.where(move, hyp, g)
@@ -503,7 +520,9 @@ def kmeans_reassign(
     return _remap(best), it
 
 
-def merge_similar_clusters(X: np.ndarray, groups: np.ndarray, min_similarity: float) -> np.ndarray:
+def merge_similar_clusters(
+    X: np.ndarray, groups: np.ndarray, min_similarity: float
+) -> np.ndarray:
     """Merge groups whose centroids have cosine similarity > ``min_similarity``:
     the most similar pair first, centroids recomputed, until no pair is above."""
     X = np.ascontiguousarray(X, dtype=np.float64)
@@ -520,7 +539,11 @@ def merge_similar_clusters(X: np.ndarray, groups: np.ndarray, min_similarity: fl
 
 
 def _name_groups(
-    X: np.ndarray, B: np.ndarray, groups: np.ndarray, refs: np.ndarray, sizes: np.ndarray,
+    X: np.ndarray,
+    B: np.ndarray,
+    groups: np.ndarray,
+    refs: np.ndarray,
+    sizes: np.ndarray,
     alpha: float,
 ) -> np.ndarray:
     """Membership (reference index) of every group: the subset rule applied to
@@ -543,7 +566,9 @@ def _fill_assigned(X, B, refs, labels, distances):
             rows = np.flatnonzero(missing & (labels == j))
             S = np.flatnonzero(np.asarray(refs[j]) > 0)[None, :]
             r = xp.asarray(rows)
-            L = _face_fits(G[r], Q, x_sq[r], S, _face_start(None, S, rows.size, xp), 1000, 1e-12)
+            L = _face_fits(
+                G[r], Q, x_sq[r], S, _face_start(None, S, rows.size, xp), 1000, 1e-12
+            )
             dist[rows, j] = np.sqrt(_to_numpy(L)[:, 0])
     return dist
 
@@ -583,16 +608,28 @@ def cleanup_membership(
     X = np.ascontiguousarray(X, dtype=np.float64)
     groups = _remap(result.labels)
     if "kmeans" in method:
-        groups, _ = kmeans_reassign(X, groups, assignment_threshold=assignment_threshold)
+        groups, _ = kmeans_reassign(
+            X, groups, assignment_threshold=assignment_threshold
+        )
     if "merge" in method:
         groups = merge_similar_clusters(X, groups, float(min_similarity))
-    names = _name_groups(X, np.asarray(components, dtype=np.float64), groups,
-                         result.references, result.subset_sizes, alpha)
+    names = _name_groups(
+        X,
+        np.asarray(components, dtype=np.float64),
+        groups,
+        result.references,
+        result.subset_sizes,
+        alpha,
+    )
     labels = names[groups].astype(np.int64)
     return MembershipResult(
         labels=labels,
-        label_names=np.asarray([result.reference_names[i] for i in labels], dtype=object),
-        distances=_fill_assigned(X, components, result.references, labels, result.distances),
+        label_names=np.asarray(
+            [result.reference_names[i] for i in labels], dtype=object
+        ),
+        distances=_fill_assigned(
+            X, components, result.references, labels, result.distances
+        ),
         references=result.references,
         reference_names=result.reference_names,
         space=result.space,
@@ -601,4 +638,3 @@ def cleanup_membership(
         initial_labels=result.labels,
         cleanup=method,
     )
-

@@ -131,7 +131,10 @@ def get_backend(device: str = "cpu", dtype: str = "float64") -> Backend:
         if not 0 <= device_id < n:
             raise ValueError(f"no GPU {device_id} (found {n})")
         return Backend(
-            xp=cupy, device=f"cuda:{device_id}", dtype=np.dtype(dtype), device_id=device_id
+            xp=cupy,
+            device=f"cuda:{device_id}",
+            dtype=np.dtype(dtype),
+            device_id=device_id,
         )
     raise ValueError(f"device must be 'cpu', 'cuda' or 'cuda:K', got {device!r}")
 

@@ -67,8 +67,8 @@ class SweepEntry:
     """One fitted model in the ``M`` sweep."""
 
     n_components: int
-    error: float                       # ||X - A B||_F^2
-    r2: float                          # 1 - error / ||X||_F^2
+    error: float  # ||X - A B||_F^2
+    r2: float  # 1 - error / ||X||_F^2
     effective_n_components: int
     n_iter: int
     converged: bool
@@ -89,8 +89,8 @@ class SelectionResult:
 
     best: SweepEntry
     entries: list[SweepEntry]
-    alpha: float                  # penalty per basis vector, as a fraction of ||X||^2
-    alpha_abs: float              # alpha * ||X||^2 -- what actually enters the objective
+    alpha: float  # penalty per basis vector, as a fraction of ||X||^2
+    alpha_abs: float  # alpha * ||X||^2 -- what actually enters the objective
     sq_norm_X: float
     #: the entry the penalty alone picks; ``best`` differs from it only when
     #: ``min_similarity`` stepped ``M`` down
@@ -169,8 +169,10 @@ def apply_similarity_rule(
     if min_similarity is None:
         return chosen
     t = float(min_similarity)
-    below = sorted((e for e in entries if e.n_components <= chosen.n_components),
-                   key=lambda e: -e.n_components)
+    below = sorted(
+        (e for e in entries if e.n_components <= chosen.n_components),
+        key=lambda e: -e.n_components,
+    )
     for e in below:
         if e.max_pairwise_cos < t:
             return e
@@ -213,7 +215,11 @@ def sweep_components(
 
     X = np.ascontiguousarray(X, dtype=np.float64)
     (entries,) = sweep_many(
-        [X], [list(M_values)], warm_start=warm_start, verbose=verbose, backend=backend,
+        [X],
+        [list(M_values)],
+        warm_start=warm_start,
+        verbose=verbose,
+        backend=backend,
         **fit_kwargs,
     )
     return entries
@@ -229,7 +235,9 @@ def choose_by_penalty(entries: Sequence[SweepEntry], alpha_abs: float) -> SweepE
 
 
 def alpha_path(
-    entries: Sequence[SweepEntry], alphas: Iterable[float], sq_norm_X: float,
+    entries: Sequence[SweepEntry],
+    alphas: Iterable[float],
+    sq_norm_X: float,
     min_similarity: float | None = None,
 ) -> list[dict[str, Any]]:
     """Selected ``M`` as a function of (relative) ``alpha`` -- free after a sweep
@@ -237,8 +245,9 @@ def alpha_path(
     out = []
     for alpha in alphas:
         alpha_abs = resolve_alpha(sq_norm_X, alpha)
-        best = apply_similarity_rule(entries, choose_by_penalty(entries, alpha_abs),
-                                     min_similarity)
+        best = apply_similarity_rule(
+            entries, choose_by_penalty(entries, alpha_abs), min_similarity
+        )
         out.append(
             {
                 "alpha": float(alpha),
@@ -279,13 +288,22 @@ def select_n_components(
     if M_values is None:
         M_values = _default_M_values(X.shape[0], max_components)
     entries = sweep_components(
-        X, M_values, warm_start=warm_start, verbose=verbose, backend=backend, **fit_kwargs
+        X,
+        M_values,
+        warm_start=warm_start,
+        verbose=verbose,
+        backend=backend,
+        **fit_kwargs,
     )
     return _select(X, entries, alpha, min_similarity)
 
 
-def _select(X: np.ndarray, entries: list[SweepEntry], alpha: float,
-            min_similarity: float | None = None) -> SelectionResult:
+def _select(
+    X: np.ndarray,
+    entries: list[SweepEntry],
+    alpha: float,
+    min_similarity: float | None = None,
+) -> SelectionResult:
     sq_norm_X = float(np.dot(X.ravel(), X.ravel()))
     alpha_abs = resolve_alpha(sq_norm_X, alpha)
     chosen = choose_by_penalty(entries, alpha_abs)
@@ -296,8 +314,7 @@ def _select(X: np.ndarray, entries: list[SweepEntry], alpha: float,
         alpha_abs=alpha_abs,
         sq_norm_X=sq_norm_X,
         alpha_choice=chosen,
-        min_similarity=(None if min_similarity is None
-                              else float(min_similarity)),
+        min_similarity=(None if min_similarity is None else float(min_similarity)),
     )
 
 
@@ -336,7 +353,11 @@ def select_many(
     if not Xs:
         return []
     Ms = [
-        list(M_values) if M_values is not None else _default_M_values(X.shape[0], max_components)
+        (
+            list(M_values)
+            if M_values is not None
+            else _default_M_values(X.shape[0], max_components)
+        )
         for X in Xs
     ]
     S = max(int(fit_kwargs.get("n_restarts", 1)), 1)
@@ -358,8 +379,11 @@ def select_many(
     done = 0
     for batch in batches:
         entries = sweep_many(
-            [Xs[i] for i in batch], [Ms[i] for i in batch],
-            warm_start=warm_start, backend=backend, **fit_kwargs,
+            [Xs[i] for i in batch],
+            [Ms[i] for i in batch],
+            warm_start=warm_start,
+            backend=backend,
+            **fit_kwargs,
         )
         for i, ent in zip(batch, entries):
             results[i] = _select(Xs[i], ent, alpha, min_similarity)

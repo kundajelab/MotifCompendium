@@ -73,10 +73,7 @@ def validate_trim(
         value = trim[1]
         if isinstance(value, (bool, np.bool_)):
             return ("trim", True) if value else None
-        if (
-            isinstance(value, (int, float, np.integer, np.floating))
-            and 0 <= value <= 1
-        ):
+        if isinstance(value, (int, float, np.integer, np.floating)) and 0 <= value <= 1:
             return ("trim", value)
     elif len(trim) == 2 and trim[0] == "length":
         value = trim[1]
@@ -350,7 +347,9 @@ def plot_motifs(
     """
     utils_motif.validate_motif_stack(motifs)
     if save_locs is not None and len(save_locs) != len(motifs):
-        raise ValueError("The number of save locations must match the number of motifs.")
+        raise ValueError(
+            "The number of save locations must match the number of motifs."
+        )
     trim = validate_trim(trim)
     # Prepare plotting
     logo_plotting_inputs = [
@@ -702,12 +701,17 @@ def _logo_bbox_inches(fig: matplotlib.figure.Figure) -> Bbox | str:
     union of the axes, padded by savefig.pad_inches. Any other figure gets "tight".
     """
     axes = [ax for ax in fig.axes if ax.get_visible()]
-    if (not axes) or fig.texts or fig.legends or any(
-        ax.axison
-        or ax.texts
-        or ax.get_legend() is not None
-        or any(ax.get_title(loc) for loc in ("left", "center", "right"))
-        for ax in axes
+    if (
+        (not axes)
+        or fig.texts
+        or fig.legends
+        or any(
+            ax.axison
+            or ax.texts
+            or ax.get_legend() is not None
+            or any(ax.get_title(loc) for loc in ("left", "center", "right"))
+            for ax in axes
+        )
     ):
         return "tight"
     bbox = Bbox.union([ax.get_position().transformed(fig.transFigure) for ax in axes])
@@ -716,7 +720,9 @@ def _logo_bbox_inches(fig: matplotlib.figure.Figure) -> Bbox | str:
     )
 
 
-_MAX_PALETTE_ERROR = 8  # Max change of any pixel channel (of 255) allowed by _palette_png()
+_MAX_PALETTE_ERROR = (
+    8  # Max change of any pixel channel (of 255) allowed by _palette_png()
+)
 
 
 def _palette_png(png: bytes) -> bytes:
@@ -898,7 +904,9 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
             y += n_height
         min_y = min(min_y, y)
     collection = PatchCollection(patches, match_original=True)
-    collection.set_linewidth(0)  # As the edgeless patches draw: pixel snapping depends on it
+    collection.set_linewidth(
+        0
+    )  # As the edgeless patches draw: pixel snapping depends on it
     ax.add_collection(collection, autolim=False)
     # Set xlim, ylim
     ax.set_xlim([min(motif_df.index) - 0.5, max(motif_df.index) + 0.5])

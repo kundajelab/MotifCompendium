@@ -20,7 +20,6 @@ by element; results differ only by rounding order (objective sums run in
 float64).  ``M`` is limited to ``MAX_M``.
 """
 
-
 from __future__ import annotations
 
 from functools import lru_cache
@@ -87,10 +86,13 @@ void proj_step(const T* __restrict__ Y, const T* __restrict__ G, const T* __rest
 }
 """
 
+
 def _ctype(dtype) -> str:
     import numpy as np
 
-    return {np.dtype("float64"): "double", np.dtype("float32"): "float"}[np.dtype(dtype)]
+    return {np.dtype("float64"): "double", np.dtype("float32"): "float"}[
+        np.dtype(dtype)
+    ]
 
 
 @lru_cache(maxsize=None)
@@ -127,11 +129,31 @@ def proj_step(Y, G, Rm, step, mask, S: int, do_step: bool = True):
     out = cupy.empty_like(Y)
     rowobj = cupy.empty((E, N), dtype=cupy.float64)
     has_mask = mask is not None
-    m = cupy.ascontiguousarray(mask.astype(Y.dtype)) if has_mask else cupy.empty((1,), Y.dtype)
+    m = (
+        cupy.ascontiguousarray(mask.astype(Y.dtype))
+        if has_mask
+        else cupy.empty((1,), Y.dtype)
+    )
     k = _kernel("proj_step", _ctype(Y.dtype))
-    _launch(k, E * N, (Y, G, Rm, cupy.ascontiguousarray(step, dtype=cupy.float64), m, out,
-                       rowobj, np.int64(E * N), np.int32(N), np.int32(M), np.int32(S),
-                       np.int32(has_mask), np.int32(do_step)))
+    _launch(
+        k,
+        E * N,
+        (
+            Y,
+            G,
+            Rm,
+            cupy.ascontiguousarray(step, dtype=cupy.float64),
+            m,
+            out,
+            rowobj,
+            np.int64(E * N),
+            np.int32(N),
+            np.int32(M),
+            np.int32(S),
+            np.int32(has_mask),
+            np.int32(do_step),
+        ),
+    )
     return out, rowobj.sum(axis=-1)
 
 
@@ -381,13 +403,28 @@ def _loop_kernel(name: str, ctype: str):
     import cupy
 
     body = {"astep_loop": _ASTEP_LOOP, "nnls_loop": _NNLS_LOOP}[name]
-    src = (f"#define MAXM {MAX_M}\n#define BLOCK {_BLOCK}\ntypedef {ctype} T;\n"
-           + _COMMON + body)
+    src = (
+        f"#define MAXM {MAX_M}\n#define BLOCK {_BLOCK}\ntypedef {ctype} T;\n"
+        + _COMMON
+        + body
+    )
     return cupy.RawKernel(src, name)
 
 
-def astep_loop(A0, Rm, G, sq, step, bad, mask, S: int, *, max_iter: int, tol: float,
-               monotone: bool = True):
+def astep_loop(
+    A0,
+    Rm,
+    G,
+    sq,
+    step,
+    bad,
+    mask,
+    S: int,
+    *,
+    max_iter: int,
+    tol: float,
+    monotone: bool = True,
+):
     """The whole A-step FISTA loop for ``E`` elements, one block each.
 
     ``A0`` ``(E, N, M)`` must already be projected and masked.  Returns
@@ -405,16 +442,38 @@ def astep_loop(A0, Rm, G, sq, step, bad, mask, S: int, *, max_iter: int, tol: fl
     n_iter = cupy.empty(E, dtype=cupy.int64)
     conv = cupy.empty(E, dtype=cupy.uint8)
     has_mask = mask is not None
-    m = cupy.ascontiguousarray(mask.astype(A.dtype)) if has_mask else cupy.empty((1,), A.dtype)
+    m = (
+        cupy.ascontiguousarray(mask.astype(A.dtype))
+        if has_mask
+        else cupy.empty((1,), A.dtype)
+    )
     k = _loop_kernel("astep_loop", _ctype(A.dtype))
-    k((E,), (_BLOCK,), (
-        cupy.ascontiguousarray(Rm), cupy.ascontiguousarray(G),
-        cupy.ascontiguousarray(sq, dtype=cupy.float64),
-        cupy.ascontiguousarray(step, dtype=cupy.float64),
-        cupy.ascontiguousarray(bad, dtype=cupy.uint8), m, A, Y, Ab, An, f, n_iter, conv,
-        np.int32(N), np.int32(M), np.int32(S), np.int32(has_mask), np.int32(max_iter),
-        np.float64(tol), np.int32(bool(monotone)),
-    ))
+    k(
+        (E,),
+        (_BLOCK,),
+        (
+            cupy.ascontiguousarray(Rm),
+            cupy.ascontiguousarray(G),
+            cupy.ascontiguousarray(sq, dtype=cupy.float64),
+            cupy.ascontiguousarray(step, dtype=cupy.float64),
+            cupy.ascontiguousarray(bad, dtype=cupy.uint8),
+            m,
+            A,
+            Y,
+            Ab,
+            An,
+            f,
+            n_iter,
+            conv,
+            np.int32(N),
+            np.int32(M),
+            np.int32(S),
+            np.int32(has_mask),
+            np.int32(max_iter),
+            np.float64(tol),
+            np.int32(bool(monotone)),
+        ),
+    )
     return A, f, n_iter, conv.astype(bool)
 
 
@@ -431,10 +490,21 @@ def nnls_loop(B0, G, C, half_step, bad, *, max_iter: int, tol: float):
     Y = cupy.empty_like(B)
     Bn = cupy.empty_like(B)
     k = _loop_kernel("nnls_loop", _ctype(B.dtype))
-    k((E,), (_BLOCK,), (
-        cupy.ascontiguousarray(G), cupy.ascontiguousarray(C),
-        cupy.ascontiguousarray(half_step, dtype=cupy.float64),
-        cupy.ascontiguousarray(bad, dtype=cupy.uint8), B, Y, Bn,
-        np.int32(M), np.int32(D), np.int32(max_iter), np.float64(tol),
-    ))
+    k(
+        (E,),
+        (_BLOCK,),
+        (
+            cupy.ascontiguousarray(G),
+            cupy.ascontiguousarray(C),
+            cupy.ascontiguousarray(half_step, dtype=cupy.float64),
+            cupy.ascontiguousarray(bad, dtype=cupy.uint8),
+            B,
+            Y,
+            Bn,
+            np.int32(M),
+            np.int32(D),
+            np.int32(max_iter),
+            np.float64(tol),
+        ),
+    )
     return B

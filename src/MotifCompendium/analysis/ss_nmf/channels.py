@@ -92,7 +92,7 @@ def _apply_channel_first(fn, x: np.ndarray, n_out: int) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     if x.ndim != 3:
         raise ValueError(f"expected (N, channels, L), got shape {x.shape}")
-    out = fn(np.transpose(x, (0, 2, 1)))          # -> (N, L, channels)
+    out = fn(np.transpose(x, (0, 2, 1)))  # -> (N, L, channels)
     return np.ascontiguousarray(np.transpose(out, (0, 2, 1)))
 
 

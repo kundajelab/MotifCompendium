@@ -136,8 +136,9 @@ def a_step(
     """
     M = Rm.shape[-1]
     if _on_gpu(xp) and Rm.ndim == 4 and 1 < M <= _gpu_max_m():
-        return _a_step_fused(Rm, G, sq, A0, rowmask, max_iter=max_iter, tol=tol,
-                             monotone=monotone, xp=xp)
+        return _a_step_fused(
+            Rm, G, sq, A0, rowmask, max_iter=max_iter, tol=tol, monotone=monotone, xp=xp
+        )
     batch = Rm.shape[:-2]
     dt = Rm.dtype
     sq = xp.asarray(sq, dtype=xp.float64)
@@ -150,10 +151,16 @@ def a_step(
 
     if M == 1:
         A = masked(xp.ones(Rm.shape, dtype=dt))
-        return (A, xp.maximum(obj(A), 0.0), xp.zeros(batch, dtype=xp.int64),
-                xp.ones(batch, dtype=bool))
+        return (
+            A,
+            xp.maximum(obj(A), 0.0),
+            xp.zeros(batch, dtype=xp.int64),
+            xp.ones(batch, dtype=bool),
+        )
 
-    A = masked(xp.full(Rm.shape, 1.0 / M, dtype=dt) if A0 is None else project_to_simplex(A0))
+    A = masked(
+        xp.full(Rm.shape, 1.0 / M, dtype=dt) if A0 is None else project_to_simplex(A0)
+    )
     lam = _lam_max(G, xp)
     bad = ~xp.isfinite(lam) | (lam <= 0)
     step = xp.where(bad, 0.0, 1.0 / xp.where(bad, 1.0, lam))
@@ -175,7 +182,7 @@ def a_step(
             break
         A_new = masked(project_to_simplex(Y - st * (Y @ G - Rm)))
         f_new = obj(A_new)
-        rs = f_new > f_cur                       # adaptive restart: drop momentum
+        rs = f_new > f_cur  # adaptive restart: drop momentum
         if bool((rs & active).any()):
             A_alt = masked(project_to_simplex(A - st * (A @ G - Rm)))
             rs3 = _bcast(rs, 2)
@@ -214,7 +221,8 @@ def _gpu_max_m() -> int:
 
 def _a_step_fused(Rm, G, sq, A0, rowmask, *, max_iter, tol, monotone, xp):
     """:func:`a_step` on the GPU: one thread block per element runs the whole
-    FISTA loop (:func:`MotifCompendium.analysis.ss_nmf.gpu_kernels.astep_loop`); same per-element logic."""
+    FISTA loop (:func:`MotifCompendium.analysis.ss_nmf.gpu_kernels.astep_loop`); same per-element logic.
+    """
     from .gpu_kernels import astep_loop, proj_step
 
     R_, S_, N, M = Rm.shape
@@ -224,17 +232,39 @@ def _a_step_fused(Rm, G, sq, A0, rowmask, *, max_iter, tol, monotone, xp):
     Gf = xp.ascontiguousarray(xp.broadcast_to(G, (R_, S_, M, M))).reshape(E, M, M)
     mask = None if rowmask is None else rowmask.reshape(R_, N)
     sqf = xp.ascontiguousarray(
-        xp.broadcast_to(xp.asarray(sq, dtype=xp.float64), (R_, S_))).reshape(E)
-    start = (xp.full((E, N, M), 1.0 / M, dtype=dt) if A0 is None
-             else xp.ascontiguousarray(A0, dtype=dt).reshape(E, N, M))
-    A, _ = proj_step(start, Gf, Rf, xp.zeros(E, dtype=xp.float64), mask, S_, do_step=False)
+        xp.broadcast_to(xp.asarray(sq, dtype=xp.float64), (R_, S_))
+    ).reshape(E)
+    start = (
+        xp.full((E, N, M), 1.0 / M, dtype=dt)
+        if A0 is None
+        else xp.ascontiguousarray(A0, dtype=dt).reshape(E, N, M)
+    )
+    A, _ = proj_step(
+        start, Gf, Rf, xp.zeros(E, dtype=xp.float64), mask, S_, do_step=False
+    )
     lam = _lam_max(Gf, xp)
     bad = ~xp.isfinite(lam) | (lam <= 0)
     step = xp.where(bad, 0.0, 1.0 / xp.where(bad, 1.0, lam))
-    A, f, n_iter, conv = astep_loop(A, Rf, Gf, sqf, step, bad, mask, S_,
-                                    max_iter=max_iter, tol=tol, monotone=monotone)
+    A, f, n_iter, conv = astep_loop(
+        A,
+        Rf,
+        Gf,
+        sqf,
+        step,
+        bad,
+        mask,
+        S_,
+        max_iter=max_iter,
+        tol=tol,
+        monotone=monotone,
+    )
     shape = (R_, S_)
-    return A.reshape(R_, S_, N, M), f.reshape(shape), n_iter.reshape(shape), conv.reshape(shape)
+    return (
+        A.reshape(R_, S_, N, M),
+        f.reshape(shape),
+        n_iter.reshape(shape),
+        conv.reshape(shape),
+    )
 
 
 def _b_step_nonneg_fused(G, C, B, *, max_iter, tol, xp):
@@ -249,8 +279,15 @@ def _b_step_nonneg_fused(G, C, B, *, max_iter, tol, xp):
     lam = _lam_max(Gf, xp)
     bad = ~xp.isfinite(lam) | (lam <= 0)
     half_step = xp.where(bad, 0.0, 1.0 / xp.where(bad, 1.0, lam)) * 0.5
-    B = nnls_loop(xp.ascontiguousarray(B).reshape(E, M, D), Gf, Cf, half_step, bad,
-                  max_iter=max_iter, tol=tol)
+    B = nnls_loop(
+        xp.ascontiguousarray(B).reshape(E, M, D),
+        Gf,
+        Cf,
+        half_step,
+        bad,
+        max_iter=max_iter,
+        tol=tol,
+    )
     return B.reshape(R_, S_, M, D)
 
 
@@ -275,7 +312,9 @@ def b_step_nonneg(A, X, B0=None, *, max_iter: int = 500, tol: float = 1e-11, xp=
         return _b_step_nonneg_fused(G, C, B, max_iter=max_iter, tol=tol, xp=xp)
     lam = _lam_max(G, xp)
     bad = ~xp.isfinite(lam) | (lam <= 0)
-    half_step = _bcast(xp.where(bad, 0.0, 1.0 / xp.where(bad, 1.0, lam)) * 0.5, 2).astype(dt)
+    half_step = _bcast(
+        xp.where(bad, 0.0, 1.0 / xp.where(bad, 1.0, lam)) * 0.5, 2
+    ).astype(dt)
 
     def f(Bm):
         return _sum2((G @ Bm) * Bm, xp) - 2.0 * _sum2(C * Bm, xp)
@@ -331,7 +370,11 @@ def expansion_error(A, B, X, sq, *, xp=np):
     Bt = xp.swapaxes(B, -1, -2)
     Rm = X @ Bt
     G = B @ Bt
-    err = xp.asarray(sq, dtype=xp.float64) - 2.0 * _sum2(A * Rm, xp) + _sum2((A @ G) * A, xp)
+    err = (
+        xp.asarray(sq, dtype=xp.float64)
+        - 2.0 * _sum2(A * Rm, xp)
+        + _sum2((A @ G) * A, xp)
+    )
     return xp.maximum(err, 0.0), Rm, G
 
 
@@ -346,7 +389,7 @@ def _respawn(X, A, B, rowmask, n_valid, eligible, xp, min_mass: float = 1e-8):
     ``eligible`` ``(R, S)``.  Returns ``(A, B, changed)``.
     """
     R, S, N, M = A.shape
-    mass = A.sum(axis=-2)                                     # (R, S, M)
+    mass = A.sum(axis=-2)  # (R, S, M)
     thresh = min_mass * xp.maximum(n_valid, 1).astype(xp.float64)
     dead = mass <= thresh[..., None]
     n_dead = dead.sum(axis=-1)
@@ -356,14 +399,16 @@ def _respawn(X, A, B, rowmask, n_valid, eligible, xp, min_mass: float = 1e-8):
     # literal residual row errors, one restart at a time to bound memory
     X0 = X[:, 0]
     row_err = xp.stack(
-        [xp.einsum("rnd,rnd->rn", X0 - A[:, s] @ B[:, s], X0 - A[:, s] @ B[:, s])
-         for s in range(S)],
+        [
+            xp.einsum("rnd,rnd->rn", X0 - A[:, s] @ B[:, s], X0 - A[:, s] @ B[:, s])
+            for s in range(S)
+        ],
         axis=1,
-    )                                                         # (R, S, N)
+    )  # (R, S, N)
     if rowmask is not None:
         row_err = xp.where(rowmask[..., 0] > 0, row_err, -xp.inf)
-    order = xp.argsort(-row_err, axis=-1)                     # worst first
-    rank = xp.cumsum(dead, axis=-1) - 1                       # rank among dead
+    order = xp.argsort(-row_err, axis=-1)  # worst first
+    rank = xp.cumsum(dead, axis=-1) - 1  # rank among dead
     A = A.copy()
     B = B.copy()
     r_idx = xp.arange(R)[:, None]
@@ -373,10 +418,12 @@ def _respawn(X, A, B, rowmask, n_valid, eligible, xp, min_mass: float = 1e-8):
         sel = doit & dead[..., k] & (rank[..., k] < n_valid)
         if not bool(sel.any()):
             continue
-        i_k = xp.take_along_axis(order, xp.maximum(rank[..., k], 0)[..., None], axis=-1)[..., 0]
-        x_row = X0[r_idx, i_k]                                # (R, S, D), exact gather
+        i_k = xp.take_along_axis(
+            order, xp.maximum(rank[..., k], 0)[..., None], axis=-1
+        )[..., 0]
+        x_row = X0[r_idx, i_k]  # (R, S, D), exact gather
         B[:, :, k, :] = xp.where(sel[..., None], x_row, B[:, :, k, :])
-        hit = sel[..., None] & (rows == i_k[..., None])       # (R, S, N)
+        hit = sel[..., None] & (rows == i_k[..., None])  # (R, S, N)
         A = xp.where(hit[..., None], eye[k], A)
     return A, B, doit
 
@@ -419,11 +466,16 @@ def fit_batch(
     R, N, D = X.shape
     S, M = B0.shape[1], B0.shape[2]
     dt = X.dtype
-    X4 = X[:, None]                                            # (R, 1, N, D)
+    X4 = X[:, None]  # (R, 1, N, D)
     rm4 = None if rowmask is None else rowmask.astype(dt)[:, None, :, None]
-    nv = (xp.full((R,), N, dtype=xp.int64) if n_valid is None
-          else xp.asarray(n_valid, dtype=xp.int64))[:, None]   # (R, 1)
-    sq2 = xp.asarray(sq, dtype=xp.float64)[:, None]            # (R, 1)
+    nv = (
+        xp.full((R,), N, dtype=xp.int64)
+        if n_valid is None
+        else xp.asarray(n_valid, dtype=xp.int64)
+    )[
+        :, None
+    ]  # (R, 1)
+    sq2 = xp.asarray(sq, dtype=xp.float64)[:, None]  # (R, 1)
     scale = xp.maximum(sq2, 1e-30)
 
     out = {
@@ -466,7 +518,12 @@ def fit_batch(
         rmw = None if rmw is None else rmw[keep]
         A, B, prev, best_err = A[keep], B[keep], prev[keep], best_err[keep]
         best_A, best_B, hist = best_A[keep], best_B[keep], hist[keep]
-        n_iter, converged, done, idx = n_iter[keep], converged[keep], done[keep], idx[keep]
+        n_iter, converged, done, idx = (
+            n_iter[keep],
+            converged[keep],
+            done[keep],
+            idx[keep],
+        )
         cache = None if cache is None else (cache[0][keep], cache[1][keep])
 
     for it in range(1, max_iter + 1):
@@ -478,8 +535,9 @@ def fit_batch(
             G, Rm = B @ Bt, Xw @ Bt
         else:
             Rm, G = cache
-        A_new, _, _, _ = a_step(Rm, G, sqw, A, rmw, max_iter=inner_max_iter,
-                                tol=inner_tol, xp=xp)
+        A_new, _, _, _ = a_step(
+            Rm, G, sqw, A, rmw, max_iter=inner_max_iter, tol=inner_tol, xp=xp
+        )
         if nonneg_basis:
             B_new = b_step_nonneg(A_new, Xw, B, tol=nnls_tol, xp=xp)
             err, R2, G2 = expansion_error(A_new, B_new, Xw, sqw, xp=xp)
@@ -529,7 +587,9 @@ def fit_batch(
 # --------------------------------------------------------------------------- #
 # batching plan
 # --------------------------------------------------------------------------- #
-def region_bytes(N: int, D: int, M: int, S: int, itemsize: int = 8, max_iter: int = 300) -> int:
+def region_bytes(
+    N: int, D: int, M: int, S: int, itemsize: int = 8, max_iter: int = 300
+) -> int:
     """Approximate working memory of one region in :func:`fit_batch`.
 
     ``X`` and residual temporaries (``~3 N D``), and per restart the weights,
@@ -564,13 +624,13 @@ def plan_batches(
         cand_n, cand_d = max(n_max, n), max(d_max, d)
         cand_true = true_vol + n * d
         cand_pad = (len(cur) + 1) * cand_n * cand_d
-        fits = (
-            not cur
-            or (
-                (max_regions is None or len(cur) < max_regions)
-                and cand_pad <= max_pad_ratio * cand_true
-                and (budget_bytes is None or bytes_fn is None
-                     or (len(cur) + 1) * bytes_fn(cand_n, cand_d) <= budget_bytes)
+        fits = not cur or (
+            (max_regions is None or len(cur) < max_regions)
+            and cand_pad <= max_pad_ratio * cand_true
+            and (
+                budget_bytes is None
+                or bytes_fn is None
+                or (len(cur) + 1) * bytes_fn(cand_n, cand_d) <= budget_bytes
             )
         )
         if fits:
@@ -589,10 +649,10 @@ def plan_batches(
 # --------------------------------------------------------------------------- #
 @dataclass
 class _Padded:
-    X: Any            # (R, N, D) on the backend
-    rowmask: Any      # (R, N) bool or None
-    n_valid: Any      # (R,)
-    sq: Any           # (R,) float64
+    X: Any  # (R, N, D) on the backend
+    rowmask: Any  # (R, N) bool or None
+    n_valid: Any  # (R,)
+    sq: Any  # (R,) float64
     shapes: list[tuple[int, int]]
 
 
@@ -654,19 +714,40 @@ def _fit_padded(
             B0[r, s, :, : Bs.shape[1]] = Bs
     with backend.context():
         res = fit_batch(
-            p.X, backend.asarray(B0), sq=p.sq, rowmask=p.rowmask, n_valid=p.n_valid,
-            xp=xp, **fit_kw,
+            p.X,
+            backend.asarray(B0),
+            sq=p.sq,
+            rowmask=p.rowmask,
+            n_valid=p.n_valid,
+            xp=xp,
+            **fit_kw,
         )
         return {k: backend.to_host(v) for k, v in res.items()}
 
 
-def _fit_kwargs(backend: Backend, *, max_iter, tol, inner_max_iter, inner_tol,
-                reinit_unused, nonneg_basis, ridge) -> dict[str, Any]:
-    tols = effective_tolerances(backend.dtype, tol=tol, inner_tol=inner_tol, nnls_tol=1e-11)
+def _fit_kwargs(
+    backend: Backend,
+    *,
+    max_iter,
+    tol,
+    inner_max_iter,
+    inner_tol,
+    reinit_unused,
+    nonneg_basis,
+    ridge,
+) -> dict[str, Any]:
+    tols = effective_tolerances(
+        backend.dtype, tol=tol, inner_tol=inner_tol, nnls_tol=1e-11
+    )
     return dict(
-        max_iter=int(max_iter), tol=tols["tol"], inner_max_iter=int(inner_max_iter),
-        inner_tol=tols["inner_tol"], nnls_tol=tols["nnls_tol"],
-        reinit_unused=bool(reinit_unused), nonneg_basis=bool(nonneg_basis), ridge=float(ridge),
+        max_iter=int(max_iter),
+        tol=tols["tol"],
+        inner_max_iter=int(inner_max_iter),
+        inner_tol=tols["inner_tol"],
+        nnls_tol=tols["nnls_tol"],
+        reinit_unused=bool(reinit_unused),
+        nonneg_basis=bool(nonneg_basis),
+        ridge=float(ridge),
     )
 
 
@@ -736,14 +817,24 @@ def fit_problems(
         per = []
         for s in range(S):
             rng = np.random.default_rng(seeds[s])
-            B0 = (np.array(B_init, dtype=_F64, copy=True) if (B_init is not None and s == 0)
-                  else init_basis(X, M, init, rng))
+            B0 = (
+                np.array(B_init, dtype=_F64, copy=True)
+                if (B_init is not None and s == 0)
+                else init_basis(X, M, init, rng)
+            )
             per.append(np.maximum(B0, 0.0) if nonneg_basis else B0)
         B0_list.append(per)
     p = _pad(Xs, backend)
-    fit_kw = _fit_kwargs(backend, max_iter=max_iter, tol=tol, inner_max_iter=inner_max_iter,
-                         inner_tol=inner_tol, reinit_unused=reinit_unused,
-                         nonneg_basis=nonneg_basis, ridge=ridge)
+    fit_kw = _fit_kwargs(
+        backend,
+        max_iter=max_iter,
+        tol=tol,
+        inner_max_iter=inner_max_iter,
+        inner_tol=inner_tol,
+        reinit_unused=reinit_unused,
+        nonneg_basis=nonneg_basis,
+        ridge=ridge,
+    )
     raw = _fit_padded(p, B0_list, backend, fit_kw)
     raw["sq"] = backend.to_host(p.sq)
     return _results(raw, p, M, seeds, init)
@@ -789,9 +880,16 @@ def sweep_many(
     S = max(int(n_restarts), 1)
     base = np.random.SeedSequence().entropy if random_state is None else random_state
     seeds = [_seed(base, s) for s in range(S)]
-    fit_kw = _fit_kwargs(backend, max_iter=max_iter, tol=tol, inner_max_iter=inner_max_iter,
-                         inner_tol=inner_tol, reinit_unused=reinit_unused,
-                         nonneg_basis=nonneg_basis, ridge=ridge)
+    fit_kw = _fit_kwargs(
+        backend,
+        max_iter=max_iter,
+        tol=tol,
+        inner_max_iter=inner_max_iter,
+        inner_tol=inner_tol,
+        reinit_unused=reinit_unused,
+        nonneg_basis=nonneg_basis,
+        ridge=ridge,
+    )
     padded = _pad(Xs, backend)
     sq_host = backend.to_host(padded.sq)
     entries: list[list[Any]] = [[] for _ in Xs]
@@ -806,7 +904,12 @@ def sweep_many(
             for s in range(S):
                 rng = np.random.default_rng(seeds[s])
                 pr = prev[r]
-                if s == 0 and warm_start and pr is not None and pr.components.shape[0] == M - 1:
+                if (
+                    s == 0
+                    and warm_start
+                    and pr is not None
+                    and pr.components.shape[0] == M - 1
+                ):
                     resid = X - pr.reconstruct()
                     worst = int(np.argmax(np.einsum("ij,ij->i", resid, resid)))
                     B0 = np.vstack([pr.components, X[worst][None, :]])
@@ -820,7 +923,9 @@ def sweep_many(
         for r, res in zip(rows, _results(raw, p, M, seeds, init)):
             if verbose and len(Xs) == 1:
                 for s, e in enumerate(res._restart_errors):  # type: ignore[attr-defined]
-                    print(f"    restart {s}: error={e:.6g} r2={1 - e / max(res.sq_norm_X, 1e-300):.4f}")
+                    print(
+                        f"    restart {s}: error={e:.6g} r2={1 - e / max(res.sq_norm_X, 1e-300):.4f}"
+                    )
             entry = SweepEntry(
                 n_components=M,
                 error=res.error,
@@ -833,6 +938,8 @@ def sweep_many(
             entries[r].append(entry)
             prev[r] = res
             if verbose and len(Xs) == 1:
-                print(f"  M={M:3d}  error={res.error:.6g}  r2={res.r2:.4f}  "
-                      f"eff_M={entry.effective_n_components}")
+                print(
+                    f"  M={M:3d}  error={res.error:.6g}  r2={res.r2:.4f}  "
+                    f"eff_M={entry.effective_n_components}"
+                )
     return entries

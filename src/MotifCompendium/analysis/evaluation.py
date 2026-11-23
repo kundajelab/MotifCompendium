@@ -33,7 +33,9 @@ def plot_similarity_distribution(
         n_per: The number of examples of each similarity score to display.
     """
     label = [False for _ in range(len(mc))]
-    rows_per_block = max(1, 2**18 // max(len(mc), 1))  # Scan ~262k similarities at a time
+    rows_per_block = max(
+        1, 2**18 // max(len(mc), 1)
+    )  # Scan ~262k similarities at a time
     for val in vals:
         # Visit pairs with val <= similarity < val+tolerance in row-major order, block by
         #   block, until n_per examples are found

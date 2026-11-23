@@ -123,10 +123,15 @@ def resize_motif(motifs: np.ndarray, resize_to: int, ic: bool = False) -> np.nda
         # Squash to the desired length
         # Window totals as a convolution of each motif's per-position totals (as next_version
         #   computes them: windows that tie exactly, e.g. of PPMs, are then broken the same way)
-        per_position_totals = np.sum(np.abs(ic_scale(motifs) if ic else motifs), axis=-1)
+        per_position_totals = np.sum(
+            np.abs(ic_scale(motifs) if ic else motifs), axis=-1
+        )
         window = np.ones(resize_to)
         squash_sums = np.stack(
-            [np.convolve(totals, window, mode="valid") for totals in per_position_totals]
+            [
+                np.convolve(totals, window, mode="valid")
+                for totals in per_position_totals
+            ]
         )
         top_i = np.argmax(squash_sums, axis=1)
         return motifs[
@@ -364,11 +369,11 @@ def select_alignments(
         if reference == "first":
             ref_idx = c_idxs[0]
         else:
-            weights_c = (
-                np.ones(c_idxs.shape[0]) if weights is None else weights[c_idxs]
-            )
+            weights_c = np.ones(c_idxs.shape[0]) if weights is None else weights[c_idxs]
             similarity_c = similarity_matrix[np.ix_(c_idxs, c_idxs)].astype(np.double)
-            np.fill_diagonal(similarity_c, 0)  # Centrality is about the rest of the cluster
+            np.fill_diagonal(
+                similarity_c, 0
+            )  # Centrality is about the rest of the cluster
             # argmax breaks ties toward the lowest index, keeping the choice deterministic
             ref_idx = c_idxs[np.argmax(similarity_c @ weights_c)]
         alignment_rc[c_idxs] = alignment_rc_matrix[ref_idx, c_idxs]
@@ -628,7 +633,9 @@ def minusxlogx(x: np.ndarray, base: int) -> np.ndarray:
 
 def normalized_last_axis_entropy(x: np.ndarray) -> np.ndarray:
     """Computes the entropy on the last axis assuming that x >= 0."""
-    if x.shape[-1] <= 1:  # A single (or no) outcome has zero entropy; avoids a log of base 1
+    if (
+        x.shape[-1] <= 1
+    ):  # A single (or no) outcome has zero entropy; avoids a log of base 1
         return np.zeros(x.shape[:-1] + (1,), dtype=np.result_type(x.dtype, np.float64))
     x_sum = np.sum(x, axis=-1, keepdims=True)
     x_normalized = np.divide(
@@ -699,8 +706,7 @@ def motif_posneg_max(x: np.ndarray) -> str | list[str]:
     value is in magnitude.
     """
     return [
-        "pos" if p else "neg"
-        for p in np.max(x, axis=(1, 2)) >= -np.min(x, axis=(1, 2))
+        "pos" if p else "neg" for p in np.max(x, axis=(1, 2)) >= -np.min(x, axis=(1, 2))
     ]
 
 

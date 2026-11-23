@@ -81,7 +81,11 @@ def alpha_interval(
     α (it is not on the lower convex hull of the error curve).
     """
     pairs = [
-        (e.n_components, e.error) if isinstance(e, SweepEntry) else (int(e[0]), float(e[1]))
+        (
+            (e.n_components, e.error)
+            if isinstance(e, SweepEntry)
+            else (int(e[0]), float(e[1]))
+        )
         for e in entries
     ]
     if not pairs:
@@ -107,8 +111,9 @@ def _block_basis(A: np.ndarray, X: np.ndarray, nonneg: bool = True) -> np.ndarra
     return solve_basis_nonneg(A, X) if nonneg else solve_basis(A, X)
 
 
-def _position_blocks(n_features: int, n_channels: int, n_folds: int,
-                     rng: np.random.Generator) -> list[np.ndarray]:
+def _position_blocks(
+    n_features: int, n_channels: int, n_folds: int, rng: np.random.Generator
+) -> list[np.ndarray]:
     """Split feature columns into folds of whole positions (all channels together).
 
     The channels of one position -- 8 in the model's sign-split encoding -- are
@@ -196,19 +201,25 @@ def bi_cross_validate_components(
                 if cols_tr.size == 0 or cols_te.size == 0:
                     continue
                 blocks.append((rows_tr, rows_te, cols_tr, cols_te))
-        fits = fit_problems(
-            [X[np.ix_(r_tr, c_tr)] for r_tr, _, c_tr, _ in blocks], M,
-            random_state=random_state, backend=backend, **fit_kwargs,
-        ) if blocks else []
+        fits = (
+            fit_problems(
+                [X[np.ix_(r_tr, c_tr)] for r_tr, _, c_tr, _ in blocks],
+                M,
+                random_state=random_state,
+                backend=backend,
+                **fit_kwargs,
+            )
+            if blocks
+            else []
+        )
         for (rows_tr, rows_te, cols_tr, cols_te), fit in zip(blocks, fits):
             A_tr, B_tr = fit.weights, fit.components
             # basis over the held-out positions, from training rows only
-            B_te = _block_basis(
-                A_tr, X[np.ix_(rows_tr, cols_te)], nonneg=nonneg_basis
-            )
+            B_te = _block_basis(A_tr, X[np.ix_(rows_tr, cols_te)], nonneg=nonneg_basis)
             # test-row weights from training positions only
-            W, _ = solve_weights(X[np.ix_(rows_te, cols_tr)], B_tr,
-                                 max_iter=500, tol=1e-12)
+            W, _ = solve_weights(
+                X[np.ix_(rows_te, cols_tr)], B_tr, max_iter=500, tol=1e-12
+            )
             resid = X[np.ix_(rows_te, cols_te)] - W @ B_te
             sse = float(np.dot(resid.ravel(), resid.ravel()))
             total += sse
@@ -227,14 +238,19 @@ def bi_cross_validate_components(
                 # training rows): nothing was predicted, so no error and no R^2
                 "cv_error": total if n_blocks else float("nan"),
                 "cv_se": se_total,
-                "cv_r2": (1.0 - total / sq_norm_X if sq_norm_X > 0 else 1.0)
-                if n_blocks else float("nan"),
+                "cv_r2": (
+                    (1.0 - total / sq_norm_X if sq_norm_X > 0 else 1.0)
+                    if n_blocks
+                    else float("nan")
+                ),
                 "n_blocks": n_blocks,
             }
         )
         if verbose:
-            print(f"  BCV M={M:3d}  held-out error={total:.6g}  "
-                  f"r2={rows[-1]['cv_r2']:.4f}")
+            print(
+                f"  BCV M={M:3d}  held-out error={total:.6g}  "
+                f"r2={rows[-1]['cv_r2']:.4f}"
+            )
     return rows
 
 
@@ -242,17 +258,17 @@ def bi_cross_validate_components(
 class AlphaRecommendation:
     """An α derived from out-of-sample evidence, plus the context behind it."""
 
-    M_cv: int                      # M minimising held-out error
-    M_1se: int                     # smallest M within 1 SE of that minimum
-    alpha_lo: float                # smallest alpha that still selects M_1se
-    alpha_hi: float                # largest alpha that still selects M_1se (may be inf)
-    alpha: float                   # point estimate inside the interval
-    alpha_abs: float               # alpha * ||X||_F^2, for reference
+    M_cv: int  # M minimising held-out error
+    M_1se: int  # smallest M within 1 SE of that minimum
+    alpha_lo: float  # smallest alpha that still selects M_1se
+    alpha_hi: float  # largest alpha that still selects M_1se (may be inf)
+    alpha: float  # point estimate inside the interval
+    alpha_abs: float  # alpha * ||X||_F^2, for reference
     sq_norm_X: float
     cv_table: list[dict[str, float]] = field(repr=False, default_factory=list)
     entries: list[SweepEntry] = field(repr=False, default_factory=list)
-    alpha_aic: float = float("nan")   # relative, for reference only
-    alpha_bic: float = float("nan")   # relative, for reference only
+    alpha_aic: float = float("nan")  # relative, for reference only
+    alpha_bic: float = float("nan")  # relative, for reference only
     interval_empty: bool = False
 
     def table(self) -> list[dict[str, Any]]:
@@ -281,9 +297,9 @@ def _point_estimate(lo: float, hi: float) -> float:
     """Geometric mean of the interval -- the midpoint on a log scale."""
     if lo > 0 and math.isfinite(hi):
         return math.sqrt(lo * hi)
-    if lo > 0:                      # unbounded above: the smallest α that works
+    if lo > 0:  # unbounded above: the smallest α that works
         return lo
-    if math.isfinite(hi):           # unbounded below
+    if math.isfinite(hi):  # unbounded below
         return hi / 2.0
     return 0.0
 
@@ -316,14 +332,22 @@ def recommend_alpha(
     M_values = sorted({int(m) for m in M_values})
     sq_norm_X = float(np.dot(X.ravel(), X.ravel()))
 
-    entries = sweep_components(X, M_values, verbose=verbose, backend=backend, **fit_kwargs)
+    entries = sweep_components(
+        X, M_values, verbose=verbose, backend=backend, **fit_kwargs
+    )
     cv_kwargs = dict(fit_kwargs)
     cv_kwargs.update(cv_fit_kwargs or {})
     cv_kwargs.pop("random_state", None)
     cv_rows = bi_cross_validate_components(
-        X, M_values, n_channels=n_channels, n_row_folds=n_folds,
-        n_col_folds=n_col_folds, random_state=random_state,
-        verbose=verbose, backend=backend, **cv_kwargs,
+        X,
+        M_values,
+        n_channels=n_channels,
+        n_row_folds=n_folds,
+        n_col_folds=n_col_folds,
+        random_state=random_state,
+        verbose=verbose,
+        backend=backend,
+        **cv_kwargs,
     )
     usable = [r for r in cv_rows if r["n_blocks"] > 0]
     if not usable:
@@ -342,7 +366,9 @@ def recommend_alpha(
     lo_abs, hi_abs = alpha_interval(entries, M_1se)
     empty = lo_abs > hi_abs
     alpha_abs = (
-        _point_estimate(lo_abs, hi_abs) if not empty else _point_estimate(lo_abs, lo_abs)
+        _point_estimate(lo_abs, hi_abs)
+        if not empty
+        else _point_estimate(lo_abs, lo_abs)
     )
     # everything is reported in the relative units the model actually takes
     scale = sq_norm_X if sq_norm_X > 0 else float("nan")
@@ -352,7 +378,7 @@ def recommend_alpha(
     # AIC/BIC-flavoured references under an iid Gaussian residual model
     held_out_ss = next(r["cv_error"] for r in cv_rows if r["n_components"] == M_1se)
     sigma2 = held_out_ss / max(N * D, 1)
-    p = D + N                      # one basis vector + one weight per experiment
+    p = D + N  # one basis vector + one weight per experiment
     alpha_aic = 2.0 * sigma2 * p / scale
     alpha_bic = sigma2 * math.log(max(N * D, 2)) * p / scale
 

@@ -243,7 +243,9 @@ def load_old(
     if motifs.shape[2] == 8:  # (A+, A-, C+, C-, G-, G+, T-, T+): every saved generation
         motifs = _motif_8_to_4_signed(motifs)
     # Images saved as metadata columns (before V1.0)
-    image_columns = [c for c in metadata.columns if str(c).startswith("LOGOIMAGEDATA__")]
+    image_columns = [
+        c for c in metadata.columns if str(c).startswith("LOGOIMAGEDATA__")
+    ]
     for image_column in image_columns:
         _images[image_column.split("LOGOIMAGEDATA__", 1)[1]] = metadata[image_column]
     metadata = metadata.drop(columns=image_columns)
@@ -253,7 +255,9 @@ def load_old(
         similarity, alignment_rc, alignment_h = utils_similarity.compute_similarities(
             [motifs], [(0, 0)]
         )[0]
-        np.fill_diagonal(similarity, 1)  # Sometimes diagonal is 0.999... but should be 1
+        np.fill_diagonal(
+            similarity, 1
+        )  # Sometimes diagonal is 0.999... but should be 1
         similarity = (similarity + similarity.T) / 2  # Ensure symmetric
     elif not saved:
         raise ValueError(
@@ -262,6 +266,7 @@ def load_old(
     return MotifCompendium(
         motifs, similarity, alignment_rc, alignment_h, metadata, _images, safe
     )
+
 
 def inspect(file_loc: str) -> pd.DataFrame:
     """Inspects a MotifCompendium object from file and returns its metadata.
@@ -286,7 +291,9 @@ def inspect(file_loc: str) -> pd.DataFrame:
             motifs_shape = f["motifs"].shape  # Shape only: the motifs are not read
         metadata = pd.read_hdf(file_loc, key="metadata")
         if generation == "before V1.0":  # Images as LOGOIMAGEDATA__ metadata columns
-            image_columns = [c for c in metadata.columns if str(c).startswith("LOGOIMAGEDATA__")]
+            image_columns = [
+                c for c in metadata.columns if str(c).startswith("LOGOIMAGEDATA__")
+            ]
             image_names = [c.split("LOGOIMAGEDATA__", 1)[1] for c in image_columns]
             metadata = metadata.drop(columns=image_columns)
         else:
@@ -296,7 +303,11 @@ def inspect(file_loc: str) -> pd.DataFrame:
         raise ValueError(f"File does not specify a MotifCompendium: {e}") from e
     print(
         f"MotifCompendium with {len(metadata)} motifs."
-        + ("" if generation == "current" else f" (saved by MotifCompendium {generation})")
+        + (
+            ""
+            if generation == "current"
+            else f" (saved by MotifCompendium {generation})"
+        )
         + f"\n--- Motifs = {motifs_shape} ---\n"
         + f"\n--- Metadata ---\n{metadata}"
         + f"\n--- Images ---\n{image_names}"
@@ -316,6 +327,7 @@ def load_old_compendium(file_loc: str) -> MotifCompendium:
         A MotifCompendium object that is up to date.
     """
     return load_old(file_loc, safe=True, recompute_similarity=True)
+
 
 def build(
     motifs: np.ndarray,
@@ -441,7 +453,9 @@ def build_from_pfm(
     """
     motifs, metadata = utils_loader.load_pfms(pfm_dict)
     if prefix_names:
-        metadata["name"] = [f"{f}-{n}" for f, n in zip(metadata["file"], metadata["name"])]
+        metadata["name"] = [
+            f"{f}-{n}" for f, n in zip(metadata["file"], metadata["name"])
+        ]
     # Whether each motif is positive or negative (by the sign of its sum), after "name"
     metadata.insert(
         metadata.columns.get_loc("name") + 1,
@@ -819,7 +833,9 @@ class MotifCompendium:
         if isinstance(other, MotifCompendium):
             return (
                 np.array_equal(self.motifs, other.motifs)  # motifs equal
-                and np.array_equal(self.similarity, other.similarity)  # similarity equal
+                and np.array_equal(
+                    self.similarity, other.similarity
+                )  # similarity equal
                 and np.array_equal(
                     self.alignment_rc, other.alignment_rc
                 )  # alignment_rc equal
@@ -928,7 +944,8 @@ class MotifCompendium:
             if key.ndim != 1:
                 raise TypeError("When indexing by a np.ndarray, it must be 1D.")
             if not (
-                np.issubdtype(key.dtype, np.bool_) or np.issubdtype(key.dtype, np.integer)
+                np.issubdtype(key.dtype, np.bool_)
+                or np.issubdtype(key.dtype, np.integer)
             ):
                 raise TypeError(
                     "When indexing by a np.ndarray, it must be of bools or ints."
@@ -1281,7 +1298,9 @@ class MotifCompendium:
         distinct = {}
         inverse = [distinct.setdefault(m.tobytes(), len(distinct)) for m in motifs]
         first = np.unique(inverse, return_index=True)[1]  # Row of each distinct motif
-        logos = utils_plotting.plot_motifs(motifs[first], encode=True, **logo_plotting_kws)
+        logos = utils_plotting.plot_motifs(
+            motifs[first], encode=True, **logo_plotting_kws
+        )
         self._images[image_name] = [logos[k] for k in inverse]
 
     def add_logo_stacks(
@@ -1875,7 +1894,9 @@ class MotifCompendium:
                     starts[c0:c1] - starts[c0],
                     axis=0,
                 )
-                block_max[c0:c1] = np.maximum.reduceat(row_max[:, order], starts, axis=1)
+                block_max[c0:c1] = np.maximum.reduceat(
+                    row_max[:, order], starts, axis=1
+                )
                 c0 = c1
             upper = np.triu_indices(n_clusters, 1)
             quality[upper] = block_max[upper]
@@ -1911,7 +1932,11 @@ class MotifCompendium:
             motifs = self.motifs if motifs is None else motifs
             is_rc = alignment_rc[ref_idxs, motif_idxs]
             return [
-                utils_motif.reverse_complement(motifs[motif_idx]) if rc else motifs[motif_idx]
+                (
+                    utils_motif.reverse_complement(motifs[motif_idx])
+                    if rc
+                    else motifs[motif_idx]
+                )
                 for motif_idx, rc in zip(motif_idxs, is_rc)
             ]
 
@@ -1919,12 +1944,12 @@ class MotifCompendium:
         internal_motif1_idxs = internal_culprit_idxs[:, 0]
         internal_motif2_idxs = internal_culprit_idxs[:, 1]
         stats_metadata["min_internal_motif-motif_similarity_score"] = quality.diagonal()
-        stats_metadata["min_internal_motif-motif_similarity_motif1_name"] = motif_names_arr[
-            internal_motif1_idxs
-        ]
-        stats_metadata["min_internal_motif-motif_similarity_motif2_name"] = motif_names_arr[
-            internal_motif2_idxs
-        ]
+        stats_metadata["min_internal_motif-motif_similarity_motif1_name"] = (
+            motif_names_arr[internal_motif1_idxs]
+        )
+        stats_metadata["min_internal_motif-motif_similarity_motif2_name"] = (
+            motif_names_arr[internal_motif2_idxs]
+        )
         stats_motifs["min_internal_motif-motif_similarity_motif1"] = aligned_motifs(
             self.alignment_rc, cluster_ref_idxs, internal_motif1_idxs
         )
@@ -1934,16 +1959,22 @@ class MotifCompendium:
         # Cluster averages, in the order of clusters
         mc_avg_idx = pd.Index(mc_avg.metadata["source_cluster"]).get_indexer(clusters)
         if np.any(mc_avg_idx < 0):
-            raise ValueError("mc_avg does not contain an average motif for every cluster.")
+            raise ValueError(
+                "mc_avg does not contain an average motif for every cluster."
+            )
         mc_avg_motifs = mc_avg.motifs[mc_avg_idx]
         mc_avg_names = mc_avg.metadata["name"].to_numpy()[mc_avg_idx]
         cluster_labels = self.metadata[clustering].to_numpy()
         membership = cluster_labels[None, :] == clusters_arr[:, None]  # (C, N)
         cluster_motif_similarity, cluster_motif_rc, _ = (
-            utils_similarity.compute_similarities([mc_avg_motifs, self.motifs], [(0, 1)])[0]
+            utils_similarity.compute_similarities(
+                [mc_avg_motifs, self.motifs], [(0, 1)]
+            )[0]
         )
         # Lowest internal centroid-motif similarity
-        internal_average_similarity = np.where(membership, cluster_motif_similarity, np.inf)
+        internal_average_similarity = np.where(
+            membership, cluster_motif_similarity, np.inf
+        )
         min_centroid_motif_idxs = internal_average_similarity.argmin(axis=1)
         stats_metadata["min_internal_centroid-motif_similarity_score"] = (
             internal_average_similarity.min(axis=1)
@@ -1966,16 +1997,18 @@ class MotifCompendium:
         stats_metadata["max_external_motif-motif_similarity_score"] = quality[
             max_external_idx, source_idx
         ]
-        stats_metadata["max_external_motif-motif_similarity_motif1_cluster"] = clusters_arr
-        stats_metadata["max_external_motif-motif_similarity_motif2_cluster"] = clusters_arr[
-            max_external_idx
-        ]
-        stats_metadata["max_external_motif-motif_similarity_motif1_name"] = motif_names_arr[
-            motif1_idx
-        ]
-        stats_metadata["max_external_motif-motif_similarity_motif2_name"] = motif_names_arr[
-            motif2_idx
-        ]
+        stats_metadata["max_external_motif-motif_similarity_motif1_cluster"] = (
+            clusters_arr
+        )
+        stats_metadata["max_external_motif-motif_similarity_motif2_cluster"] = (
+            clusters_arr[max_external_idx]
+        )
+        stats_metadata["max_external_motif-motif_similarity_motif1_name"] = (
+            motif_names_arr[motif1_idx]
+        )
+        stats_metadata["max_external_motif-motif_similarity_motif2_name"] = (
+            motif_names_arr[motif2_idx]
+        )
         stats_motifs["max_external_motif-motif_similarity_motif1"] = aligned_motifs(
             self.alignment_rc, cluster_ref_idxs, motif1_idx
         )
@@ -2007,14 +2040,16 @@ class MotifCompendium:
         stats_metadata["max_external_centroid-centroid_similarity_score"] = (
             cluster_cluster_similarity.max(axis=1)
         )
-        stats_metadata["max_external_centroid-centroid_similarity_cluster"] = mc_avg_names[
-            max_external_centroid_cluster_idxs
-        ]
-        stats_motifs["max_external_centroid-centroid_similarity_motif"] = aligned_motifs(
-            cluster_cluster_rc,
-            source_idx,
-            max_external_centroid_cluster_idxs,
-            mc_avg_motifs,
+        stats_metadata["max_external_centroid-centroid_similarity_cluster"] = (
+            mc_avg_names[max_external_centroid_cluster_idxs]
+        )
+        stats_motifs["max_external_centroid-centroid_similarity_motif"] = (
+            aligned_motifs(
+                cluster_cluster_rc,
+                source_idx,
+                max_external_centroid_cluster_idxs,
+                mc_avg_motifs,
+            )
         )
         return quality_df, stats_metadata, stats_motifs
 
@@ -2184,10 +2219,16 @@ class MotifCompendium:
                     case "concatenate" | "concat":
                         # Values are comma-separated lists: their items
                         agg_dict["values"].append(
-                            ",".join(sorted(set(
-                                x.strip() for val in agg_c_data
-                                for x in str(val).split(",") if x.strip()
-                            )))
+                            ",".join(
+                                sorted(
+                                    set(
+                                        x.strip()
+                                        for val in agg_c_data
+                                        for x in str(val).split(",")
+                                        if x.strip()
+                                    )
+                                )
+                            )
                         )
                     case "concat_counted":
                         val_counts = defaultdict(int)
@@ -2370,7 +2411,11 @@ class MotifCompendium:
             columns, logo_plotting_kws, column_desc_dict
         )
         utils_visualization.table_html(
-            table_df, image_column, html_out, editable, column_desc_dict=column_desc_dict
+            table_df,
+            image_column,
+            html_out,
+            editable,
+            column_desc_dict=column_desc_dict,
         )
 
     def update_from_summary_table(self, html_loc: str) -> None:
@@ -2404,19 +2449,18 @@ class MotifCompendium:
             html_content = f.read()
 
         chunks = re.findall(
-            r'<script[^>]*class="rc"[^>]*>\s*(\[[\s\S]*?\])\s*<\/script>',
-            html_content
+            r'<script[^>]*class="rc"[^>]*>\s*(\[[\s\S]*?\])\s*<\/script>', html_content
         )
         if not chunks:
             raise ValueError("No rc chunks found in HTML file.")
 
-        meta_match = re.search(r'const _META\s*=\s*(\{[\s\S]*?\});', html_content)
+        meta_match = re.search(r"const _META\s*=\s*(\{[\s\S]*?\});", html_content)
         if not meta_match:
             raise ValueError("Could not find _META in HTML file.")
         meta = json.loads(meta_match.group(1))
 
-        columns = meta['columns']
-        image_column = meta['image_column']
+        columns = meta["columns"]
+        image_column = meta["image_column"]
 
         rows_data = []
         for chunk in chunks:
@@ -2424,7 +2468,7 @@ class MotifCompendium:
             if not chunk:
                 continue
             rows_data.extend(json.loads(chunk))
-        
+
         if len(rows_data) != len(self.metadata):
             raise ValueError(
                 f"Row count mismatch: HTML file has {len(rows_data)} rows, "
@@ -2434,7 +2478,8 @@ class MotifCompendium:
 
         index_col = columns[0]
         text_cols = [
-            c for c, is_img in zip(columns[1:], image_column[1:])
+            c
+            for c, is_img in zip(columns[1:], image_column[1:])
             if not is_img and c in self.metadata.columns
         ]
 
@@ -2455,7 +2500,11 @@ class MotifCompendium:
                 value = value.item()
             if isinstance(value, float) and not np.isfinite(value):
                 return None
-            if not isinstance(value, str) and pd.api.types.is_scalar(value) and pd.isna(value):
+            if (
+                not isinstance(value, str)
+                and pd.api.types.is_scalar(value)
+                and pd.isna(value)
+            ):
                 return None
             return value
 

@@ -50,7 +50,12 @@ from .io import (
     write_json,
     write_results_h5,
 )
-from .membership import CLEANUPS, MembershipResult, assign_membership, cleanup_membership
+from .membership import (
+    CLEANUPS,
+    MembershipResult,
+    assign_membership,
+    cleanup_membership,
+)
 from .naming import basis_names, display_map
 from .model_selection import (
     DEFAULT_ALPHA,
@@ -87,7 +92,18 @@ __all__ = [
 # penalties (fractions of ||X||_F^2) tabulated for every run, so the effect of
 # alpha on the selected M can be read off without refitting
 ALPHA_GRID = (
-    1e-4, 2e-4, 5e-4, 1e-3, 2e-3, 5e-3, 1e-2, 2e-2, 5e-2, 1e-1, 2e-1, 5e-1,
+    1e-4,
+    2e-4,
+    5e-4,
+    1e-3,
+    2e-3,
+    5e-3,
+    1e-2,
+    2e-2,
+    5e-2,
+    1e-1,
+    2e-1,
+    5e-1,
 )
 
 
@@ -99,15 +115,15 @@ class AllExperimentsExcluded(RuntimeError):
 class PreparedData:
     """The matrix actually handed to the factorization, and what got dropped."""
 
-    X: np.ndarray                  # (n_kept, 8L) after row scaling
-    X_raw: np.ndarray              # (n_kept, 8L) raw, after min_score masking
-    scales: np.ndarray             # (n_kept,)
-    kept: np.ndarray               # indices into the original N, in order
-    excluded: np.ndarray           # indices dropped by min_peak_score
-    experiments: np.ndarray        # names of the kept experiments
-    n_input: int                   # N before exclusion
-    row_peaks: np.ndarray          # (N,) max raw value per input row
-    frac_entries_masked: float     # fraction of kept entries zeroed by min_score
+    X: np.ndarray  # (n_kept, 8L) after row scaling
+    X_raw: np.ndarray  # (n_kept, 8L) raw, after min_score masking
+    scales: np.ndarray  # (n_kept,)
+    kept: np.ndarray  # indices into the original N, in order
+    excluded: np.ndarray  # indices dropped by min_peak_score
+    experiments: np.ndarray  # names of the kept experiments
+    n_input: int  # N before exclusion
+    row_peaks: np.ndarray  # (N,) max raw value per input row
+    frac_entries_masked: float  # fraction of kept entries zeroed by min_score
 
     @property
     def n_kept(self) -> int:
@@ -202,7 +218,7 @@ class RunConfig:
     # model selection
     max_components: int = 8
     m_values: tuple[int, ...] | None = None
-    alpha: float = DEFAULT_ALPHA   # penalty per basis vector, fraction of ||X||^2
+    alpha: float = DEFAULT_ALPHA  # penalty per basis vector, fraction of ||X||^2
     #: while two basis vectors have cosine similarity >= this, step down to the
     #: sweep's M - 1 solution, until every pair is below (None = off); also the
     #: threshold for merging membership clusters (membership_cleanup "merge")
@@ -216,7 +232,7 @@ class RunConfig:
     inner_tol: float = 1e-10
     warm_start: bool = True
     reinit_unused: bool = True
-    nonneg_basis: bool = True      # B >= 0; the 8-channel encoding has X >= 0
+    nonneg_basis: bool = True  # B >= 0; the 8-channel encoding has X >= 0
     ridge: float = 0.0
     random_state: int = 0
     # membership
@@ -252,7 +268,9 @@ class RunConfig:
     def check_annotation_inputs(self) -> None:
         """Fail before any fitting if annotation cannot project the basis."""
         if self.shap_type not in SHAP_TYPES:
-            raise ValueError(f"shap_type must be one of {SHAP_TYPES}, got {self.shap_type!r}")
+            raise ValueError(
+                f"shap_type must be one of {SHAP_TYPES}, got {self.shap_type!r}"
+            )
         if self.annotate and self.shap_type == "hypothetical" and not self.fasta:
             raise ValueError(
                 "annotating hypothetical SHAP needs the reference genome (--fasta): "
@@ -326,10 +344,14 @@ class RunOutput:
         """``B0 (CTCF)``-style names, or plain ``B0`` without annotation."""
         return basis_names(self.weights.shape[1], self.basis_labels)
 
-    def membership_display(self, space: str | None = None, style: str = "full") -> dict[str, str]:
+    def membership_display(
+        self, space: str | None = None, style: str = "full"
+    ) -> dict[str, str]:
         """Canonical membership id (``B0+B1``) -> name shown in figures."""
         mem = self.memberships[space or self.config.membership_space]
-        return display_map(mem.reference_names, mem.references, self.basis_labels, style)
+        return display_map(
+            mem.reference_names, mem.references, self.basis_labels, style
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -342,7 +364,9 @@ def _row_metrics(X: np.ndarray, recon: np.ndarray) -> dict[str, np.ndarray]:
     with np.errstate(divide="ignore", invalid="ignore"):
         row_r2 = np.where(row_sq > 0, 1.0 - row_err / row_sq, 1.0)
         denom = np.linalg.norm(X, axis=1) * np.linalg.norm(recon, axis=1)
-        cos = np.where(denom > 0, np.einsum("ij,ij->i", X, recon) / np.maximum(denom, 1e-300), 0.0)
+        cos = np.where(
+            denom > 0, np.einsum("ij,ij->i", X, recon) / np.maximum(denom, 1e-300), 0.0
+        )
     return {"row_error": row_err, "row_r2": row_r2, "row_cosine": cos}
 
 
@@ -387,10 +411,14 @@ def _check_config(cfg: RunConfig) -> None:
             f"got {cfg.membership_space!r}"
         )
     if cfg.membership_cleanup not in CLEANUPS:
-        raise ValueError(f"membership_cleanup must be one of {CLEANUPS}, got {cfg.membership_cleanup!r}")
+        raise ValueError(
+            f"membership_cleanup must be one of {CLEANUPS}, got {cfg.membership_cleanup!r}"
+        )
     if cfg.membership_cleanup != "none" and cfg.membership_space != "subsets":
-        raise ValueError("membership_cleanup starts from the 'subsets' memberships "
-                         "(--membership-space subsets)")
+        raise ValueError(
+            "membership_cleanup starts from the 'subsets' memberships "
+            "(--membership-space subsets)"
+        )
     if "merge" in cfg.membership_cleanup and cfg.min_similarity is None:
         raise ValueError("membership_cleanup 'merge' needs --min-similarity")
     cfg.check_annotation_inputs()
@@ -440,8 +468,15 @@ def run_one(
     selection = select_n_components(
         prep.X, verbose=cfg.verbose, backend=backend, **_selection_kwargs(cfg)
     )
-    return finish_run(data, prep, selection, cfg, reference=reference, fasta=fasta,
-                      fit_seconds=time.time() - t0)
+    return finish_run(
+        data,
+        prep,
+        selection,
+        cfg,
+        reference=reference,
+        fasta=fasta,
+        fit_seconds=time.time() - t0,
+    )
 
 
 _COMPUTE = object()
@@ -510,11 +545,17 @@ def finish_run(
     if annotation is _COMPUTE:
         annotation = None
         if cfg.annotate:
-            ref = reference if reference is not None else cfg.load_annotation_reference()
+            ref = (
+                reference if reference is not None else cfg.load_annotation_reference()
+            )
             projection, projected_from = _annotation_projection(
                 cfg.shap_type,
                 data.X,
-                region_from_attrs(data.attrs) if cfg.shap_type == "hypothetical" else ("", 0, 0),
+                (
+                    region_from_attrs(data.attrs)
+                    if cfg.shap_type == "hypothetical"
+                    else ("", 0, 0)
+                ),
                 fasta if fasta is not None else cfg.fasta,
             )
             annotation = annotate_basis(
@@ -573,13 +614,16 @@ def finish_run(
         # True when the sweep ran out of room: the penalty never turned M around,
         # so a larger --max-components could still be preferred.
         "cap_binding": bool(
-            selection.n_components_alpha == max(e.n_components for e in selection.entries)
+            selection.n_components_alpha
+            == max(e.n_components for e in selection.entries)
             and len(selection.entries) > 1
         ),
         "error": selection.best.error,
         "penalized_objective": selection.objective,
         "r2": selection.best.r2,
-        "r2_centered": (1.0 - selection.best.error / tss_centered) if tss_centered > 0 else 1.0,
+        "r2_centered": (
+            (1.0 - selection.best.error / tss_centered) if tss_centered > 0 else 1.0
+        ),
         "sq_norm_X": sq_norm_X,
         "error_original_units": err_raw,
         "r2_original_units": (1.0 - err_raw / sq_norm_raw) if sq_norm_raw > 0 else 1.0,
@@ -596,20 +640,33 @@ def finish_run(
         "membership_cleanup": cfg.membership_cleanup,
         # experiments whose membership the clean-up changed
         "membership_changed_by_cleanup": (
-            0 if memberships["subsets"].initial_labels is None
-            else int(np.sum(memberships["subsets"].labels != memberships["subsets"].initial_labels))
+            0
+            if memberships["subsets"].initial_labels is None
+            else int(
+                np.sum(
+                    memberships["subsets"].labels
+                    != memberships["subsets"].initial_labels
+                )
+            )
         ),
         "membership_agreement": agree,
         "largest_cluster_frac": float(
-            np.max(np.bincount(prim.labels, minlength=prim.references.shape[0])) / max(N, 1)
+            np.max(np.bincount(prim.labels, minlength=prim.references.shape[0]))
+            / max(N, 1)
         ),
         "mean_max_weight": float(np.mean(A.max(axis=1))),
-        "basis_min": float(B.min()),          # >= 0 when nonneg_basis
+        "basis_min": float(B.min()),  # >= 0 when nonneg_basis
         "reconstruction_min": float(recon.min()),
         "basis_norm_min": float(np.linalg.norm(B, axis=1).min()),
         "basis_norm_max": float(np.linalg.norm(B, axis=1).max()),
         "mean_weight_entropy": float(
-            np.mean(-(np.sum(np.where(A > 0, A * np.log(np.maximum(A, 1e-300)), 0.0), axis=1)))
+            np.mean(
+                -(
+                    np.sum(
+                        np.where(A > 0, A * np.log(np.maximum(A, 1e-300)), 0.0), axis=1
+                    )
+                )
+            )
         ),
         "n_iter": selection.best.n_iter,
         "converged": bool(selection.best.converged),
@@ -676,7 +733,9 @@ def membership_rows(out: RunOutput) -> list[dict[str, Any]]:
             row["membership_subsets_space"] = s_mem.label_names[i]
             row["distance_subsets_space"] = float(s_mem.distance_to_assigned[i])
             if s_mem.initial_labels is not None:
-                row["membership_before_cleanup"] = s_mem.reference_names[int(s_mem.initial_labels[i])]
+                row["membership_before_cleanup"] = s_mem.reference_names[
+                    int(s_mem.initial_labels[i])
+                ]
         if shown is not None:
             row["membership_annotated"] = shown[row["membership"]]
         if rm is not None:
@@ -696,8 +755,9 @@ def alpha_path_rows(out: RunOutput) -> list[dict[str, Any]]:
     # the operating point that was actually used
     alphas = sorted(set(ALPHA_GRID) | {own})
     rows = []
-    for entry in alpha_path(out.selection.entries, alphas, sq,
-                            out.selection.min_similarity):
+    for entry in alpha_path(
+        out.selection.entries, alphas, sq, out.selection.min_similarity
+    ):
         rows.append(
             {
                 "ccre_id": out.data.ccre_id,
@@ -734,7 +794,11 @@ def _bundle_payload(out: RunOutput) -> dict[str, Any]:
                 "references": mem.references,
                 "subset_sizes": mem.subset_sizes,
                 "distance_to_assigned": mem.distance_to_assigned,
-                **({} if mem.initial_labels is None else {"initial_labels": mem.initial_labels}),
+                **(
+                    {}
+                    if mem.initial_labels is None
+                    else {"initial_labels": mem.initial_labels}
+                ),
             },
             "strings": {
                 "label_names": [str(s) for s in mem.label_names],
@@ -751,7 +815,9 @@ def _bundle_payload(out: RunOutput) -> dict[str, Any]:
 
     heads["sweep"] = {
         "arrays": {
-            "n_components": np.asarray([e.n_components for e in sel.entries], dtype=np.int64),
+            "n_components": np.asarray(
+                [e.n_components for e in sel.entries], dtype=np.int64
+            ),
             "error": np.asarray([e.error for e in sel.entries]),
             "r2": np.asarray([e.r2 for e in sel.entries]),
             "objective": np.asarray([e.penalized(sel.alpha) for e in sel.entries]),
@@ -778,7 +844,9 @@ def _bundle_payload(out: RunOutput) -> dict[str, Any]:
         if v is None or isinstance(v, (int, float, str, bool)):
             attrs[k] = v
     for k, v in asdict(out.config).items():
-        attrs[f"config/{k}"] = "null" if v is None else (list(v) if isinstance(v, tuple) else v)
+        attrs[f"config/{k}"] = (
+            "null" if v is None else (list(v) if isinstance(v, tuple) else v)
+        )
 
     if out.annotation is not None:
         heads["annotation"] = out.annotation.payload()
@@ -794,16 +862,15 @@ def _bundle_payload(out: RunOutput) -> dict[str, Any]:
             # the basis vectors L2-normalised?")
             "basis_norms": np.linalg.norm(B, axis=1),
             "row_scales": out.scales,
-            "reconstruction": (A @ B).astype(np.float32).reshape(
-                A.shape[0], n_model_channels, data.length
-            ),
+            "reconstruction": (A @ B)
+            .astype(np.float32)
+            .reshape(A.shape[0], n_model_channels, data.length),
         },
         "strings": {
             "experiments": [str(e) for e in out.experiments],
             "excluded_experiments": [
-                str(data.experiments[i]) for i in (
-                    out.prep.excluded if out.prep is not None else []
-                )
+                str(data.experiments[i])
+                for i in (out.prep.excluded if out.prep is not None else [])
             ],
             **(
                 {"basis_labels": out.basis_labels, "basis_names": out.basis_names()}
@@ -825,7 +892,12 @@ def cluster_rows(out: RunOutput) -> list[dict[str, Any]]:
     shown = out.membership_display() if out.annotation is not None else None
     for space, mem in out.memberships.items():
         for r in mem.cluster_table():
-            row = {"ccre_id": out.data.ccre_id, "head": out.data.head, "space": space, **r}
+            row = {
+                "ccre_id": out.data.ccre_id,
+                "head": out.data.head,
+                "space": space,
+                **r,
+            }
             if shown is not None:
                 row["membership_annotated"] = shown[r["membership"]]
             rows.append(row)
@@ -833,15 +905,19 @@ def cluster_rows(out: RunOutput) -> list[dict[str, Any]]:
 
 
 def sweep_rows(out: RunOutput) -> list[dict[str, Any]]:
-    return [{"ccre_id": out.data.ccre_id, "head": out.data.head, **r}
-            for r in out.selection.table()]
+    return [
+        {"ccre_id": out.data.ccre_id, "head": out.data.head, **r}
+        for r in out.selection.table()
+    ]
 
 
 def annotation_rows(out: RunOutput) -> list[dict[str, Any]]:
     if out.annotation is None:
         return []
-    return [{"ccre_id": out.data.ccre_id, "head": out.data.head, **r}
-            for r in out.annotation.table(out.weights)]
+    return [
+        {"ccre_id": out.data.ccre_id, "head": out.data.head, **r}
+        for r in out.annotation.table(out.weights)
+    ]
 
 
 def save_run(out: RunOutput, outdir: str) -> dict[str, str]:
@@ -907,7 +983,9 @@ class CombinedWriter:
             cols += [f"w{k}" for k in range(self.max_M)]
         return cols
 
-    def _open(self, table: str, cols: list[str], rows: Sequence[dict[str, Any]] = ()) -> None:
+    def _open(
+        self, table: str, cols: list[str], rows: Sequence[dict[str, Any]] = ()
+    ) -> None:
         """(Re)write ``<table>.csv`` with header ``cols`` (and ``rows``); kept open."""
         fh = open(os.path.join(self.outdir, f"{table}{self.tag}.csv"), "w", newline="")
         w = self._csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
@@ -926,7 +1004,9 @@ class CombinedWriter:
             # rewrite what is there under the wider header (rare: only when a
             # run needs more columns than every run before it)
             self._handles[table].close()
-            with open(os.path.join(self.outdir, f"{table}{self.tag}.csv"), newline="") as fh:
+            with open(
+                os.path.join(self.outdir, f"{table}{self.tag}.csv"), newline=""
+            ) as fh:
                 old = list(self._csv.DictReader(fh))
             self._open(table, cols + new, old)
         for r in rows:
@@ -1016,7 +1096,9 @@ def _add_annotated_column(path: str, shown: dict[str, str]) -> None:
     write_csv(path, rows, columns=cols)
 
 
-def add_annotated_column_combined(path: str, shown: dict[tuple[str, str], dict[str, str]]) -> None:
+def add_annotated_column_combined(
+    path: str, shown: dict[tuple[str, str], dict[str, str]]
+) -> None:
     """``membership_annotated`` for a combined membership / clusters CSV;
     ``shown`` maps ``(ccre_id, head)`` to that run's display map."""
     import csv
@@ -1066,8 +1148,9 @@ def annotate_saved_run(
     bundle = read_model_h5(model_path)
     shap_type = str(bundle.attrs.get("config/shap_type", "hypothetical"))
     if shap_type == "projected":
-        X4 = read_shap(bundle.resolve_source_h5(input_h5), bundle.head,
-                       index=bundle.source_index).X
+        X4 = read_shap(
+            bundle.resolve_source_h5(input_h5), bundle.head, index=bundle.source_index
+        ).X
         region = ("", 0, 0)
     else:
         if fasta is None:
@@ -1096,10 +1179,19 @@ def annotate_saved_run(
     if split_address(model_path)[1] is not None:
         # a bundle inside a combined results.h5: its CSVs are the combined
         # tables, which the caller rewrites once for all bundles
-        return {"paths": {"h5": model_path}, "annotation": annotation, "basis_names": names,
-                "bundle": bundle, "shown": shown}
+        return {
+            "paths": {"h5": model_path},
+            "annotation": annotation,
+            "basis_names": names,
+            "bundle": bundle,
+            "shown": shown,
+        }
     suffix = ".model.h5"
-    stem = model_path[: -len(suffix)] if model_path.endswith(suffix) else os.path.splitext(model_path)[0]
+    stem = (
+        model_path[: -len(suffix)]
+        if model_path.endswith(suffix)
+        else os.path.splitext(model_path)[0]
+    )
     paths = {
         "h5": model_path,
         "basis_annotation_csv": f"{stem}.basis_annotation.csv",
@@ -1115,11 +1207,18 @@ def annotate_saved_run(
     save_basis_compendium(annotation, paths["basis_mc"])
     for kind in ("membership", "clusters"):
         _add_annotated_column(f"{stem}.{kind}.csv", shown)
-    return {"paths": paths, "annotation": annotation, "basis_names": names, "bundle": bundle,
-            "shown": shown}
+    return {
+        "paths": paths,
+        "annotation": annotation,
+        "basis_names": names,
+        "bundle": bundle,
+        "shown": shown,
+    }
 
 
-def discover_units(inputs: Sequence[str], heads: Sequence[str]) -> list[tuple[str, str, int | None]]:
+def discover_units(
+    inputs: Sequence[str], heads: Sequence[str]
+) -> list[tuple[str, str, int | None]]:
     """``(path, head, index)`` for every (cCRE, head) to fit.
 
     Per-cCRE files give ``index=None``; a stacked ``(R, N, 4, L)`` file gives one
@@ -1157,8 +1256,11 @@ def _skip_row(data: ShapData, cfg: RunConfig) -> dict[str, Any]:
         "n_examples_input": data.n_examples,
         "reason": "all experiments below min_peak_score",
         "min_peak_score": cfg.min_peak_score,
-        "max_row_peak": float(shap_4_to_8(data.X).reshape(data.n_examples, -1).max())
-        if data.n_examples else 0.0,
+        "max_row_peak": (
+            float(shap_4_to_8(data.X).reshape(data.n_examples, -1).max())
+            if data.n_examples
+            else 0.0
+        ),
     }
 
 
@@ -1186,14 +1288,21 @@ def _annotate_chunk(datas, preps, sels, cfg, reference, fasta, backend):
         B = sel.best.result.components
         bases.append(B.reshape(B.shape[0], -1, data.length))
         proj, src = _annotation_projection(
-            cfg.shap_type, data.X,
-            region_from_attrs(data.attrs) if cfg.shap_type == "hypothetical" else ("", 0, 0),
+            cfg.shap_type,
+            data.X,
+            (
+                region_from_attrs(data.attrs)
+                if cfg.shap_type == "hypothetical"
+                else ("", 0, 0)
+            ),
             fasta if fasta is not None else cfg.fasta,
         )
         projections.append(proj)
         sources.append(src)
     return annotate_many(
-        bases, projections, reference,
+        bases,
+        projections,
+        reference,
         min_score=cfg.annotate_min_score,
         max_submotifs=cfg.annotate_max_submotifs,
         label_unsigned=cfg.annotate_label_unsigned,
@@ -1237,8 +1346,11 @@ def _run_units(
             pass
     backend = get_backend(device, dtype)
     reference = cfg.load_annotation_reference()
-    fasta = (IndexedFasta(cfg.fasta)
-             if (reference and cfg.fasta and cfg.shap_type == "hypothetical") else None)
+    fasta = (
+        IndexedFasta(cfg.fasta)
+        if (reference and cfg.fasta and cfg.shap_type == "hypothetical")
+        else None
+    )
     writer = CombinedWriter(outdir, cfg, tag) if (combined and outdir) else None
     outs: list[RunOutput] = []
     summaries: list[dict[str, Any]] = []
@@ -1246,7 +1358,7 @@ def _run_units(
     try:
         for c0 in range(0, len(units), max(int(chunk_size), 1)):
             datas, preps, pos = [], [], []
-            for j, (path, head, index) in enumerate(units[c0:c0 + chunk_size]):
+            for j, (path, head, index) in enumerate(units[c0 : c0 + chunk_size]):
                 data = read_shap(path, head, index=index)
                 try:
                     preps.append(prepare_run(data, cfg))
@@ -1259,13 +1371,26 @@ def _run_units(
             if not preps:
                 continue
             t0 = time.time()
-            sels = select_many([p.X for p in preps], backend=backend, batch_size=batch_size,
-                               max_pad_ratio=max_pad_ratio, **_selection_kwargs(cfg))
+            sels = select_many(
+                [p.X for p in preps],
+                backend=backend,
+                batch_size=batch_size,
+                max_pad_ratio=max_pad_ratio,
+                **_selection_kwargs(cfg),
+            )
             share = (time.time() - t0) / len(sels)
             anns = _annotate_chunk(datas, preps, sels, cfg, reference, fasta, backend)
             for data, prep, sel, ann, p_ in zip(datas, preps, sels, anns, pos):
-                out = finish_run(data, prep, sel, cfg, reference=reference, fasta=fasta,
-                                 annotation=ann if cfg.annotate else None, fit_seconds=share)
+                out = finish_run(
+                    data,
+                    prep,
+                    sel,
+                    cfg,
+                    reference=reference,
+                    fasta=fasta,
+                    annotation=ann if cfg.annotate else None,
+                    fit_seconds=share,
+                )
                 out.metrics["elapsed_s"] = out.elapsed_s
                 if outdir:
                     if writer is not None:
@@ -1278,7 +1403,9 @@ def _run_units(
                         plot_run(out, os.path.join(outdir, out.data.head, "plots"))
                 if on_run is not None:
                     on_run(out)
-                summaries.append({**out.metrics, **({"_pos": p_} if positions is not None else {})})
+                summaries.append(
+                    {**out.metrics, **({"_pos": p_} if positions is not None else {})}
+                )
                 if keep_outputs:
                     outs.append(out)
                 if progress:
@@ -1344,25 +1471,43 @@ def run_many(
     sh = parse_shard(shard)
     tag = ""
     if sh is not None:
-        units = units[sh[0]::sh[1]]
+        units = units[sh[0] :: sh[1]]
         tag = f".shard{sh[0]}of{sh[1]}"
     devices = [d.strip() for d in str(device).split(",") if d.strip()]
     if progress and cfg.annotate:
         print(f"annotating basis vectors against {cfg.annotate}", flush=True)
-    kw = dict(dtype=dtype, batch_size=batch_size, chunk_size=chunk_size,
-              max_pad_ratio=max_pad_ratio, plots=plots, combined=combined_output,
-              progress=progress)
+    kw = dict(
+        dtype=dtype,
+        batch_size=batch_size,
+        chunk_size=chunk_size,
+        max_pad_ratio=max_pad_ratio,
+        plots=plots,
+        combined=combined_output,
+        progress=progress,
+    )
 
-    workers = len(devices) if len(devices) > 1 else (max(int(n_jobs), 1) if devices[0] == "cpu" else 1)
+    workers = (
+        len(devices)
+        if len(devices) > 1
+        else (max(int(n_jobs), 1) if devices[0] == "cpu" else 1)
+    )
     outs: list[RunOutput] = []
     if workers == 1 or len(units) <= 1:
         outs, summaries, skipped = _run_units(
-            units, cfg, outdir, device=devices[0], tag=tag, on_run=on_run,
-            keep_outputs=keep_outputs, **kw,
+            units,
+            cfg,
+            outdir,
+            device=devices[0],
+            tag=tag,
+            on_run=on_run,
+            keep_outputs=keep_outputs,
+            **kw,
         )
     else:
         if on_run is not None:
-            raise ValueError("on_run is only supported in-process (n_jobs=1, one device)")
+            raise ValueError(
+                "on_run is only supported in-process (n_jobs=1, one device)"
+            )
         import multiprocessing as mp
 
         parts = [list(range(w, len(units), workers)) for w in range(workers)]
@@ -1370,9 +1515,20 @@ def run_many(
         jobs = []
         for w in range(workers):
             dev = devices[w] if len(devices) > 1 else devices[0]
-            jobs.append(([units[i] for i in parts[w]], cfg, outdir,
-                         dict(kw, device=dev, tag=tags[w], positions=parts[w],
-                              threads=1 if dev == "cpu" else None)))
+            jobs.append(
+                (
+                    [units[i] for i in parts[w]],
+                    cfg,
+                    outdir,
+                    dict(
+                        kw,
+                        device=dev,
+                        tag=tags[w],
+                        positions=parts[w],
+                        threads=1 if dev == "cpu" else None,
+                    ),
+                )
+            )
         ctx = mp.get_context("spawn")
         with ctx.Pool(workers) as pool:
             results = pool.map(_worker, jobs)

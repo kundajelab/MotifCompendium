@@ -128,8 +128,12 @@ def _compute_similarity(motif_set_1, motif_set_2, xp):
         for start in range(0, len(shifts), group):
             hs = shifts[start : start + group]
             window_starts = xp.asarray([L - 1 - h for h in hs])
-            windows = padded[:, window_starts[:, None] + positions[None, :], :]  # (M, G, L, K)
-            sims = (flat_1 @ windows.reshape(M * len(hs), L * K).T).reshape(N, M, len(hs))
+            windows = padded[
+                :, window_starts[:, None] + positions[None, :], :
+            ]  # (M, G, L, K)
+            sims = (flat_1 @ windows.reshape(M * len(hs), L * K).T).reshape(
+                N, M, len(hs)
+            )
             group_best = sims.max(axis=2)  # First maximum in shift order, as below
             group_h = xp.asarray(hs, dtype=xp.int16)[sims.argmax(axis=2)]
             improved = group_best > best_similarity
@@ -144,7 +148,9 @@ def _compute_similarity(motif_set_1, motif_set_2, xp):
         sim_h = window_1 @ window_2.T  # (N, M)
         improved = sim_h > best_similarity
         xp.copyto(best_similarity, sim_h, where=improved)
-        xp.copyto(best_alignments, h, where=improved)  # No boolean indexing: it syncs the GPU
+        xp.copyto(
+            best_alignments, h, where=improved
+        )  # No boolean indexing: it syncs the GPU
         del window_1, window_2, sim_h, improved  # Free up memory
     return best_similarity, best_alignments  # (N, M), (N, M)
 

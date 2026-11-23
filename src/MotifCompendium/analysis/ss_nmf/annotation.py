@@ -107,7 +107,6 @@ DEFAULT_MAX_SUBMOTIFS = 3
 SUBMOTIF_SEP = " & "
 
 
-
 class _mc_quiet:
     """Silence MotifCompendium's numerical RuntimeWarnings (padded zero positions,
     alignment-symmetry notes); they are not actionable here.
@@ -184,10 +183,10 @@ class MotifReference:
     """A labelled motif set, loaded once and reused for every run."""
 
     path: str
-    kind: str                          # pfm | meme | modisco | mc
+    kind: str  # pfm | meme | modisco | mc
     label_col: str = "name"
     n_motifs: int = 0
-    compendium: Any = field(default=None, repr=False)   # modisco / mc
+    compendium: Any = field(default=None, repr=False)  # modisco / mc
 
     @property
     def description(self) -> str:
@@ -267,7 +266,7 @@ def projection_from_scores(X: np.ndarray) -> np.ndarray:
     X = np.asarray(X, dtype=np.float64)
     if X.ndim != 3 or X.shape[1] != 4:
         raise ValueError(f"expected (N, 4, L) scores, got {X.shape}")
-    col = np.abs(X).sum(axis=0)                       # (4, L)
+    col = np.abs(X).sum(axis=0)  # (4, L)
     out = np.zeros_like(col)
     has = col.max(axis=0) > 0
     out[col.argmax(axis=0)[has], np.flatnonzero(has)] = 1.0
@@ -283,7 +282,7 @@ def check_projected(X: np.ndarray, where: str = "") -> float:
     X = np.asarray(X)
     if X.ndim != 3 or X.shape[1] != 4:
         raise ValueError(f"expected (N, 4, L) scores, got {X.shape}")
-    multi = (np.count_nonzero(X, axis=1) > 1)
+    multi = np.count_nonzero(X, axis=1) > 1
     frac = float(multi.mean()) if multi.size else 0.0
     if frac > MAX_MULTI_BASE_FRAC:
         raise ValueError(
@@ -312,7 +311,9 @@ def basis_motifs(basis: np.ndarray, projection: np.ndarray | None = None) -> np.
     if projection is not None:
         P = np.asarray(projection, dtype=np.float64)
         if P.shape != B.shape[1:]:
-            raise ValueError(f"projection {P.shape} does not match the basis {B.shape[1:]}")
+            raise ValueError(
+                f"projection {P.shape} does not match the basis {B.shape[1:]}"
+            )
         B = B * P[None]
     return np.ascontiguousarray(np.transpose(B, (0, 2, 1)))
 
@@ -321,7 +322,9 @@ def build_basis_compendium(basis: np.ndarray, names: Sequence[str] | None = None
     """A MotifCompendium holding the basis vectors as motifs."""
     motifs = basis_motifs(basis)
     M = motifs.shape[0]
-    meta = pd.DataFrame({"name": list(names) if names is not None else [f"B{k}" for k in range(M)]})
+    meta = pd.DataFrame(
+        {"name": list(names) if names is not None else [f"B{k}" for k in range(M)]}
+    )
     if len(meta) != M:
         raise ValueError(f"{len(meta)} names for {M} basis vectors")
     with _mc_quiet():
@@ -332,21 +335,21 @@ def build_basis_compendium(basis: np.ndarray, names: Sequence[str] | None = None
 class BasisAnnotation:
     """Per-basis-vector motif labels (``""`` = no reference matched)."""
 
-    labels: list[str]                   # (M,) joined with SUBMOTIF_SEP
+    labels: list[str]  # (M,) joined with SUBMOTIF_SEP
     # S = rounds of matching kept: max_submotifs, or with -1 (greedy) as many
     # as this cCRE's most composite basis vector needed (at least 1)
-    match_names: np.ndarray             # (M, S) str, "" where unmatched
-    match_scores: np.ndarray            # (M, S) float, 0 where unmatched
-    match_alignment_h: np.ndarray       # (M, S) int
-    match_alignment_rc: np.ndarray      # (M, S) bool
+    match_names: np.ndarray  # (M, S) str, "" where unmatched
+    match_scores: np.ndarray  # (M, S) float, 0 where unmatched
+    match_alignment_h: np.ndarray  # (M, S) int
+    match_alignment_rc: np.ndarray  # (M, S) bool
     reference: str
     reference_kind: str
     label_col: str
     min_score: float
-    max_submotifs: int                  # as requested (-1 = greedy)
+    max_submotifs: int  # as requested (-1 = greedy)
     label_unsigned: bool = True
-    projected_from: str = "fasta"       # fasta | scores (already-projected input)
-    compendium: Any = field(default=None, repr=False)   # the basis MotifCompendium
+    projected_from: str = "fasta"  # fasta | scores (already-projected input)
+    compendium: Any = field(default=None, repr=False)  # the basis MotifCompendium
 
     @property
     def n_components(self) -> int:
@@ -433,8 +436,13 @@ def _live(motifs: np.ndarray) -> np.ndarray:
     return np.flatnonzero(np.abs(scored).sum(axis=(1, 2)) > 0)
 
 
-def _assign(mc, reference: MotifReference, min_score: float, max_submotifs: int,
-            label_unsigned: bool) -> None:
+def _assign(
+    mc,
+    reference: MotifReference,
+    min_score: float,
+    max_submotifs: int,
+    label_unsigned: bool,
+) -> None:
     kwargs = dict(
         save_col_prefix="match",
         method="per_round",
@@ -477,12 +485,16 @@ def _read_matches(md, S: int, min_score: float):
     names, scores, align_h, align_rc = _unmatched(n, S)
     for i in range(S):
         sc = np.asarray(md[f"match_score{i}"], dtype=np.float64)
-        nm = [("" if (v is None or (isinstance(v, float) and np.isnan(v))) else str(v))
-              for v in md[f"match_name{i}"]]
+        nm = [
+            ("" if (v is None or (isinstance(v, float) and np.isnan(v))) else str(v))
+            for v in md[f"match_name{i}"]
+        ]
         ok = (sc >= float(min_score)) & (sc > 0) & np.asarray([bool(x) for x in nm])
         names[:, i] = np.where(ok, np.asarray(nm, dtype=object), "")
         scores[:, i] = np.where(ok, sc, 0.0)
-        align_h[:, i] = np.where(ok, np.asarray(md[f"match_alignment_h{i}"], dtype=np.int64), 0)
+        align_h[:, i] = np.where(
+            ok, np.asarray(md[f"match_alignment_h{i}"], dtype=np.int64), 0
+        )
         align_rc[:, i] = ok & np.asarray(md[f"match_alignment_rc{i}"], dtype=bool)
     return names, scores, align_h, align_rc
 
@@ -493,11 +505,23 @@ def check_annotation_args(min_score: float, max_submotifs: int) -> None:
     if not 0.0 <= float(min_score) <= 1.0:
         raise ValueError("min_score must be in [0, 1]")
     if not (int(max_submotifs) >= 1 or int(max_submotifs) == -1):
-        raise ValueError("max_submotifs must be >= 1, or -1 (greedy: until no more matches)")
+        raise ValueError(
+            "max_submotifs must be >= 1, or -1 (greedy: until no more matches)"
+        )
 
 
-def _make_annotation(names, scores, align_h, align_rc, reference, min_score, max_submotifs,
-                     label_unsigned, projected_from, mc) -> BasisAnnotation:
+def _make_annotation(
+    names,
+    scores,
+    align_h,
+    align_rc,
+    reference,
+    min_score,
+    max_submotifs,
+    label_unsigned,
+    projected_from,
+    mc,
+) -> BasisAnnotation:
     M = names.shape[0]
     return BasisAnnotation(
         labels=[SUBMOTIF_SEP.join(n for n in names[k] if n) for k in range(M)],
@@ -549,8 +573,9 @@ def annotate_basis(
     live = _live(motifs)
     mc, got = None, None
     if live.size:
-        mc = build_basis_compendium(np.transpose(motifs[live], (0, 2, 1)),
-                                    names=[f"B{k}" for k in live])
+        mc = build_basis_compendium(
+            np.transpose(motifs[live], (0, 2, 1)), names=[f"B{k}" for k in live]
+        )
         _assign(mc, reference, min_score, max_submotifs, label_unsigned)
         got = _read_matches(mc.metadata, _n_rounds(mc.metadata), min_score)
     if not greedy:
@@ -561,9 +586,18 @@ def annotate_basis(
     if got is not None:
         for full, part in zip((names, scores, align_h, align_rc), got):
             full[live] = part[:, :S]
-    return _make_annotation(names, scores, align_h, align_rc, reference, min_score,
-                            max_submotifs, label_unsigned, projected_from,
-                            mc if keep_compendium else None)
+    return _make_annotation(
+        names,
+        scores,
+        align_h,
+        align_rc,
+        reference,
+        min_score,
+        max_submotifs,
+        label_unsigned,
+        projected_from,
+        mc if keep_compendium else None,
+    )
 
 
 def _label_only_compendium(motifs: np.ndarray, names: Sequence[str]):
@@ -589,8 +623,13 @@ def _label_only_compendium(motifs: np.ndarray, names: Sequence[str]):
 class _mc_compute:
     """Temporarily set MotifCompendium's compute options (GPU, chunking)."""
 
-    def __init__(self, use_gpu: bool, device_id: int | None, length: int,
-                 budget_bytes: float = 1e9) -> None:
+    def __init__(
+        self,
+        use_gpu: bool,
+        device_id: int | None,
+        length: int,
+        budget_bytes: float = 1e9,
+    ) -> None:
         # the similarity kernel builds a (chunk, 2L - 1, 3L - 2) float64 matrix
         # per channel; keep it near `budget_bytes`
         per = (2 * length - 1) * (3 * length - 2) * 8
@@ -658,12 +697,17 @@ def annotate_many(
     """
     check_annotation_args(min_score, max_submotifs)
     greedy = int(max_submotifs) == -1
-    srcs = ([projected_from] * len(bases) if isinstance(projected_from, str)
-            else list(projected_from))
+    srcs = (
+        [projected_from] * len(bases)
+        if isinstance(projected_from, str)
+        else list(projected_from)
+    )
     per = []
     for basis, proj in zip(bases, projections):
         if proj is None:
-            raise ValueError("annotation matches the projected basis: pass a projection")
+            raise ValueError(
+                "annotation matches the projected basis: pass a projection"
+            )
         motifs = basis_motifs(basis, projection=proj)
         per.append((motifs, _live(motifs)))
     # one call for everything with one round, else one per region length
@@ -685,20 +729,27 @@ def annotate_many(
         got = _read_matches(mc.metadata, _n_rounds(mc.metadata), min_score)
         match_cols = [c for c in mc.metadata.columns if c.startswith("match_")]
         for j, (r, k) in enumerate(owners):
-            found[(r, k)] = (tuple(g[j] for g in got),
-                             {c: mc.metadata[c].iloc[j] for c in match_cols})
+            found[(r, k)] = (
+                tuple(g[j] for g in got),
+                {c: mc.metadata[c].iloc[j] for c in match_cols},
+            )
     out = []
     for r, (motifs, live) in enumerate(per):
         M = motifs.shape[0]
         # rounds written by this region's call (all its basis vectors share one)
-        S_all = (len(found[(r, int(live[0]))][0][0]) if live.size
-                 else 1 if greedy else int(max_submotifs))
+        S_all = (
+            len(found[(r, int(live[0]))][0][0])
+            if live.size
+            else 1 if greedy else int(max_submotifs)
+        )
         names, scores, align_h, align_rc = _unmatched(M, S_all)
         for k in live:
             (nm, sc, ah, ar), _ = found[(r, int(k))]
             names[k], scores[k], align_h[k], align_rc[k] = nm, sc, ah, ar
         S = _rounds_used(names) if greedy else S_all
-        names, scores, align_h, align_rc = (a[:, :S] for a in (names, scores, align_h, align_rc))
+        names, scores, align_h, align_rc = (
+            a[:, :S] for a in (names, scores, align_h, align_rc)
+        )
         cols: dict[str, list[Any]] = {}
         for k in live:
             for c, v in found[(r, int(k))][1].items():
@@ -706,12 +757,25 @@ def annotate_many(
                     cols.setdefault(c, []).append(v)
         mc_r = None
         if keep_compendium and live.size:
-            mc_r = build_basis_compendium(np.transpose(motifs[live], (0, 2, 1)),
-                                          names=[f"B{k}" for k in live])
+            mc_r = build_basis_compendium(
+                np.transpose(motifs[live], (0, 2, 1)), names=[f"B{k}" for k in live]
+            )
             for c, vals in cols.items():
                 mc_r.metadata[c] = vals
-        out.append(_make_annotation(names, scores, align_h, align_rc, reference, min_score,
-                                    max_submotifs, label_unsigned, srcs[r], mc_r))
+        out.append(
+            _make_annotation(
+                names,
+                scores,
+                align_h,
+                align_rc,
+                reference,
+                min_score,
+                max_submotifs,
+                label_unsigned,
+                srcs[r],
+                mc_r,
+            )
+        )
     return out
 
 
@@ -725,7 +789,9 @@ def save_basis_compendium(annotation: BasisAnnotation, path: str) -> str | None:
     mc = annotation.compendium
     if mc is None:
         return None
-    mc.metadata["label"] = [annotation.labels[int(str(n)[1:])] for n in mc.metadata["name"]]
+    mc.metadata["label"] = [
+        annotation.labels[int(str(n)[1:])] for n in mc.metadata["name"]
+    ]
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with _mc_quiet(), warnings.catch_warnings():
         # pandas warns that object columns are pickled into the HDF5 store

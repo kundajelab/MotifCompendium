@@ -173,7 +173,9 @@ def _calculate_filters(
         if not (isinstance(trim_length, (int, np.integer)) and trim_length > 0):
             raise ValueError("trim_length must be a positive integer.")
         if trim_length > motifs.shape[1]:
-            raise ValueError("trim_length cannot be greater than the length of the motifs.")
+            raise ValueError(
+                "trim_length cannot be greater than the length of the motifs."
+            )
         motifs = _resize_each(motifs, int(trim_length))  # (N, trim_length, 4)
     # Non-negative, L1-normalized motifs
     prepared = _prepare(motifs)
@@ -387,7 +389,9 @@ def calculate_weighted_position_entropy(x: np.ndarray) -> float | np.ndarray:
           these high entropy motifs for your particular setting, but you may want to
           start with a threshold of > 0.71.
     """
-    return _weighted_position_entropy(_prepare(x))  # As calculate_filters() prepares motifs
+    return _weighted_position_entropy(
+        _prepare(x)
+    )  # As calculate_filters() prepares motifs
 
 
 def _weighted_position_entropy(x: np.ndarray) -> np.ndarray:
@@ -429,17 +433,23 @@ def calculate_position_versus_base_entropy(x: np.ndarray) -> float | np.ndarray:
           these high entropy motifs for your particular setting, but you may want to
           start with a threshold of > 0.45.
     """
-    return _position_versus_base_entropy(_prepare(x))  # As calculate_filters() prepares motifs
+    return _position_versus_base_entropy(
+        _prepare(x)
+    )  # As calculate_filters() prepares motifs
 
 
 def _position_versus_base_entropy(x: np.ndarray) -> np.ndarray:
     """calculate_position_versus_base_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(x, axis=2)
-    ).squeeze(axis=-1)  # (N, )
+    ).squeeze(
+        axis=-1
+    )  # (N, )
     across_base_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(x, axis=1)
-    ).squeeze(axis=-1)  # (N, )
+    ).squeeze(
+        axis=-1
+    )  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
 
 
@@ -486,10 +496,14 @@ def _copair_entropy(x: np.ndarray) -> np.ndarray:
     # across-position entropy * (1 - across-base entropy) for copair
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(copair, axis=2)
-    ).squeeze(axis=-1)  # (N, )
+    ).squeeze(
+        axis=-1
+    )  # (N, )
     across_base_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(copair, axis=1)
-    ).squeeze(axis=-1)  # (N, )
+    ).squeeze(
+        axis=-1
+    )  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
 
 
@@ -593,10 +607,14 @@ def _dinucleotide_entropy(x: np.ndarray) -> np.ndarray:
     # across-position entropy * (1 - across-base entropy) for dinucleotide
     across_position_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(dinucleotide, axis=2)
-    ).squeeze(axis=-1)  # (N, )
+    ).squeeze(
+        axis=-1
+    )  # (N, )
     across_base_entropy = utils_motif.normalized_last_axis_entropy(
         np.sum(dinucleotide, axis=1)
-    ).squeeze(axis=-1)  # (N, )
+    ).squeeze(
+        axis=-1
+    )  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
 
 
@@ -631,7 +649,9 @@ def calculate_dinucleotide_alternating_composition(x: np.ndarray) -> float | np.
           be a little looser with this filter and a little stricter with
           calculate_dinucleotide_score().
     """
-    return _dinucleotide_alternating_composition(_prepare(x))  # As calculate_filters() prepares motifs
+    return _dinucleotide_alternating_composition(
+        _prepare(x)
+    )  # As calculate_filters() prepares motifs
 
 
 def _dinucleotide_alternating_composition(x: np.ndarray) -> np.ndarray:

@@ -39,9 +39,9 @@ class FaidxRecord:
 
     name: str
     length: int
-    offset: int         # byte offset of the first base
-    line_bases: int     # bases per line
-    line_width: int     # bytes per line (includes the newline)
+    offset: int  # byte offset of the first base
+    line_bases: int  # bases per line
+    line_width: int  # bytes per line (includes the newline)
 
 
 class IndexedFasta:
@@ -132,12 +132,17 @@ class IndexedFasta:
         if end == start:
             return ""
         newlines_per_line = rec.line_width - rec.line_bases
-        byte_start = rec.offset + (start // rec.line_bases) * rec.line_width + (
-            start % rec.line_bases
+        byte_start = (
+            rec.offset
+            + (start // rec.line_bases) * rec.line_width
+            + (start % rec.line_bases)
         )
-        byte_end = rec.offset + ((end - 1) // rec.line_bases) * rec.line_width + (
-            (end - 1) % rec.line_bases
-        ) + 1
+        byte_end = (
+            rec.offset
+            + ((end - 1) // rec.line_bases) * rec.line_width
+            + ((end - 1) % rec.line_bases)
+            + 1
+        )
         self._fh.seek(byte_start)
         raw = self._fh.read(byte_end - byte_start)
         seq = raw.replace(b"\n", b"").replace(b"\r", b"").decode("ascii")
@@ -223,7 +228,9 @@ def check_reference_offsets(
                 "ref_is_argmax_top": float((hit & keep).sum() / max(keep.sum(), 1)),
                 "ref_is_argmax": float(np.mean(hit[:, valid])),
                 "mean_projected": float(
-                    np.mean(X[:, safe, np.arange(idx.size)][:, valid].mean(axis=1) / denom)
+                    np.mean(
+                        X[:, safe, np.arange(idx.size)][:, valid].mean(axis=1) / denom
+                    )
                 ),
             }
         )

@@ -56,7 +56,7 @@ def project_to_simplex(V: np.ndarray, out: np.ndarray | None = None) -> np.ndarr
     if m == 1:
         return xp.ones(V.shape, dtype=V.dtype)
 
-    U = -xp.sort(-V, axis=-1)                     # descending sort
+    U = -xp.sort(-V, axis=-1)  # descending sort
     cssv = xp.cumsum(U, axis=-1) - 1.0
     ind = xp.arange(1, m + 1, dtype=V.dtype)
     cond = U - cssv / ind > 0

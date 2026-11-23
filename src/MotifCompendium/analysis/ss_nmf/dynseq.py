@@ -70,15 +70,21 @@ COLOR_BY = ("membership", "base")
 
 # fixed categorical order (validated: adjacent CVD dE 9.1 / normal-vision 19.6)
 MEMBERSHIP_COLORS = (
-    "#2a78d6", "#eb6834", "#1baf7a", "#eda100",
-    "#e87ba4", "#008300", "#4a3aa7", "#e34948",
+    "#2a78d6",
+    "#eb6834",
+    "#1baf7a",
+    "#eda100",
+    "#e87ba4",
+    "#008300",
+    "#4a3aa7",
+    "#e34948",
 )
 OTHER_COLOR = "#8a8983"
 # A/C/G/T on in-band steps of the same ramps (green / blue / yellow / red)
 BASE_COLORS = {"A": "#008300", "C": "#2a78d6", "G": "#eda100", "T": "#e34948"}
 
 _LETTER_CACHE: dict[str, Any] = {}
-_MAX_LETTER_POSITIONS = 400          # beyond this, letters are unreadable -> bars
+_MAX_LETTER_POSITIONS = 400  # beyond this, letters are unreadable -> bars
 #: one size for every per-row annotation (track id, membership, r^2, gain)
 _LABEL_SIZE = 7.5
 #: subtle band behind the raw observed tracks, to separate them from the
@@ -112,7 +118,7 @@ def dynseq_values(X: np.ndarray, seq: str, mode: str = "projected") -> np.ndarra
     idx = sequence_to_indices(seq)
     safe = np.where(idx >= 0, idx, 0)
     proj = X[:, safe, np.arange(L)]
-    proj = np.where(idx[None, :] >= 0, proj, 0.0)     # N/ambiguous -> no letter
+    proj = np.where(idx[None, :] >= 0, proj, 0.0)  # N/ambiguous -> no letter
     if mode == "projected":
         return proj
     if mode == "mean_centered":
@@ -233,9 +239,9 @@ def _glyph_collection(
 class TrackSelection:
     """Which rows to draw, in which order, with which labels."""
 
-    rows: np.ndarray            # indices into the (N, 4, L) input
-    labels: np.ndarray          # membership name per drawn track
-    names: np.ndarray           # row label (experiment id, or "cluster (n=..)")
+    rows: np.ndarray  # indices into the (N, 4, L) input
+    labels: np.ndarray  # membership name per drawn track
+    names: np.ndarray  # row label (experiment id, or "cluster (n=..)")
     n_total: int
     aggregated: bool = False
     counts: np.ndarray | None = None
@@ -269,8 +275,9 @@ def select_tracks(
         rows = np.asarray([int(np.flatnonzero(exps == e)[0]) for e in wanted])
         order = np.argsort([labels[r] for r in rows], kind="stable")
         rows = rows[order]
-        return TrackSelection(rows=rows, labels=labels[rows], names=exps[rows],
-                              n_total=n_total)
+        return TrackSelection(
+            rows=rows, labels=labels[rows], names=exps[rows], n_total=n_total
+        )
 
     uniq, counts = np.unique(labels, return_counts=True)
     big_first = uniq[np.argsort(-counts, kind="stable")]
@@ -284,8 +291,9 @@ def select_tracks(
         if len(chosen) >= max_tracks:
             break
     rows = np.asarray(chosen[:max_tracks], dtype=int)
-    return TrackSelection(rows=rows, labels=labels[rows], names=exps[rows],
-                          n_total=n_total)
+    return TrackSelection(
+        rows=rows, labels=labels[rows], names=exps[rows], n_total=n_total
+    )
 
 
 def aggregate_tracks(
@@ -331,7 +339,9 @@ def _membership_palette(labels: Sequence[str]) -> tuple[dict[str, str], list[str
             seen.append(str(lab))
     mapping = {}
     for i, lab in enumerate(seen):
-        mapping[lab] = MEMBERSHIP_COLORS[i] if i < len(MEMBERSHIP_COLORS) else OTHER_COLOR
+        mapping[lab] = (
+            MEMBERSHIP_COLORS[i] if i < len(MEMBERSHIP_COLORS) else OTHER_COLOR
+        )
     return mapping, seen
 
 
@@ -344,8 +354,6 @@ def _fmt_tick(v: float) -> str:
 
 def _format_locus(chrom: str, start: int, end: int) -> str:
     return f"{chrom}:{start:,}-{end:,}"
-
-
 
 
 def plot_dynseq_tracks(
@@ -424,9 +432,7 @@ def plot_dynseq_tracks(
     if reconstruction is not None:
         reconstruction = np.asarray(reconstruction, dtype=np.float64)
         if reconstruction.shape != X.shape:
-            raise ValueError(
-                f"reconstruction {reconstruction.shape} != X {X.shape}"
-            )
+            raise ValueError(f"reconstruction {reconstruction.shape} != X {X.shape}")
         recon_values = dynseq_values(reconstruction, seq, value_mode)
     basis_values = None
     if basis is not None:
@@ -450,7 +456,9 @@ def plot_dynseq_tracks(
     sub_seq = seq[i0:i1]
     span = i1 - i0
 
-    use_letters = glyph == "letters" or (glyph == "auto" and span <= _MAX_LETTER_POSITIONS)
+    use_letters = glyph == "letters" or (
+        glyph == "auto" and span <= _MAX_LETTER_POSITIONS
+    )
     if glyph not in ("auto", "letters", "bars"):
         raise ValueError("glyph must be 'auto', 'letters' or 'bars'")
 
@@ -467,9 +475,7 @@ def plot_dynseq_tracks(
         if recon_values is not None:
             pair_lim = max(pair_lim, float(np.abs(recon_values[k]).max()))
         pair_lim = pair_lim or 1.0
-        pair_color = (
-            palette[str(memberships[k])] if color_by == "membership" else None
-        )
+        pair_color = palette[str(memberships[k])] if color_by == "membership" else None
         track_r2 = None if r2 is None else float(r2[k])
         rows.append(
             {
@@ -507,9 +513,11 @@ def plot_dynseq_tracks(
                 {
                     "values": bv,
                     "name": f"B{k}" if basis_names is None else str(basis_names[k]),
-                    "membership": None
-                    if basis_weights is None
-                    else f"mean w {float(basis_weights[k]):.2f}",
+                    "membership": (
+                        None
+                        if basis_weights is None
+                        else f"mean w {float(basis_weights[k]):.2f}"
+                    ),
                     "r2": None,
                     "pair_lim": float(np.abs(bv).max()) or 1.0,
                     "color": INK if color_by == "membership" else None,
@@ -532,11 +540,14 @@ def plot_dynseq_tracks(
     max_mem = max(
         len(line) for m in memberships for line in wrap_membership_name(m).split("\n")
     )
-    left = min(0.32, max(0.09, (1.05 + 0.062 * max_name) / width))   # + y tick labels
+    left = min(0.32, max(0.09, (1.05 + 0.062 * max_name) / width))  # + y tick labels
     right = 1.0 - min(0.30, max(0.06, (0.55 + 0.058 * max_mem) / width))
     with _style():
         fig, axes = plt.subplots(
-            n_rows, 1, figsize=(width, fig_h), sharex=True,
+            n_rows,
+            1,
+            figsize=(width, fig_h),
+            sharex=True,
             gridspec_kw={"hspace": 0.26},
         )
         axes = np.atleast_1d(axes)
@@ -549,7 +560,10 @@ def plot_dynseq_tracks(
 
             if use_letters:
                 col = _glyph_collection(
-                    sub_seq, v, x0=i0, flip_negative=flip_negative,
+                    sub_seq,
+                    v,
+                    x0=i0,
+                    flip_negative=flip_negative,
                     colors=color if color_by == "membership" else per_pos_colors,
                 )
                 if col is not None:
@@ -557,8 +571,13 @@ def plot_dynseq_tracks(
                     ax.add_collection(col)
             else:
                 xs = np.arange(i0, i1)
-                ax.bar(xs, v, width=1.0, linewidth=0,
-                       color=color if color_by == "membership" else per_pos_colors)
+                ax.bar(
+                    xs,
+                    v,
+                    width=1.0,
+                    linewidth=0,
+                    color=color if color_by == "membership" else per_pos_colors,
+                )
 
             if not spec["is_recon"] and not spec["is_basis"]:
                 ax.set_facecolor(_RAW_BG)
@@ -567,8 +586,11 @@ def plot_dynseq_tracks(
             ax.set_ylim(-track_lim * 1.08, track_lim * 1.08)
             # y axis: three ticks (-max, 0, +max) on a visible left spine
             ax.set_yticks([-track_lim, 0.0, track_lim])
-            ax.set_yticklabels([_fmt_tick(-track_lim), "0", _fmt_tick(track_lim)],
-                               fontsize=5.5, color=INK_MUTED)
+            ax.set_yticklabels(
+                [_fmt_tick(-track_lim), "0", _fmt_tick(track_lim)],
+                fontsize=5.5,
+                color=INK_MUTED,
+            )
             ax.tick_params(axis="y", length=2, width=0.6, color=GRID, pad=1.5)
             ax.spines["left"].set_visible(True)
             ax.spines["left"].set_color(GRID)
@@ -578,28 +600,55 @@ def plot_dynseq_tracks(
             ax.tick_params(axis="x", length=0)
 
             label_color = INK_MUTED if spec["is_recon"] else INK
-            ax.set_ylabel(spec["name"], rotation=0, ha="right", va="center",
-                          fontsize=_LABEL_SIZE, color=label_color, labelpad=6)
+            ax.set_ylabel(
+                spec["name"],
+                rotation=0,
+                ha="right",
+                va="center",
+                fontsize=_LABEL_SIZE,
+                color=label_color,
+                labelpad=6,
+            )
             if spec["membership"] is not None:
                 text = (
-                    spec["membership"] if spec["is_basis"]
+                    spec["membership"]
+                    if spec["is_basis"]
                     else wrap_membership_name(spec["membership"])
                 )
                 two_lines = "\n" in text
-                ax.text(1.006,
-                        (0.74 if two_lines else 0.66) if spec["r2"] is not None else 0.5,
-                        text, transform=ax.transAxes, linespacing=1.15,
-                        ha="left", va="center", fontsize=_LABEL_SIZE, color=INK_2)
+                ax.text(
+                    1.006,
+                    (0.74 if two_lines else 0.66) if spec["r2"] is not None else 0.5,
+                    text,
+                    transform=ax.transAxes,
+                    linespacing=1.15,
+                    ha="left",
+                    va="center",
+                    fontsize=_LABEL_SIZE,
+                    color=INK_2,
+                )
             if spec["r2"] is not None:
                 # on the reconstruction row when there is one, since r^2 is a
                 # property of the reconstruction
-                ax.text(1.006,
-                        (0.12 if "\n" in str(spec["membership"] or "")
-                         or " = " in str(spec["membership"] or "") else 0.26)
-                        if spec["membership"] is not None else 0.5,
-                        f"({spec['r2']:.2f})", transform=ax.transAxes,
-                        ha="left", va="center", fontsize=_LABEL_SIZE,
-                        color=INK_MUTED)
+                ax.text(
+                    1.006,
+                    (
+                        (
+                            0.12
+                            if "\n" in str(spec["membership"] or "")
+                            or " = " in str(spec["membership"] or "")
+                            else 0.26
+                        )
+                        if spec["membership"] is not None
+                        else 0.5
+                    ),
+                    f"({spec['r2']:.2f})",
+                    transform=ax.transAxes,
+                    ha="left",
+                    va="center",
+                    fontsize=_LABEL_SIZE,
+                    color=INK_MUTED,
+                )
 
         # x axis in genomic coordinates on the bottom track only
         bottom = axes[-1]
@@ -615,15 +664,22 @@ def plot_dynseq_tracks(
         scale_txt = (
             f"shared y-scale ±{lim:.3g}"
             if shared_scale
-            else ("pair-shared y-scale" if recon_values is not None
-                  else "per-track y-scale")
+            else (
+                "pair-shared y-scale"
+                if recon_values is not None
+                else "per-track y-scale"
+            )
         )
-        fig.suptitle(title or "DynSeq tracks", x=0.008, ha="left", fontsize=11,
-                     fontweight="bold", color=INK)
-        parts = [
-            p for p in (subtitle, f"height = {value_mode} SHAP", scale_txt) if p
-        ]
-        budget = max(60, int(width * 13))        # chars that fit at fontsize 8
+        fig.suptitle(
+            title or "DynSeq tracks",
+            x=0.008,
+            ha="left",
+            fontsize=11,
+            fontweight="bold",
+            color=INK,
+        )
+        parts = [p for p in (subtitle, f"height = {value_mode} SHAP", scale_txt) if p]
+        budget = max(60, int(width * 13))  # chars that fit at fontsize 8
         lines, cur = [], ""
         for part in " · ".join(parts).split(" · "):
             candidate = part if not cur else f"{cur}   ·   {part}"
@@ -635,33 +691,70 @@ def plot_dynseq_tracks(
         if cur:
             lines.append(cur)
         for j, line in enumerate(lines):
-            fig.text(0.008, 1.0 - (0.42 + 0.16 * j) / fig_h, line, ha="left",
-                     va="top", fontsize=8, color=INK_2)
+            fig.text(
+                0.008,
+                1.0 - (0.42 + 0.16 * j) / fig_h,
+                line,
+                ha="left",
+                va="top",
+                fontsize=8,
+                color=INK_2,
+            )
 
         if color_by == "membership" and len(order) >= 2:
             handles = [
-                Line2D([0], [0], marker="s", linestyle="none", markersize=7,
-                       markerfacecolor=palette[lab], markeredgecolor="none",
-                       label=(legend_labels or {}).get(lab, lab))
+                Line2D(
+                    [0],
+                    [0],
+                    marker="s",
+                    linestyle="none",
+                    markersize=7,
+                    markerfacecolor=palette[lab],
+                    markeredgecolor="none",
+                    label=(legend_labels or {}).get(lab, lab),
+                )
                 for lab in order
             ]
             longest = max(len(h.get_label()) for h in handles)
             # columns that fit in roughly half the figure width at 7.5 pt
             fit = max(1, int(width * 0.5 / (0.065 * longest + 0.35)))
-            fig.legend(handles=handles, loc="upper right",
-                       bbox_to_anchor=(0.995, 0.999), ncols=min(len(order), 5, fit),
-                       fontsize=7.5)
+            fig.legend(
+                handles=handles,
+                loc="upper right",
+                bbox_to_anchor=(0.995, 0.999),
+                ncols=min(len(order), 5, fit),
+                fontsize=7.5,
+            )
 
         top = 1.0 - 1.35 / fig_h
         fig.subplots_adjust(
-            left=left, right=right, top=top, bottom=0.62 / fig_h, hspace=0.26,
+            left=left,
+            right=right,
+            top=top,
+            bottom=0.62 / fig_h,
+            hspace=0.26,
         )
         # header for the right-hand column
-        fig.text(right + 0.006, top + 0.30 / fig_h, "membership", ha="left",
-                 va="bottom", fontsize=7.5, fontweight="bold", color=INK)
+        fig.text(
+            right + 0.006,
+            top + 0.30 / fig_h,
+            "membership",
+            ha="left",
+            va="bottom",
+            fontsize=7.5,
+            fontweight="bold",
+            color=INK,
+        )
         if r2 is not None:
-            fig.text(right + 0.006, top + 0.10 / fig_h, "(Pearson r²)", ha="left",
-                     va="bottom", fontsize=_LABEL_SIZE, color=INK_MUTED)
+            fig.text(
+                right + 0.006,
+                top + 0.10 / fig_h,
+                "(Pearson r²)",
+                ha="left",
+                va="bottom",
+                fontsize=_LABEL_SIZE,
+                color=INK_MUTED,
+            )
 
         # separator + caption above the basis block
         if basis_values is not None and n_track_rows < len(rows):
@@ -669,8 +762,13 @@ def plot_dynseq_tracks(
             y_below = axes[n_track_rows].get_position().y1
             y_mid = 0.5 * (y_above + y_below)
             fig.add_artist(
-                Line2D([left, right], [y_mid, y_mid], color=GRID, lw=0.9,
-                       transform=fig.transFigure)
+                Line2D(
+                    [left, right],
+                    [y_mid, y_mid],
+                    color=GRID,
+                    lw=0.9,
+                    transform=fig.transFigure,
+                )
             )
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -764,7 +862,9 @@ def dynseq_from_model(
         # the run's own primary membership; older bundles have no "subsets"
         # and called "uniform" "reconstruction"
         membership_space = str(bundle.attrs.get("config/membership_space", "uniform"))
-        membership_space = {"reconstruction": "uniform"}.get(membership_space, membership_space)
+        membership_space = {"reconstruction": "uniform"}.get(
+            membership_space, membership_space
+        )
         if membership_space not in bundle.memberships:
             membership_space = "uniform"
     mem = bundle.membership(membership_space)
@@ -775,9 +875,14 @@ def dynseq_from_model(
     annotated = bundle.basis_labels is not None
     legend_labels = short_names = None
     if annotated:
-        full = display_map(mem["reference_names"], mem["references"], bundle.basis_labels)
+        full = display_map(
+            mem["reference_names"], mem["references"], bundle.basis_labels
+        )
         short = display_map(
-            mem["reference_names"], mem["references"], bundle.basis_labels, style="short"
+            mem["reference_names"],
+            mem["references"],
+            bundle.basis_labels,
+            style="short",
         )
         label_names = np.asarray([full[str(x)] for x in label_names], dtype=object)
         legend_labels = {full[c]: short[c] for c in full}
@@ -807,7 +912,7 @@ def dynseq_from_model(
     # projection onto the observed track (see `projection_scale`) rather than
     # by the stored row norm.
     length = data.length
-    recon_scaled = (bundle.weights @ bundle.basis.reshape(bundle.n_components, -1))
+    recon_scaled = bundle.weights @ bundle.basis.reshape(bundle.n_components, -1)
     recon_scaled = recon_scaled.reshape(bundle.n_examples, -1, length)
     if recon_scaled.shape[1] != data.n_channels:
         recon_scaled = shap_8_to_4_signed(recon_scaled)
@@ -833,9 +938,7 @@ def dynseq_from_model(
         recon_tracks = recon_scaled[sel.rows]
     units = "row-normalised" if scaled else "raw input SHAP"
     if min_score > 0:
-        units += (
-            f" (|x| < {min_score:g} masked)" if mask_tracks else " (unmasked)"
-        )
+        units += f" (|x| < {min_score:g} masked)" if mask_tracks else " (unmasked)"
 
     recon_gain = projection_scale(tracks, recon_tracks)
     recon_tracks = recon_tracks * recon_gain[:, None, None]
@@ -848,9 +951,10 @@ def dynseq_from_model(
         from .io import split_address
 
         file_path, group = split_address(model_path)
-        if group:          # a bundle inside a combined results.h5
-            stem = os.path.join(os.path.dirname(os.path.abspath(file_path)),
-                                bundle.head, bundle.ccre_id)
+        if group:  # a bundle inside a combined results.h5
+            stem = os.path.join(
+                os.path.dirname(os.path.abspath(file_path)), bundle.head, bundle.ccre_id
+            )
         else:
             stem = os.path.splitext(os.path.splitext(os.path.abspath(model_path))[0])[0]
         out_path = f"{stem}{'.dynseq_mean' if aggregate else '.dynseq'}.png"
@@ -892,10 +996,14 @@ def dynseq_from_model(
         r2=track_r2,
         recon_gain=recon_gain if reconstruct else None,
         basis=(
-            bundle.basis
-            if (not show_basis or bundle.basis.shape[1] == data.n_channels)
-            else shap_8_to_4_signed(bundle.basis)
-        ) if show_basis else None,
+            (
+                bundle.basis
+                if (not show_basis or bundle.basis.shape[1] == data.n_channels)
+                else shap_8_to_4_signed(bundle.basis)
+            )
+            if show_basis
+            else None
+        ),
         basis_weights=bundle.weights.mean(axis=0) if show_basis else None,
         basis_names=_basis_names(bundle.n_components, bundle.basis_labels),
         legend_labels=legend_labels,

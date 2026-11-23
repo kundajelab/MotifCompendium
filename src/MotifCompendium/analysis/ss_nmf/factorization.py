@@ -106,20 +106,20 @@ def _furthest_sum(X: np.ndarray, M: int, rng: np.random.Generator) -> np.ndarray
         return np.sqrt(np.maximum(d2, 0.0))
 
     start = int(rng.integers(N))
-    chosen = [int(np.argmax(dists(start)))]          # furthest point from a random seed
+    chosen = [int(np.argmax(dists(start)))]  # furthest point from a random seed
     acc = dists(chosen[0])
     while len(chosen) < M:
         acc_masked = acc.copy()
         acc_masked[chosen] = -np.inf
         nxt = int(np.argmax(acc_masked))
-        if not np.isfinite(acc_masked[nxt]):         # fewer distinct rows than M
+        if not np.isfinite(acc_masked[nxt]):  # fewer distinct rows than M
             remaining = [i for i in range(N) if i not in chosen]
             if not remaining:
                 break
             nxt = int(rng.choice(remaining))
         chosen.append(nxt)
         acc = acc + dists(nxt)
-    while len(chosen) < M:                           # N < M: repeat rows
+    while len(chosen) < M:  # N < M: repeat rows
         chosen.append(int(rng.integers(N)))
     return np.asarray(chosen[:M], dtype=int)
 
@@ -215,8 +215,13 @@ def solve_weights(
         sq_norm_X = _sq_norm(X) if X is not None else 0.0
     A0 = None if A_init is None else np.ascontiguousarray(A_init, dtype=np.float64)
     A, f, n_iter, conv = a_step(
-        np.asarray(R, dtype=np.float64), np.asarray(G, dtype=np.float64),
-        np.float64(sq_norm_X), A0, max_iter=max_iter, tol=tol, monotone=monotone,
+        np.asarray(R, dtype=np.float64),
+        np.asarray(G, dtype=np.float64),
+        np.float64(sq_norm_X),
+        A0,
+        max_iter=max_iter,
+        tol=tol,
+        monotone=monotone,
     )
     return A, {"objective": float(f), "n_iter": int(n_iter), "converged": bool(conv)}
 
@@ -238,7 +243,9 @@ def solve_basis(
     AtA = A.T @ A
     AtX = A.T @ X
     if ridge > 0:
-        AtA = AtA + ridge * float(np.trace(AtA)) / max(AtA.shape[0], 1) * np.eye(AtA.shape[0])
+        AtA = AtA + ridge * float(np.trace(AtA)) / max(AtA.shape[0], 1) * np.eye(
+            AtA.shape[0]
+        )
     B, *_ = np.linalg.lstsq(AtA, AtX, rcond=None)
     return (B, AtX) if return_atx else B
 
@@ -269,8 +276,13 @@ def solve_basis_nonneg(
     from .batched import b_step_nonneg
 
     B0 = None if B_init is None else np.asarray(B_init, dtype=np.float64)
-    return b_step_nonneg(np.asarray(A, dtype=np.float64), np.asarray(X, dtype=np.float64),
-                         B0, max_iter=max_iter, tol=tol)
+    return b_step_nonneg(
+        np.asarray(A, dtype=np.float64),
+        np.asarray(X, dtype=np.float64),
+        B0,
+        max_iter=max_iter,
+        tol=tol,
+    )
 
 
 def _error_from_atx(sq_norm_X: float, B: np.ndarray, AtX: np.ndarray) -> float:
@@ -291,10 +303,10 @@ def _error_from_atx(sq_norm_X: float, B: np.ndarray, AtX: np.ndarray) -> float:
 class FactorizationResult:
     """Fitted factorization for one value of ``M``."""
 
-    weights: np.ndarray                 # (N, M) rows on the simplex
-    components: np.ndarray              # (M, D) learned basis vectors
-    error: float                        # ||X - A B||_F^2
-    sq_norm_X: float                    # ||X||_F^2
+    weights: np.ndarray  # (N, M) rows on the simplex
+    components: np.ndarray  # (M, D) learned basis vectors
+    error: float  # ||X - A B||_F^2
+    sq_norm_X: float  # ||X||_F^2
     n_iter: int
     converged: bool
     init: str
@@ -391,8 +403,9 @@ class SimplexFactorization:
         self.verbose = bool(verbose)
 
     # -- public API -------------------------------------------------------- #
-    def fit(self, X: np.ndarray, B_init: np.ndarray | None = None,
-            backend: Any = None) -> "SimplexFactorization":
+    def fit(
+        self, X: np.ndarray, B_init: np.ndarray | None = None, backend: Any = None
+    ) -> "SimplexFactorization":
         """Fit, keeping the best of ``n_restarts`` restarts.
 
         Runs the batched solver (:func:`MotifCompendium.analysis.ss_nmf.batched.fit_problems`) on this one
@@ -422,8 +435,10 @@ class SimplexFactorization:
         )
         if self.verbose:
             for restart, err in enumerate(best._restart_errors):  # type: ignore[attr-defined]
-                print(f"    restart {restart}: error={err:.6g} "
-                      f"r2={1 - err / max(best.sq_norm_X, 1e-300):.4f}")
+                print(
+                    f"    restart {restart}: error={err:.6g} "
+                    f"r2={1 - err / max(best.sq_norm_X, 1e-300):.4f}"
+                )
         self.result_ = best
         self.components_ = best.components
         self.weights_ = best.weights
@@ -433,7 +448,9 @@ class SimplexFactorization:
         self.history_ = best.history
         return self
 
-    def fit_transform(self, X: np.ndarray, B_init: np.ndarray | None = None) -> np.ndarray:
+    def fit_transform(
+        self, X: np.ndarray, B_init: np.ndarray | None = None
+    ) -> np.ndarray:
         return self.fit(X, B_init=B_init).weights_
 
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -459,7 +476,13 @@ class SimplexFactorization:
         from .batched import _respawn
 
         A2, B2, changed = _respawn(
-            X[None, None], A[None, None], B[None, None], None,
-            np.asarray([[X.shape[0]]]), np.asarray([[True]]), np, min_mass=min_mass,
+            X[None, None],
+            A[None, None],
+            B[None, None],
+            None,
+            np.asarray([[X.shape[0]]]),
+            np.asarray([[True]]),
+            np,
+            min_mass=min_mass,
         )
         return A2[0, 0], B2[0, 0], bool(changed[0, 0])
