@@ -284,26 +284,33 @@ def demote_tri_to_di(mc, rows):
         mc.set_images(image_name=logo_col, images=images)
 
 
-def rename_singles_named_as_composites(mc_single):
+def rename_relabeled_singles(mc_single):
     """
-    C6 singles whose readable label is a composite's ("::") though they are not composites: the combine's Bellman step
-    turned them into singles after the combine had named them (pipeline_encode.py, assign_mbf_composites(): label, core
-    and flank labels rewritten; label_readable and prename kept). Each takes its label as its readable label and the
-    prename of the combine's naming rule ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself), so its C6
-    name follows its final label. In place (mc_single's metadata); returns how many.
+    C6 singles relabeled by the combine's Bellman step after the combine had named them (pipeline_encode.py,
+    assign_mbf_composites(): a low-confidence motif takes the decomposition's label, its readable label too; a demoted
+    high or medium confidence composite its own core label, its readable label kept, a composite's "::"): those whose
+    readable label is a composite's ("::"), or whose prename does not follow their readable label by the combine's
+    naming rule ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself). Each takes its label as its readable
+    label and that rule's prename, so its C6 name follows its final label. In place (mc_single's metadata); returns how
+    many.
     """
     metadata = mc_single.metadata
-    stale = ~_is_true(metadata[MetadataCols.composite_col]) & metadata[LabelCols.label_readable_col].astype(str).str.contains("::", regex=False).to_numpy()
+    sign_all = np.where(metadata[MetadataCols.posneg_col].to_numpy() == "pos", "pos", "neg")
+    confidence_all = metadata[LabelCols.label_conf_col].to_numpy()
+    conf_all = np.select([confidence_all == LabelCols.label_confs[i] for i in range(3)], LabelCols.label_confs_simple[:-1],
+                         default=LabelCols.label_confs_simple[2])
+    rule = lambda labels, signs, confs: np.array(
+        [l if l in FilterArgs.filter_flag_types else f"{l}_{s}_{c}" for l, s, c in zip(labels, signs, confs)], dtype=object)
+    readable_all = metadata[LabelCols.label_readable_col].astype(str).to_numpy()
+    has_label = metadata[LabelCols.label_col].notna().to_numpy() & (metadata[LabelCols.label_col].astype(str) != "").to_numpy()
+    stale = ~_is_true(metadata[MetadataCols.composite_col]) & has_label & (
+        (np.char.find(readable_all.astype(str), "::") >= 0)
+        | (metadata[MetadataCols.prename_col].astype(str).to_numpy() != rule(readable_all, sign_all, conf_all)))
     if not stale.any():
         return 0
     rows = np.flatnonzero(stale)  # positions
     label = metadata[LabelCols.label_col].astype(str).to_numpy()[rows]
-    sign = np.where(metadata[MetadataCols.posneg_col].to_numpy()[rows] == "pos", "pos", "neg")
-    confidence = metadata[LabelCols.label_conf_col].to_numpy()[rows]
-    conf = np.select([confidence == LabelCols.label_confs[i] for i in range(3)], LabelCols.label_confs_simple[:-1],
-                     default=LabelCols.label_confs_simple[2])
-    prename = np.array([l if l in FilterArgs.filter_flag_types else f"{l}_{s}_{c}" for l, s, c in zip(label, sign, conf)],
-                       dtype=object)
+    prename = rule(label, sign_all[rows], conf_all[rows])
     for col, values in ((LabelCols.label_readable_col, label), (MetadataCols.prename_col, prename)):
         metadata[col] = metadata[col].astype(object)
         metadata.iloc[rows, metadata.columns.get_loc(col)] = values
@@ -561,12 +568,12 @@ def encodecluster_level(args, cpaths, mc_allmodelcluster, mc_allmodelcluster_fil
     mc_allmodelcluster_single = mc_allmodelcluster[~mc_allmodelcluster[MetadataCols.unique_id_col].astype(str).isin(mc_encode_composite_ids) & ~mc_allmodelcluster_error]
     logging.info(f"C6 singles: {len(mc_allmodelcluster_single)} of {len(mc_allmodelcluster)} filtered allmodelclusters "
                  f"({len(mc_encode_composite_ids)} composites, {int(mc_allmodelcluster_error.sum())} dropped as errors)")
-    # Singles named as composites: the combine names its allmodelclusters (prename, from label_readable) before its
-    # Bellman step, which can turn a low-confidence composite into a single (pipeline_encode.py, assign_mbf_composites():
-    # label, core and flank labels rewritten, label_readable and prename kept). Such a single is named by its final label
-    renamed = rename_singles_named_as_composites(mc_allmodelcluster_single)
+    # Singles relabeled after the combine named them: the combine names its allmodelclusters (prename, from
+    # label_readable) before its Bellman step, which relabels its low-confidence motifs and demotes unsupported
+    # composites (pipeline_encode.py, assign_mbf_composites()). Such a single is named by its final label
+    renamed = rename_relabeled_singles(mc_allmodelcluster_single)
     if renamed:
-        logging.info(f"C6 singles named as composites by the combine, renamed by their label: {renamed}")
+        logging.info(f"C6 singles relabeled by the combine's Bellman step, renamed by their label: {renamed}")
 
     # Re-Combine: Full ENCODE MotifCompendium
     mc_encode_columns = list(dict.fromkeys(mc_allmodelcluster_single.columns() + mc_encode_composite.columns()))  # in order: reproducible

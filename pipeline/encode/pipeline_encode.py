@@ -1017,12 +1017,13 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
     """
     Modified Bellman-Ford: decompose each motif into reference monomers, with up to
     CompositeArgs.bellman_match_count_max (3) subunits (bellman_* columns and the aligned-reference logo). A motif that
-    is not high or medium confidence becomes a composite (with its core and flank labels from the matched reference
-    clusters, and with a third subunit its subflank label: a tri-composite) when the decomposition finds more than one
-    subunit at a similarity of at least min_single_score, and stops being one otherwise (its label: the first matched
-    reference cluster's). A high or medium confidence composite stops being one too when the decomposition does not
-    find that, but keeps its own core label (demote_to_own_core()); a high or medium confidence single never becomes a
-    composite. The decompositions run in processes worker processes (_run_mbf_composites(); 3 subunits take seconds
+    is not high or medium confidence always takes the decomposition's call (user, 2026-11-19): a composite when it finds
+    more than one subunit at a similarity of at least min_single_score, its core and flank labels (and with a third
+    subunit its subflank label: a tri-composite) the matched reference clusters'; else a single of the first matched
+    reference cluster's label (one subunit). Its readable label follows (C6 renames the singles it relabels:
+    pipeline_encode_composite.rename_relabeled_singles()). A high or medium confidence composite stops being one when
+    the decomposition does not find that, but keeps its own core label (demote_to_own_core()); a high or medium
+    confidence single never becomes a composite. The decompositions run in processes worker processes (_run_mbf_composites(); 3 subunits take seconds
     per motif), then are recorded in order.
     """
     # Motifs and their metadata rows are matched by position below
@@ -1098,20 +1099,19 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
             mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_label_col] = ref_cluster_labels_combined
 
             # Update metadata: Composite
-            if label_conf_i not in LabelCols.label_confs[0:2]:  # Don't update high, medium
-                # Prior composites + flip only. `not`, never `~`: composite_i comes from iterrows() as a Python bool,
-                # for which ~True == -2 and ~False == -1 are both truthy (every Bellman composite was relabeled)
-                if (bellman_composite and not composite_i) or (not bellman_composite and composite_i):
-                    mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.composite_col] = bellman_composite
-                    mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.num_subunit_col] = ref_num
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_col] = ref_cluster_labels[0] if ref_num > 0 else None  # If using mc_ref
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] = ref_cluster_labels[0] if ref_num > 0 else None
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] = ref_cluster_labels[1] if bellman_composite else None
-                    # A third subunit: a tri-composite's subflank
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_subflank_col] = ref_cluster_labels[2] if bellman_composite and ref_num > 2 else None
-                    mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_col] = "::".join(
-                        [mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]] + ref_cluster_labels[1:3]
-                    ) if bellman_composite else mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col]
+            if label_conf_i not in LabelCols.label_confs[0:2]:  # Low confidence (not high, medium): the decomposition decides
+                # Composite or single, and its labels, whatever the motif was (user, 2026-11-19; before, only a flip of
+                # the composite flag relabeled a motif)
+                label_i = "::".join(ref_cluster_labels[:3]) if bellman_composite else ref_cluster_labels[0]
+                mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.composite_col] = bellman_composite
+                mc_allmodelcluster.metadata.loc[org_idx, MetadataCols.num_subunit_col] = ref_num if bellman_composite else 1
+                mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_col] = ref_cluster_labels[0]  # If using mc_ref
+                mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_core_readable_col] = ref_cluster_labels[0]
+                mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_flank_col] = ref_cluster_labels[1] if bellman_composite else None
+                # A third subunit: a tri-composite's subflank
+                mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_subflank_col] = ref_cluster_labels[2] if bellman_composite and ref_num > 2 else None
+                mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_col] = label_i
+                mc_allmodelcluster.metadata.loc[org_idx, LabelCols.label_readable_col] = label_i
             elif composite_i and not bellman_composite:
                 # High, medium: a composite the decomposition does not support becomes a single of its own core label
                 # (its flank dropped; the label and direct label "core::flank" -> core). A single stays one
@@ -4670,7 +4670,7 @@ def run_encode_combine(args):
             CompositeArgs.bellman_align_col, CompositeArgs.bellman_name_col, CompositeArgs.bellman_label_col,
             MetadataCols.composite_col, MetadataCols.num_subunit_col,
             LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col, LabelCols.label_subflank_col,
-            LabelCols.label_col,
+            LabelCols.label_col, LabelCols.label_readable_col,  # A low-confidence motif's readable label follows the decomposition
         ] + ([LabelCols.direct_label_col] if LabelCols.direct_label_col in mc_allmodelcluster_filtered.columns() else []),  # demote_to_own_core()
         image_names=[CompositeArgs.bellman_logo_col],
     )
