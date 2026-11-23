@@ -45,6 +45,7 @@ import h5py
 
 import MotifCompendium
 import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.clustering as clustering
 import MotifCompendium.analysis.export as export
 import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
@@ -500,6 +501,55 @@ def assign_direct_composite(
                 match_motifs[i], f"{save_col_prefix}_logo{i}",
                 logo_plotting_kws={"ic_scale": False, "trim": logo_trimming},
             )
+
+def cluster_recursive(mc: MotifCompendium, save_name: str, cluster_within: str | None = None, *,
+        initial: str = "main", log=None) -> None:
+    """
+    Cluster as the atlases do, with ClusterArgs: clustering.recursive(), an initial clustering of the motifs, then
+    clustering of the cluster averages until the clustering stops changing.
+
+    initial="main": cluster_algorithm_main (CPM Leiden) on the motifs, then up to cluster_max_iter_main passes of it on
+    the cluster averages. initial="force" (combining stages): cluster_algorithm_force on the motifs. Then up to
+    cluster_max_iter_force passes of cluster_algorithm_force (DCC) on the cluster averages. Every clustering is
+    followed by a cluster_algorithm_kmeans (K-centroids) reassignment of the motifs; the passes stop when an
+    iteration leaves the clustering unchanged. With cluster_within, all of it is done within each of its clusters.
+
+    Args:
+        mc (MotifCompendium): The MotifCompendium object to cluster (in place).
+        save_name (str): The column name of the clustering.
+        cluster_within (str): The column name of the clusters to cluster within, or None.
+        initial (str): "main" or "force": the algorithm of the initial clustering.
+        log (Callable): Called with a progress message after each pass (e.g. logging.info), or None.
+
+    Returns:
+        None
+    """
+    if initial not in ("main", "force"):
+        raise ValueError(f'initial must be "main" or "force", not {initial!r}.')
+    common = dict(
+        cluster_within=cluster_within,
+        weight_col=ClusterArgs.average_weight_col,
+        reassign_algorithm=ClusterArgs.cluster_algorithm_kmeans,
+        reassign_kwargs={
+            "assignment_threshold": ClusterArgs.cluster_sim_assignment_threshold_kmeans,
+            "n_iterations": ClusterArgs.n_iterations,
+        },
+        log=log,
+    )
+    # Initial: Leiden CPM, then recursively
+    if initial == "main":
+        clustering.recursive(
+            mc, ClusterArgs.cluster_algorithm_main, ClusterArgs.cluster_sim_threshold, save_name,
+            initialize=True, max_iterations=ClusterArgs.cluster_max_iter_main,
+            n_iterations=ClusterArgs.n_iterations, seeds=ClusterArgs.seeds, **common,
+        )
+    # Force-cluster: DCC
+    clustering.recursive(
+        mc, ClusterArgs.cluster_algorithm_force, ClusterArgs.cluster_sim_threshold_force, save_name,
+        initialize=(initial == "force"), max_iterations=ClusterArgs.cluster_max_iter_force,
+        density=ClusterArgs.cluster_force_density, seed=ClusterArgs.seeds[0], **common,
+    )
+
 
 def aggregate_weighted_avg(mc: MotifCompendium, mc_cluster: MotifCompendium, 
         cluster_col: str, agg_col: str, new_col: str, weight_col: str, ) -> None:
@@ -2449,233 +2499,24 @@ def run_tf_sequential(args):
     membership_nondirect = mc_nondirect[MetadataCols.name_col]
     logging.info(f"Non-direct: {len(mc_nondirect)} motifs, {len(set(membership_nondirect))} clusters")
 
-    ## Cluster MotifCompendium: Main
+    ## Cluster MotifCompendium: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
     # Direct
     for direct_type_key in direct_type_keys:
-        mc_direct_i = mc_direct_is[direct_type_key]
-        # Cluster: Leiden CPM
-        mc_direct_i.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within=ClusterArgs.direct_cluster_within,
-            save_name=cluster_direct_cluster_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
+        cluster_recursive(
+            mc_direct_is[direct_type_key], cluster_direct_cluster_col, ClusterArgs.direct_cluster_within,
+            log=lambda message: logging.info(f"Direct {direct_type_key}: {message}"),
         )
-        # Reassign: K-means
-        mc_direct_i.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.direct_cluster_within,
-            save_name=cluster_direct_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=cluster_direct_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Membership
-        membership_i = mc_direct_i[cluster_direct_cluster_col]
-        if args.verbose:
-            logging.info(f"Unique clusters ({direct_type_key}): {len(set(membership_i))}")
-        
-        # Reassign
-        mc_direct_is[direct_type_key] = mc_direct_i
-        membership_direct_is[direct_type_key] = membership_i
-
     # Non-direct
-    # Cluster: Leiden CPM
-    mc_nondirect.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        cluster_within=ClusterArgs.nondirect_cluster_within,
-        save_name=cluster_nondirect_cluster_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
+    cluster_recursive(
+        mc_nondirect, cluster_nondirect_cluster_col, ClusterArgs.nondirect_cluster_within,
+        log=(lambda message: logging.info(f"Non-direct: {message}")) if args.verbose else None,
     )
-    # Reassign: K-means
-    mc_nondirect.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        cluster_within=ClusterArgs.nondirect_cluster_within,
-        save_name=cluster_nondirect_cluster_col,
-        largest_clusters_first=True,
-        init_clustering_col=cluster_nondirect_cluster_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_nondirect = mc_nondirect[cluster_nondirect_cluster_col]
-    logging.info(f"Unique clusters (Non-direct): {len(set(membership_nondirect))}")
-
-
-    ## Recursively cluster: Main
-    # Direct
-    for direct_type_key in direct_type_keys:
-        mc_direct_i = mc_direct_is[direct_type_key]
-        membership_i = membership_direct_is[direct_type_key]
-        for i in range(ClusterArgs.cluster_max_iter_main):
-            logging.info(f"Recursively clustering: {i}")
-            # Cluster: CPM
-            mc_direct_i.cluster(
-                algorithm=ClusterArgs.cluster_algorithm_main,
-                similarity_threshold=ClusterArgs.cluster_sim_threshold,
-                cluster_within_on=(ClusterArgs.direct_cluster_within, cluster_direct_cluster_col),
-                cluster_on_weight=ClusterArgs.average_weight_col,
-                save_name=cluster_direct_cluster_col,
-                largest_clusters_first=True,
-                n_iterations=ClusterArgs.n_iterations,
-                seeds=ClusterArgs.seeds,
-            )
-            # Reassign: K-means
-            mc_direct_i.cluster(
-                algorithm=ClusterArgs.cluster_algorithm_kmeans,
-                cluster_within=ClusterArgs.direct_cluster_within,
-                save_name=cluster_direct_cluster_col,
-                largest_clusters_first=True,
-                init_clustering_col=cluster_direct_cluster_col,
-                weight_col=ClusterArgs.average_weight_col,
-                assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-                n_iterations=ClusterArgs.n_iterations,
-            )
-
-            # Check convergence
-            new_membership_i = mc_direct_i[cluster_direct_cluster_col]
-            logging.info(f"  Unique clusters (Direct {direct_type_key}): {len(set(new_membership_i))}")
-            if np.array_equal(membership_i, new_membership_i):
-                # Reassign
-                mc_direct_is[direct_type_key] = mc_direct_i
-                membership_direct_is[direct_type_key] = new_membership_i
-                logging.info(f"Final unique clusters ({direct_type_key}): {len(set(new_membership_i))}")
-                break
-            else:
-                membership_i = new_membership_i
-
-    # Non-direct
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_nondirect.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within_on=(ClusterArgs.nondirect_cluster_within, cluster_nondirect_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=cluster_nondirect_cluster_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-
-        # Reassign: K-means
-        mc_nondirect.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.nondirect_cluster_within,
-            save_name=cluster_nondirect_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=cluster_nondirect_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_nondirect = mc_nondirect[cluster_nondirect_cluster_col]
-        if args.verbose:
-            logging.info(f"  Unique clusters (Non-direct): {len(set(new_membership_nondirect))}")
-        if np.array_equal(membership_nondirect, new_membership_nondirect):
-            logging.info(f"Final unique clusters (Non-direct): {len(set(new_membership_nondirect))}")
-            break
-        else:
-            membership_nondirect = new_membership_nondirect
-
-
-    ## Force-cluster
-    # Direct
-    for direct_type_key in direct_type_keys:
-        mc_direct_i = mc_direct_is[direct_type_key]
-        membership_i = membership_direct_is[direct_type_key]
-        for i in range(ClusterArgs.cluster_max_iter_force):
-            logging.info(f"Recursively clustering: {i}")
-            # Cluster: DCC
-            mc_direct_i.cluster(
-                algorithm=ClusterArgs.cluster_algorithm_force,
-                similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-                cluster_within_on=(ClusterArgs.direct_cluster_within, cluster_direct_cluster_col),
-                cluster_on_weight=ClusterArgs.average_weight_col,
-                save_name=cluster_direct_cluster_col,
-                largest_clusters_first=True,
-                density=ClusterArgs.cluster_force_density,
-                seed=ClusterArgs.seeds[0],
-            )
-            # Reassign: K-means
-            mc_direct_i.cluster(
-                algorithm=ClusterArgs.cluster_algorithm_kmeans,
-                cluster_within=ClusterArgs.direct_cluster_within,
-                save_name=cluster_direct_cluster_col,
-                largest_clusters_first=True,
-                init_clustering_col=cluster_direct_cluster_col,
-                weight_col=ClusterArgs.average_weight_col,
-                assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-                n_iterations=ClusterArgs.n_iterations,
-            )
-
-            new_membership_i = mc_direct_i[cluster_direct_cluster_col]
-            logging.info(f"  Unique clusters (Direct {direct_type_key}): {len(set(new_membership_i))}")
-            if np.array_equal(membership_i, new_membership_i):
-                # Reassign
-                mc_direct_is[direct_type_key] = mc_direct_i
-                membership_direct_is[direct_type_key] = new_membership_i
-                logging.info(f"Final unique clusters ({direct_type_key}): {len(set(new_membership_i))}")
-                break
-            else:
-                membership_i = new_membership_i
-
-    # Non-direct
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_nondirect.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.nondirect_cluster_within, cluster_nondirect_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=cluster_nondirect_cluster_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-
-        # Reassign: K-means
-        mc_nondirect.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.nondirect_cluster_within,
-            save_name=cluster_nondirect_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=cluster_nondirect_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_nondirect = mc_nondirect[cluster_nondirect_cluster_col]
-        if args.verbose:
-            logging.info(f"  Unique clusters (Non-direct): {len(set(new_membership_nondirect))}")
-        if np.array_equal(membership_nondirect, new_membership_nondirect):
-            logging.info(f"Final unique clusters (Non-direct): {len(set(new_membership_nondirect))}")
-            break
-        else:
-            membership_nondirect = new_membership_nondirect
 
     # Final check all MCs
     for direct_type_key in direct_type_keys:
         mc_direct_i = mc_direct_is[direct_type_key]
-        membership_i = membership_direct_is[direct_type_key]
-        logging.info(f"{direct_type_key}: {len(mc_direct_i)} motifs, {len(set(membership_i))} clusters")
-    logging.info(f"Non-direct: {len(mc_nondirect)} motifs, {len(set(new_membership_nondirect))} clusters")
+        logging.info(f"{direct_type_key}: {len(mc_direct_i)} motifs, {mc_direct_i[cluster_direct_cluster_col].nunique()} clusters")
+    logging.info(f"Non-direct: {len(mc_nondirect)} motifs, {mc_nondirect[cluster_nondirect_cluster_col].nunique()} clusters")
 
 
     ## Re-number clustering
@@ -3985,105 +3826,9 @@ def run_tf_sequential(args):
     #     - Recursive clustering
     #     - Force clustering
 
-    ## Cluster MotifCompendium
-    # Cluster: Leiden CPM
-    mc_cluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        cluster_within=ClusterArgs.metacluster_within,
-        save_name=metacluster_cluster_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-
-    # Reassign: K-means
-    mc_cluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        cluster_within=ClusterArgs.metacluster_within,
-        save_name=metacluster_cluster_col,
-        largest_clusters_first=True,
-        init_clustering_col=metacluster_cluster_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_cluster = mc_cluster_filtered[metacluster_cluster_col]
-    logging.info(f"Unique clusters (Indirect): {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within_on=(ClusterArgs.metacluster_within, metacluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.metacluster_within,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=metacluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_cluster_filtered[metacluster_cluster_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (Indirect): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.metacluster_within, metacluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.metacluster_within,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=metacluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-        
-        # Check convergence
-        new_membership_cluster = mc_cluster_filtered[metacluster_cluster_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (Indirect): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
+    ## Cluster MotifCompendium: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_cluster_filtered, metacluster_cluster_col, ClusterArgs.metacluster_within, log=logging.info if args.verbose else None)
+    logging.info(f"Unique clusters (Indirect): {mc_cluster_filtered[metacluster_cluster_col].nunique()}")
 
     # ### Create metaclusters, by averaging
     logging.info("Creating meta-clusters, by averaging...")
@@ -4380,101 +4125,10 @@ def run_tf_sequential(args):
 
     ## Cluster: For sorting only
     logging.info("Clustering meta-clusters (for sorting only)...")
-    # Cluster: Leiden CPM
-    mc_metacluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-
-    # Reassign: K-means
-    mc_metacluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        init_clustering_col=VisualizeArgs.sort_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_cluster = mc_metacluster_filtered[VisualizeArgs.sort_col]
+    # Cluster: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_metacluster_filtered, VisualizeArgs.sort_col, log=logging.info if args.verbose else None)
     if args.verbose:
-        logging.info(f"Unique clusters (for sorting only): {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_metacluster_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-        
-        # Check convergence
-        new_membership_cluster = mc_metacluster_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
+        logging.info(f"Unique clusters (for sorting only): {mc_metacluster_filtered[VisualizeArgs.sort_col].nunique()}")
 
     # ### Final meta-cluster names
     logging.info("Assigning final meta-cluster names...")
@@ -5867,63 +5521,10 @@ def run_tf_combine(args):
 
 
     # #### Combine
-    # Force-cluster
-    mc_metacluster_combined.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_force,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-        cluster_within=ClusterArgs.atlascluster_within,
-        save_name=atlascluster_cluster_col,
-        largest_clusters_first=True,
-        seed=ClusterArgs.seeds[0],
-    )
-    # Reassign: K-mean distance
-    mc_metacluster_combined.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        cluster_within=ClusterArgs.atlascluster_within,
-        save_name=atlascluster_cluster_col,
-        largest_clusters_first=True,
-        init_clustering_col=atlascluster_cluster_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-    )
-    membership_atlas = mc_metacluster_combined[atlascluster_cluster_col]
-    logging.info(f"Unique clusters (Indirect): {len(set(membership_atlas))}")
-
-    # Cluster: Recursively
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Force-cluster
-        mc_metacluster_combined.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.atlascluster_within, atlascluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=atlascluster_cluster_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-mean distance
-        mc_metacluster_combined.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.atlascluster_within,
-            save_name=atlascluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=atlascluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        )
-
-        # Check convergence
-        new_membership_atlas = mc_metacluster_combined[atlascluster_cluster_col]
-        if args.verbose:
-            logging.info(f"  Unique clusters (Indirect): {len(set(new_membership_atlas))}")
-        if np.array_equal(membership_atlas, new_membership_atlas):
-            logging.info(f"Final unique clusters (Indirect): {len(set(new_membership_atlas))}")
-            break
-        else:
-            membership_atlas = new_membership_atlas
+    # Force-cluster: DCC, then recursively on the cluster averages until unchanged (each followed by K-means)
+    cluster_recursive(mc_metacluster_combined, atlascluster_cluster_col, ClusterArgs.atlascluster_within, initial="force",
+                      log=logging.info if args.verbose else None)
+    logging.info(f"Final unique clusters (Indirect): {mc_metacluster_combined[atlascluster_cluster_col].nunique()}")
 
 
     # ## Final: TF Atlas
@@ -6208,101 +5809,10 @@ def run_tf_combine(args):
     # #### Clustering (for sorting only)
     ## Cluster: For sorting only
     logging.info("Clustering atlasclusters (for sorting only)...")
-    # Cluster: Leiden CPM
-    mc_tfatlas_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-
-    # Reassign: K-means
-    mc_tfatlas_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        init_clustering_col=VisualizeArgs.sort_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_cluster = mc_tfatlas_filtered[VisualizeArgs.sort_col]
+    # Cluster: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_tfatlas_filtered, VisualizeArgs.sort_col, log=logging.info if args.verbose else None)
     if args.verbose:
-        logging.info(f"Unique clusters (for sorting only): {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_tfatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_tfatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_tfatlas_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_tfatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_tfatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-    
-        # Check convergence
-        new_membership_cluster = mc_tfatlas_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
+        logging.info(f"Unique clusters (for sorting only): {mc_tfatlas_filtered[VisualizeArgs.sort_col].nunique()}")
 
 
     # #### Name: Aggregate TF, Composite TF family
@@ -7747,103 +7257,9 @@ def run_chrom_sequential(args):
     #     - Recursive clustering
     #     - Force clustering
 
-    ## Cluster MotifCompendium
-    # Cluster: Leiden CPM
-    mc_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        cluster_within=ClusterArgs.cluster_within,
-        save_name=cluster_cluster_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-    # Reassign: K-means
-    mc_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        cluster_within=ClusterArgs.cluster_within,
-        save_name=cluster_cluster_col,
-        largest_clusters_first=True,
-        init_clustering_col=cluster_cluster_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-
-    membership_cluster = mc_filtered[cluster_cluster_col]
-    logging.info(f"Unique clusters: {len(set(membership_cluster))}")
-
-
-    # Recursively cluster:
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        logging.info(f"Recursively clustering: {i}")
-        # Cluster: CPM
-        mc_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within_on=(ClusterArgs.cluster_within, cluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=cluster_cluster_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.cluster_within,
-            save_name=cluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=cluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_filtered[cluster_cluster_col]
-        logging.info(f"  Unique clusters: {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            logging.info(f"Final Unique clusters: {len(set(new_membership_cluster))}")
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.cluster_within, cluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=cluster_cluster_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.cluster_within,
-            save_name=cluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=cluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_filtered[cluster_cluster_col]
-        logging.info(f"  Unique clusters: {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            logging.info(f"Final Unique clusters: {len(set(new_membership_cluster))}")
-            break
-        else:
-            membership_cluster = new_membership_cluster
+    ## Cluster MotifCompendium: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_filtered, cluster_cluster_col, ClusterArgs.cluster_within, log=logging.info)
+    logging.info(f"Final unique clusters: {mc_filtered[cluster_cluster_col].nunique()}")
 
 
     # # CLUSTERS
@@ -8221,103 +7637,9 @@ def run_chrom_sequential(args):
     #     - Recursive clustering
     #     - Force clustering
 
-    ## Cluster MotifCompendium
-    # Cluster: Leiden CPM
-    mc_cluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        cluster_within=ClusterArgs.metacluster_within,
-        save_name=metacluster_cluster_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-    # Reassign: K-means
-    mc_cluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        cluster_within=ClusterArgs.metacluster_within,
-        save_name=metacluster_cluster_col,
-        largest_clusters_first=True,
-        init_clustering_col=metacluster_cluster_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-
-    membership_cluster = mc_cluster_filtered[metacluster_cluster_col]
-    logging.info(f"Unique clusters: {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within_on=(ClusterArgs.metacluster_within, metacluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.metacluster_within,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=metacluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_cluster_filtered[metacluster_cluster_col]
-        logging.info(f"  Unique clusters: {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            logging.info(f"Final Unique clusters: {len(set(new_membership_cluster))}")
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.metacluster_within, metacluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_cluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.metacluster_within,
-            save_name=metacluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=metacluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_cluster_filtered[metacluster_cluster_col]
-        logging.info(f"  Unique clusters: {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            logging.info(f"Final Unique clusters: {len(set(new_membership_cluster))}")
-            break
-        else:
-            membership_cluster = new_membership_cluster
+    ## Cluster MotifCompendium: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_cluster_filtered, metacluster_cluster_col, ClusterArgs.metacluster_within, log=logging.info)
+    logging.info(f"Final unique clusters: {mc_cluster_filtered[metacluster_cluster_col].nunique()}")
 
 
     # ### Create metaclusters, by averaging
@@ -8564,101 +7886,10 @@ def run_chrom_sequential(args):
 
     ## Cluster: For sorting only
     logging.info("Clustering meta-clusters (for sorting only)...")
-    # Cluster: Leiden CPM
-    mc_metacluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-
-    # Reassign: K-means
-    mc_metacluster_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        init_clustering_col=VisualizeArgs.sort_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_cluster = mc_metacluster_filtered[VisualizeArgs.sort_col]
+    # Cluster: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_metacluster_filtered, VisualizeArgs.sort_col, log=logging.info if args.verbose else None)
     if args.verbose:
-        logging.info(f"Unique clusters (for sorting only): {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_metacluster_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_metacluster_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-        
-        # Check convergence
-        new_membership_cluster = mc_metacluster_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
+        logging.info(f"Unique clusters (for sorting only): {mc_metacluster_filtered[VisualizeArgs.sort_col].nunique()}")
 
     # ### Final meta-cluster names
     logging.info("Assigning final meta-cluster names...")
@@ -9732,63 +8963,10 @@ def run_chrom_combine(args):
 
 
     # #### Combine
-    # Force-cluster
-    mc_metacluster_combined.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_force,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-        cluster_within=ClusterArgs.atlascluster_within,
-        save_name=atlascluster_cluster_col,
-        largest_clusters_first=True,
-        seed=ClusterArgs.seeds[0],
-    )
-    # Reassign: K-mean distance
-    mc_metacluster_combined.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        cluster_within=ClusterArgs.atlascluster_within,
-        save_name=atlascluster_cluster_col,
-        largest_clusters_first=True,
-        init_clustering_col=atlascluster_cluster_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-    )
-    membership_atlas = mc_metacluster_combined[atlascluster_cluster_col]
-    logging.info(f"Unique clusters: {len(set(membership_atlas))}")
-
-    # Cluster: Recursively
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Force-cluster
-        mc_metacluster_combined.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.atlascluster_within, atlascluster_cluster_col),
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=atlascluster_cluster_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-mean distance
-        mc_metacluster_combined.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            cluster_within=ClusterArgs.atlascluster_within,
-            save_name=atlascluster_cluster_col,
-            largest_clusters_first=True,
-            init_clustering_col=atlascluster_cluster_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        )
-
-        # Check convergence
-        new_membership_atlas = mc_metacluster_combined[atlascluster_cluster_col]
-        if args.verbose:
-            logging.info(f"  Unique clusters: {len(set(new_membership_atlas))}")
-        if np.array_equal(membership_atlas, new_membership_atlas):
-            logging.info(f"Final Unique clusters: {len(set(new_membership_atlas))}")
-            break
-        else:
-            membership_atlas = new_membership_atlas
+    # Force-cluster: DCC, then recursively on the cluster averages until unchanged (each followed by K-means)
+    cluster_recursive(mc_metacluster_combined, atlascluster_cluster_col, ClusterArgs.atlascluster_within, initial="force",
+                      log=logging.info if args.verbose else None)
+    logging.info(f"Final unique clusters: {mc_metacluster_combined[atlascluster_cluster_col].nunique()}")
     # ## Cluster: Manual
     logging.info("Merging meta-clusters 1:1 by pairwise similarity...")
     # # Apply threshold
@@ -10105,101 +9283,10 @@ def run_chrom_combine(args):
     # #### Clustering (for sorting only)
     ## Cluster: For sorting only
     logging.info("Clustering atlasclusters (for sorting only)...")
-    # Cluster: Leiden CPM
-    mc_chromatlas_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-
-    # Reassign: K-means
-    mc_chromatlas_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        init_clustering_col=VisualizeArgs.sort_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_cluster = mc_chromatlas_filtered[VisualizeArgs.sort_col]
+    # Cluster: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_chromatlas_filtered, VisualizeArgs.sort_col, log=logging.info if args.verbose else None)
     if args.verbose:
-        logging.info(f"Unique clusters (for sorting only): {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_chromatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_chromatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_chromatlas_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_chromatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_chromatlas_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-    
-        # Check convergence
-        new_membership_cluster = mc_chromatlas_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters (for sorting only): {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
+        logging.info(f"Unique clusters (for sorting only): {mc_chromatlas_filtered[VisualizeArgs.sort_col].nunique()}")
 
 
     # #### Final name: Chromatin Atlas
@@ -11612,101 +10699,11 @@ def run_encode_combine(args):
 
     # #### Clustering (for sorting only)
     ## Cluster: For sorting only
-    # Cluster: Leiden CPM
     logging.info("Clustering ENCODE clusters (for sorting only)...")
-    mc_encode_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-    )
-
-    # Reassign: K-means
-    mc_encode_filtered.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_kmeans,
-        save_name=VisualizeArgs.sort_col,
-        largest_clusters_first=True,
-        init_clustering_col=VisualizeArgs.sort_col,
-        weight_col=ClusterArgs.average_weight_col,
-        assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-        n_iterations=ClusterArgs.n_iterations,
-    )
-    membership_cluster = mc_encode_filtered[VisualizeArgs.sort_col]
-    logging.info(f"Unique clusters: {len(set(membership_cluster))}")
-
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter_main):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: Leiden CPM
-        mc_encode_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            n_iterations=ClusterArgs.n_iterations,
-            seeds=ClusterArgs.seeds,
-        )
-        # Reassign: K-means
-        mc_encode_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-
-        # Check convergence
-        new_membership_cluster = mc_encode_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters: {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
-
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter_force):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        # Cluster: DCC
-        mc_encode_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=VisualizeArgs.sort_col,
-            cluster_on_weight=ClusterArgs.average_weight_col,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            density=ClusterArgs.cluster_force_density,
-            seed=ClusterArgs.seeds[0],
-        )
-        # Reassign: K-means
-        mc_encode_filtered.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=VisualizeArgs.sort_col,
-            largest_clusters_first=True,
-            init_clustering_col=VisualizeArgs.sort_col,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-        )
-    
-        # Check convergence
-        new_membership_cluster = mc_encode_filtered[VisualizeArgs.sort_col]
-        if args.verbose:
-            logging.info(f"Unique clusters: {len(set(new_membership_cluster))}")
-        if np.array_equal(membership_cluster, new_membership_cluster):
-            break
-        else:
-            membership_cluster = new_membership_cluster
+    # Cluster: Leiden CPM, recursively; force-cluster: DCC (each followed by K-means)
+    cluster_recursive(mc_encode_filtered, VisualizeArgs.sort_col, log=logging.info if args.verbose else None)
+    if args.verbose:
+        logging.info(f"Unique clusters (for sorting only): {mc_encode_filtered[VisualizeArgs.sort_col].nunique()}")
 
 
     # #### Final name: ENCODE Atlas

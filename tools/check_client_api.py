@@ -14,7 +14,10 @@ the package found in ``--src`` (default: ``<repo>/src``, next to this tool):
     returned by package calls annotated as returning a MotifCompendium, ``mc[...]`` and
     chained calls, and parameters annotated as MotifCompendium;
   - the result of a call that returns a tuple in v1 but a single value in next_version
-    (``TUPLE_RESULTS``) is not assigned to a single target.
+    (``TUPLE_RESULTS``) is not assigned to a single target;
+  - ``cluster()`` is not given next_version's multi-step arguments (``CLUSTER_RECIPES``: a
+    literal list of algorithms or of algorithm_kwargs, ``cluster_on``, ``cluster_within_on``,
+    ``cluster_on_weight``), which are recipes in ``MotifCompendium.analysis.clustering``.
 
 Output: one ``file:line: problem`` line per problem (``file:cell C:line`` in notebooks, C
 counting all cells from 0), then a per-file summary. Exit code 1 if any problem was found
@@ -78,6 +81,26 @@ NOTES = {
     "MotifCompendium.utils.loader.load_modisco": [((), None, "returns (motifs, metadata DataFrame); 2nd positional is load_subpatterns (next_version: score_type; a 5-tuple)")],
     "MotifCompendium.utils.loader.load_modiscos": [((), None, "returns (motifs, metadata DataFrame) (next_version: a 6-tuple)")],
     "MotifCompendium.utils.clustering.cluster": [((), None, "signature (similarity_matrix, similarity_threshold, algorithm, *, motifs, ...) (next_version: (motifs, similarity_matrix, alignment_rc_matrix, alignment_h_matrix, algorithm, ...))")],
+    ".cluster": [(("algorithm",), None, "the default algorithm is \"cpm_leiden\" alone (next_version: [\"cpm_leiden\", \"k_centroids\"], which is MotifCompendium.analysis.clustering.chain(mc, ...))")],
+}
+
+# next_version's multi-step cluster() arguments, which are recipes in v1
+# (MotifCompendium.analysis.clustering): passing one is reported as a problem (cluster() takes
+# them through **kwargs, so they bind). key: ".method" for MotifCompendium methods, or a
+# qualified name; value: {argument: what to use instead}. "algorithm" and "algorithm_kwargs" are
+# reported when given as a literal list or tuple (by keyword or position).
+CLUSTER_RECIPES = {
+    ".cluster": {
+        "algorithm": "a list of algorithms is MotifCompendium.analysis.clustering.chain(mc, algorithms, ...)",
+        "algorithm_kwargs": "one dict per step is MotifCompendium.analysis.clustering.chain(mc, algorithms, algorithm_kwargs=[...])",
+        "cluster_on": "use MotifCompendium.analysis.clustering.cluster_on(mc, on, ...)",
+        "cluster_within_on": "use MotifCompendium.analysis.clustering.cluster_on(mc, on, cluster_within=...)",
+        "cluster_on_weight": "use weight_col=, or MotifCompendium.analysis.clustering.cluster_on(mc, on, weight_col=...)",
+    },
+    "MotifCompendium.utils.clustering.cluster": {
+        "algorithm": "it runs one algorithm (a list of algorithms is MotifCompendium.analysis.clustering.chain(mc, algorithms, ...))",
+        "algorithm_kwargs": "it takes one dict (one per step is MotifCompendium.analysis.clustering.chain())",
+    },
 }
 
 # Calls that return a tuple in v1 but a single value in next_version: assigning the result
@@ -392,6 +415,24 @@ class Checker:
                 continue
             self._note(node, f"{label}(): {msg}")
 
+    def _check_recipes(self, node, key, label, sig, prefix=()):
+        """next_version's multi-step cluster() arguments (CLUSTER_RECIPES)."""
+        rules = CLUSTER_RECIPES.get(key)
+        if not rules:
+            return
+        positional = [p.name for p in sig.parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)][len(prefix):]
+        given = {k.arg: k.value for k in node.keywords if k.arg is not None}
+        for name, value in zip(positional, node.args):
+            if isinstance(value, ast.Starred):
+                break
+            given.setdefault(name, value)
+        for arg, instead in rules.items():
+            if arg not in given:
+                continue
+            if arg in ("algorithm", "algorithm_kwargs") and not isinstance(given[arg], (ast.List, ast.Tuple, ast.ListComp)):
+                continue  # One algorithm, one dict (or not a literal)
+            self._problem(node, f"{label}(): {arg} is a next_version multi-step argument: {instead}")
+
     def _check_call(self, node):
         f = node.func
         r = self._resolve(f)
@@ -407,8 +448,10 @@ class Checker:
             except (TypeError, ValueError):
                 return
             passed = self._bind(node, sig, q)
+            key = getattr(obj, "__module__", "") + "." + getattr(obj, "__qualname__", "")
+            self._check_recipes(node, q if q in CLUSTER_RECIPES else key, q, sig)
             if self.show_notes:
-                key = q if q in NOTES else getattr(obj, "__module__", "") + "." + getattr(obj, "__qualname__", "")
+                key = q if q in NOTES else key
                 self._notes(node, key, q, passed)
             return
         # Method call on a compendium
@@ -429,6 +472,7 @@ class Checker:
                     return
                 prefix = (ARG,) if isinstance(attr, (type(lambda: 0),)) else ()
                 passed = self._bind(node, sig, f"MotifCompendium.{name}", prefix)
+                self._check_recipes(node, "." + name, f"MotifCompendium.{name}", sig, prefix)
                 if self.show_notes:
                     self._notes(node, "." + name, f"MotifCompendium.{name}", passed)
             elif strict or name in NV_METHODS:

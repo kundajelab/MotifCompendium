@@ -24,6 +24,7 @@ import pandas as pd
 
 import MotifCompendium
 import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.clustering as clustering
 import MotifCompendium.analysis.export as export
 import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
@@ -472,7 +473,7 @@ def cluster_iterative(
     cluster_within: str | None = None,
     verbose: bool = False,
 ) -> None:
-    """Cluster as pipeline_tfatlas.py.
+    """Cluster as pipeline_tfatlas.py (clustering.recursive()).
 
     CPM-Leiden, then up to cluster_max_iter_main recursive CPM-Leiden passes and up to
     cluster_max_iter_force forced DCC passes on the cluster averages, until the membership stops
@@ -481,63 +482,28 @@ def cluster_iterative(
     if len(mc) == 0:
         return
 
-    within = {} if cluster_within is None else {"cluster_within": cluster_within}
-    on = {"cluster_on": save_name} if cluster_within is None else {"cluster_within_on": (cluster_within, save_name)}
-
-    def reassign():
-        mc.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_kmeans,
-            save_name=save_name,
-            largest_clusters_first=True,
-            init_clustering_col=save_name,
-            weight_col=ClusterArgs.average_weight_col,
-            assignment_threshold=ClusterArgs.cluster_sim_assignment_threshold_kmeans,
-            n_iterations=ClusterArgs.n_iterations,
-            **within,
-        )
-
-    # Initial: Leiden CPM
-    mc.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=save_name,
-        largest_clusters_first=True,
-        n_iterations=ClusterArgs.n_iterations,
-        seeds=ClusterArgs.seeds,
-        **within,
+    common = dict(
+        cluster_within=cluster_within,
+        weight_col=ClusterArgs.average_weight_col,
+        reassign_algorithm=ClusterArgs.cluster_algorithm_kmeans,
+        reassign_kwargs={
+            "assignment_threshold": ClusterArgs.cluster_sim_assignment_threshold_kmeans,
+            "n_iterations": ClusterArgs.n_iterations,
+        },
+        log=(lambda message: logging.info(f"  {message}")) if verbose else None,
     )
-    reassign()
-    membership = mc[save_name].to_numpy()
-    if verbose:
-        logging.info(f"  Unique clusters ({save_name}): {len(set(membership))}")
-
-    # Recursive: Leiden CPM; Force: DCC
-    passes = [
-        (ClusterArgs.cluster_algorithm_main, ClusterArgs.cluster_sim_threshold, ClusterArgs.cluster_max_iter_main,
-         {"n_iterations": ClusterArgs.n_iterations, "seeds": ClusterArgs.seeds}),
-        (ClusterArgs.cluster_algorithm_force, ClusterArgs.cluster_sim_threshold_force, ClusterArgs.cluster_max_iter_force,
-         {"density": ClusterArgs.cluster_force_density, "seed": ClusterArgs.seeds[0]}),
-    ]
-    for algorithm, similarity_threshold, max_iter, algorithm_kwargs in passes:
-        for i in range(max_iter):
-            mc.cluster(
-                algorithm=algorithm,
-                similarity_threshold=similarity_threshold,
-                save_name=save_name,
-                weight_col=ClusterArgs.average_weight_col,
-                largest_clusters_first=True,
-                **on,
-                **algorithm_kwargs,
-            )
-            reassign()
-
-            # Check convergence
-            new_membership = mc[save_name].to_numpy()
-            if verbose:
-                logging.info(f"  Recursively clustering ({algorithm}) {i}: {len(set(new_membership))} clusters")
-            if np.array_equal(membership, new_membership):
-                break
-            membership = new_membership
+    # Initial: Leiden CPM, then recursively
+    clustering.recursive(
+        mc, ClusterArgs.cluster_algorithm_main, ClusterArgs.cluster_sim_threshold, save_name,
+        initialize=True, max_iterations=ClusterArgs.cluster_max_iter_main,
+        n_iterations=ClusterArgs.n_iterations, seeds=ClusterArgs.seeds, **common,
+    )
+    # Force: DCC
+    clustering.recursive(
+        mc, ClusterArgs.cluster_algorithm_force, ClusterArgs.cluster_sim_threshold_force, save_name,
+        max_iterations=ClusterArgs.cluster_max_iter_force,
+        density=ClusterArgs.cluster_force_density, seed=ClusterArgs.seeds[0], **common,
+    )
 
     logging.info(f"Final unique clusters ({save_name}): {mc[save_name].nunique()} from {len(mc)}")
 

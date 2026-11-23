@@ -15,6 +15,7 @@ import pandas as pd
 
 import MotifCompendium
 import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.clustering as clustering
 import MotifCompendium.analysis.export as export
 import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
@@ -76,6 +77,34 @@ def set_default_configs():
 
 
 #### FUNCTIONS -------------------------------------------------------------
+def cluster_recursive(mc: MotifCompendium, save_name: str, cluster_within: str | None = None, log=None) -> None:
+    """
+    Cluster as the JASPAR pipeline does, with ClusterArgs (clustering.recursive(), without reassignment):
+    cluster_algorithm_main (CPM Leiden) on the motifs, then up to cluster_max_iter passes of it on the cluster
+    averages, then up to cluster_max_iter passes of cluster_algorithm_force (DCC) on the cluster averages; the passes
+    stop when an iteration leaves the number of clusters unchanged. With cluster_within, all of it is done within each
+    of its clusters.
+
+    Args:
+        mc (MotifCompendium): The MotifCompendium object to cluster (in place).
+        save_name (str): The column name of the clustering.
+        cluster_within (str): The column name of the clusters to cluster within, or None.
+        log (Callable): Called with a progress message after each pass (e.g. logging.info), or None.
+
+    Returns:
+        None
+    """
+    for algorithm, similarity_threshold, initialize in [
+        (ClusterArgs.cluster_algorithm_main, ClusterArgs.cluster_sim_threshold, True),
+        (ClusterArgs.cluster_algorithm_force, ClusterArgs.cluster_sim_threshold_force, False),
+    ]:
+        clustering.recursive(
+            mc, algorithm, similarity_threshold, save_name,
+            cluster_within=cluster_within, reassign_algorithm=None, initialize=initialize,
+            max_iterations=ClusterArgs.cluster_max_iter, convergence="n_clusters", log=log,
+        )
+
+
 def apply_filter_threshold(
     mc: MotifCompendium,
     flag_col: str,
@@ -1203,100 +1232,14 @@ if __name__ == "__main__":
 
     ## CLUSTERING ---
     logging.info("Clustering motifs...")
-
-    mc_invitro.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        cluster_within=ClusterArgs.cluster_within,
-        save_name=MetadataCols.cluster_col,
-    )
-
-    mc_noninvitro.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        cluster_within=ClusterArgs.cluster_within,
-        save_name=MetadataCols.cluster_col,
-    )
-
-    min_len_invitro = mc_invitro[MetadataCols.cluster_col].nunique()
-    min_len_noninvitro = mc_noninvitro[MetadataCols.cluster_col].nunique()
-    if args.verbose:
-        logging.info(f"Unique clusters (In vitro): {min_len_invitro}")
-        logging.info(f"Unique clusters (Non-in vitro): {min_len_noninvitro}")
-
-    # Recursively cluster:
-    for i in range(ClusterArgs.cluster_max_iter):
-        logging.info(f"Recursively clustering: {i}")
-        mc_invitro.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            save_name=MetadataCols.cluster_col,
+    # Leiden CPM, then recursively on the cluster averages; force-cluster: DCC
+    for mc_i, label in [(mc_invitro, "In vitro"), (mc_noninvitro, "Non-in vitro")]:
+        cluster_recursive(
+            mc_i, MetadataCols.cluster_col, ClusterArgs.cluster_within,
+            log=(lambda message, label=label: logging.info(f"{label}: {message}")) if args.verbose else None,
         )
-        
-        new_min_len_invitro = mc_invitro[MetadataCols.cluster_col].nunique()
         if args.verbose:
-            logging.info(f"Unique clusters (In vitro): {new_min_len_invitro}")
-        if min_len_invitro == new_min_len_invitro:
-            break
-        else:
-            min_len_invitro = new_min_len_invitro
-
-
-    for i in range(ClusterArgs.cluster_max_iter):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        mc_noninvitro.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            save_name=MetadataCols.cluster_col,
-        )
-        
-        new_min_len_noninvitro = mc_noninvitro[MetadataCols.cluster_col].nunique()
-        if args.verbose:
-            logging.info(f"Unique clusters (Non-in vitro): {new_min_len_noninvitro}")
-        if min_len_noninvitro == new_min_len_noninvitro:
-            break
-        else:
-            min_len_noninvitro = new_min_len_noninvitro
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        mc_invitro.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            save_name=MetadataCols.cluster_col,
-        )
-        
-        new_min_len_invitro = mc_invitro[MetadataCols.cluster_col].nunique()
-        if args.verbose:
-            logging.info(f"Unique clusters (In vitro): {new_min_len_invitro}")
-        if min_len_invitro == new_min_len_invitro:
-            break
-        else:
-            min_len_invitro = new_min_len_invitro
-
-    for i in range(ClusterArgs.cluster_max_iter):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        mc_noninvitro.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_within_on=(ClusterArgs.cluster_within, MetadataCols.cluster_col),
-            save_name=MetadataCols.cluster_col,
-        )
-
-        new_min_len_noninvitro = mc_noninvitro[MetadataCols.cluster_col].nunique()
-        if args.verbose:
-            logging.info(f"Unique clusters (Non-in vitro): {new_min_len_noninvitro}")
-        if min_len_noninvitro == new_min_len_noninvitro:
-            break
-        else:
-            min_len_noninvitro = new_min_len_noninvitro
+            logging.info(f"Unique clusters ({label}): {mc_i[MetadataCols.cluster_col].nunique()}")
 
     # AVERAGES ---
     logging.info("Building cluster averages...")
@@ -1532,53 +1475,10 @@ if __name__ == "__main__":
     #### METACLUSTER -------------------------------------------------------
     # CLUSTER ---
     logging.info("Clustering clusters...")
-
-    mc_cluster_invitro.cluster(
-        algorithm=ClusterArgs.cluster_algorithm_main,
-        similarity_threshold=ClusterArgs.cluster_sim_threshold,
-        save_name=MetadataCols.metacluster_col,
-    )
-    min_len = mc_cluster_invitro[MetadataCols.metacluster_col].nunique()
+    # Leiden CPM, then recursively on the cluster averages; force-cluster: DCC
+    cluster_recursive(mc_cluster_invitro, MetadataCols.metacluster_col, log=logging.info if args.verbose else None)
     if args.verbose:
-        logging.info(f"Unique metaclusters: {min_len}")
-
-    # Recursively cluster
-    for i in range(ClusterArgs.cluster_max_iter):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        mc_cluster_invitro.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_main,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold,
-            cluster_on=MetadataCols.metacluster_col,
-            save_name=MetadataCols.metacluster_col,
-        )
-        
-        new_min_len = mc_cluster_invitro[MetadataCols.metacluster_col].nunique()
-        if args.verbose:
-            logging.info(f"Unique metaclusters: {new_min_len}")
-        if min_len == new_min_len:
-            break
-        else:
-            min_len = new_min_len
-
-    # Force-cluster
-    for i in range(ClusterArgs.cluster_max_iter):
-        if args.verbose:
-            logging.info(f"Recursively clustering: {i}")
-        mc_cluster_invitro.cluster(
-            algorithm=ClusterArgs.cluster_algorithm_force,
-            similarity_threshold=ClusterArgs.cluster_sim_threshold_force,
-            cluster_on=MetadataCols.metacluster_col,
-            save_name=MetadataCols.metacluster_col,
-        )
-        
-        new_min_len = mc_cluster_invitro[MetadataCols.metacluster_col].nunique()
-        if args.verbose:
-            logging.info(f"Unique metaclusters: {new_min_len}")
-        if min_len == new_min_len:
-            break
-        else:
-            min_len = new_min_len
+        logging.info(f"Unique metaclusters: {mc_cluster_invitro[MetadataCols.metacluster_col].nunique()}")
 
     # AVERAGE ---
     logging.info("Building metacluster averages...")

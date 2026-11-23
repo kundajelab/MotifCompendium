@@ -30,6 +30,14 @@ _POS_CHANNELS = [0, 2, 5, 7]
 _NEG_CHANNELS = [1, 3, 4, 6]
 
 
+# next_version's cluster() arguments that are analysis.clustering recipes
+_CLUSTER_RECIPE_ARGUMENTS = {
+    "cluster_on": "cluster_on(mc, on, ...)",
+    "cluster_within_on": "cluster_on(mc, on, cluster_within=...)",
+    "cluster_on_weight": "cluster_on(mc, on, weight_col=...), or weight_col= here",
+}
+
+
 def _motif_4_to_8(x: np.ndarray) -> np.ndarray:
     """Converts a signed 4-channel motif stack into a nonnegative 8-channel motif stack."""
     x_8 = np.zeros(x.shape[:-1] + (8,), dtype=np.result_type(x.dtype, np.float64))
@@ -1520,33 +1528,28 @@ class MotifCompendium:
     ########################
     def cluster(
         self,
-        algorithm: str | list[str] = ["cpm_leiden", "k_centroids"],
+        algorithm: str = "cpm_leiden",
         similarity_threshold: float = 0.9,
         save_name: str = "cluster",
         *,
         cluster_within: str | None = None,
-        cluster_on: str | None = None,
-        cluster_within_on: tuple[str, str] | None = None,
-        cluster_on_weight: str | None = None,
         init_clustering_col: str | None = None,
         weight_col: str | None = None,
-        algorithm_kwargs: dict | list[dict] | None = None,
+        algorithm_kwargs: dict | None = None,
         largest_clusters_first: bool = True,
         **kwargs,
     ) -> None:
         """Cluster motifs in the MotifCompendium based on similarity.
 
-        Cluster motifs using the algorithm of choice and the similarity threshold. The
-        cluster assignment will be saved into the metadata in column save_name.
+        Cluster motifs on the MotifCompendium's similarity matrix with one clustering
+        algorithm and the similarity threshold. The cluster assignment will be saved
+        into the metadata in column save_name.
 
         Args:
-            algorithm: The clustering algorithm to cluster with, or a list of algorithms
-              to run in turn, each initialized with the membership from the previous
-              one (by default, CPM Leiden followed by K-centroids refinement). Please see
+            algorithm: The clustering algorithm to cluster with. Please see
               MotifCompendium.utils.clustering.cluster() for available algorithms.
             similarity_threshold: The similarity threshold above which motifs should be
-              considered similar. It can be overridden per algorithm step with
-              algorithm_kwargs.
+              considered similar.
             save_name: The name of the column in the metadata to save motif clustering
                 results into.
             cluster_within: The name of the column in metadata containing cluster
@@ -1555,265 +1558,157 @@ class MotifCompendium:
               subclusters of the cluster_within column. It is guaranteed that if
               self.metadata.loc[i, cluster_within] != self.metadata.loc[j,
               cluster_within], then self.metadata.loc[i, save_name] !=
-              self.metadata.loc[j, save_name].
-            cluster_on: The name of the column in metadata containing cluster
-              annotations to group motifs by. If not None, the clustering will be done
-              on the average motifs of the clusters in this column. This will identify
-              superclusters of the cluster_on column. It is guaranteed that if
-              self.metadata.loc[i, cluster_on] == self.metadata.loc[j, cluster_on],
-              then self.metadata.loc[i, save_name] == self.metadata.loc[j, save_name].
-            cluster_within_on: A tuple of two strings both of which are columns in the
-              metdata. The tuple, (cluster_within, cluster_on) will cluster within the
-              cluster_within column and cluster on top of the cluster_on column.
-            cluster_on_weight: The name of the column in metadata containing weights to
-              use when averaging motifs while doing a cluster_on. If None, all motifs
-              are equally weighted. It acts as weight_col when weight_col is None, so
-              with cluster_within (or without cluster_on and cluster_within_on) its
-              weights are passed to the algorithms that support weights, per
-              cluster_within group, as weight_col's are.
+              self.metadata.loc[j, save_name]. Motifs whose cluster_within value is
+              NaN are not clustered (cluster -1).
             init_clustering_col: The name of the column in metadata containing initial
               cluster annotations, for algorithms that support initialization. If None,
-              no initialization is used. Cannot be used with cluster_on or
-              cluster_within_on, as the initializations would be averaged immediately.
-            weight_col: The name of the column in metadata containing motif weights.
-              They weight the averaging in cluster_on and cluster_within_on (summed per
-              averaged cluster), and are passed to the algorithms that support weights.
-              If None, all motifs are equally weighted.
+              no initialization is used.
+            weight_col: The name of the column in metadata containing motif weights,
+              passed to the algorithms that support weights ("k_centroids",
+              "k_mean_distance"). If None, all motifs are equally weighted.
+            algorithm_kwargs: Additional named arguments for the clustering algorithm,
+              as a dictionary. They take precedence over ``**kwargs``. A "weight_col"
+              entry names a metadata column of weights for the algorithm (in place of
+              weight_col), and a "similarity_threshold" entry takes the place of
+              similarity_threshold.
             largest_clusters_first: Whether or not the first clusters (0, 1, 2, ...)
               should be the largest clusters. If True, cluster 0 will be the largest
               cluster. If False, the cluster order will not relate to cluster size.
-            algorithm_kwargs: Additional named arguments per clustering algorithm step.
-              If a list is provided, each dictionary is used for the corresponding
-              algorithm in the algorithm list. If a dictionary is keyed by algorithm
-              name, its values are used for those algorithms; other keys are shared by
-              every step. A "weight_col" entry names a metadata column of weights for
-              that step. For example::
-
-                algorithm=["cpm_leiden", "k_centroids"],
-                algorithm_kwargs=[
-                    {"similarity_threshold": 0.9, "resolution_parameter": 0.5},
-                    {"weight_col": "col1", "assignment_threshold": 0.01},
-                ]
-
             **kwargs: Additional named arguments specific to the clustering algorithm of
-                choice. With a list of algorithms, they are passed to every algorithm.
+                choice.
+
+        Raises:
+            TypeError: If algorithm is a list, or cluster_on, cluster_within_on or
+              cluster_on_weight is passed: these are recipes in
+              MotifCompendium.analysis.clustering (see the note).
+            KeyError: If cluster_within, init_clustering_col or a weight column is not
+              in the metadata.
+            ValueError: If similarity_threshold is not between 0 and 1.
 
         Note:
             Review MotifCompendium.utils.clustering.cluster() for available clustering
             algorithms and algorithm-specific arguments.
 
-            Only one of cluster_within, cluster_on, or cluster_within_on can be used at
-            once.
+            Clusterings that call cluster() several times are recipes in
+            MotifCompendium.analysis.clustering: chain() runs a list of algorithms,
+            each initialized with the previous one's clustering (next_version's
+            cluster(algorithm=[...]) and its default, ["cpm_leiden", "k_centroids"]);
+            cluster_on() clusters the averages of existing clusters (next_version's
+            cluster_on, cluster_within_on and cluster_on_weight); recursive() clusters
+            the cluster averages and reassigns the motifs until the clustering stops
+            changing.
+
+        Example:
+            >>> mc.cluster("cpm_leiden", 0.9, "cluster", seeds=[100, 200])
+            >>> mc.cluster(  # Reassign each motif to its closest cluster average
+            ...     "k_centroids",
+            ...     save_name="cluster",
+            ...     init_clustering_col="cluster",
+            ...     weight_col="num_seqlets",
+            ...     assignment_threshold=0.1,
+            ... )
+            >>> mc.cluster("dcc", 0.95, "cluster_within_model", cluster_within="model")
         """
         # Check arguments
-        if not (
-            isinstance(similarity_threshold, (float, int))
-            and not isinstance(similarity_threshold, bool)
-            and (0 <= similarity_threshold <= 1)
-        ):
-            raise ValueError(
-                "similarity_threshold must be a float or int between [0, 1]."
-            )
-        if not isinstance(algorithm, (list, str)):
-            raise TypeError("algorithm must be a string or a list of strings.")
-        if isinstance(algorithm, str):
-            algorithm = [algorithm]
-        elif len(algorithm) == 0:
-            raise ValueError("algorithm must contain at least one clustering algorithm.")
-        if (init_clustering_col is not None) and (
-            (cluster_on is not None) or (cluster_within_on is not None)
-        ):
-            raise ValueError(
-                "init_clustering_col cannot be used when cluster_on or cluster_within_on is set as the initializations are averaged immediately."
-            )
-        # Weights: weight_col, or else cluster_on_weight
-        if (weight_col is not None) and (cluster_on_weight is not None):
-            if weight_col != cluster_on_weight:
-                warnings.warn(
-                    "Both weight_col and cluster_on_weight are set. weight_col will be used and cluster_on_weight will be ignored.",
-                    UserWarning,
+        for name, recipe in _CLUSTER_RECIPE_ARGUMENTS.items():
+            if name in kwargs:
+                raise TypeError(
+                    f"{name} is not an argument of MotifCompendium.cluster(), which"
+                    " clusters with one algorithm: use"
+                    f" MotifCompendium.analysis.clustering.{recipe}."
                 )
-        elif cluster_on_weight is not None:
-            weight_col = cluster_on_weight
-        per_algorithm_kwargs = (
-            None
-            if algorithm_kwargs is None
-            else utils_clustering._normalize_algorithm_kwargs(
-                algorithm, algorithm_kwargs
+        utils_clustering._check_algorithm(algorithm, "MotifCompendium.cluster()")
+        utils_clustering._check_similarity_threshold(similarity_threshold)
+        if algorithm_kwargs is None:
+            algorithm_kwargs = {}
+        elif not isinstance(algorithm_kwargs, dict):
+            raise TypeError(
+                "algorithm_kwargs must be None or a dict (per-step arguments of a chain"
+                " of algorithms: MotifCompendium.analysis.clustering.chain())."
             )
-        )
-        algorithm_weight_cols = []
-        for alg_kwargs in per_algorithm_kwargs or []:
-            step_weight_col = alg_kwargs.get("weight_col")
-            if step_weight_col is None:
-                continue
-            if not isinstance(step_weight_col, str):
-                raise TypeError("algorithm_kwargs weight_col values must be strings.")
-            algorithm_weight_cols.append(step_weight_col)
-        weight_cols = list(
-            dict.fromkeys(
-                ([weight_col] if weight_col is not None else []) + algorithm_weight_cols
-            )
-        )
-        for col in weight_cols:
-            if col not in self.metadata.columns:
+        algorithm_kwargs = algorithm_kwargs.copy()
+        algorithm_weight_col = algorithm_kwargs.pop("weight_col", None)
+        if not isinstance(algorithm_weight_col, (str, type(None))):
+            raise TypeError("algorithm_kwargs weight_col values must be strings.")
+        for col in dict.fromkeys([weight_col, algorithm_weight_col]):
+            if (col is not None) and (col not in self.metadata.columns):
                 raise KeyError(f"weight_col {col} not in metadata.")
         if (init_clustering_col is not None) and (
             init_clustering_col not in self.metadata.columns
         ):
-            raise KeyError(f"init_clustering_col {init_clustering_col} not in metadata.")
-        # Averaged clusters carry the summed weights
-        weight_col_aggregations = [(col, "sum", col) for col in weight_cols]
+            raise KeyError(
+                f"init_clustering_col {init_clustering_col} not in metadata."
+            )
+        if (cluster_within is not None) and (
+            cluster_within not in self.metadata.columns
+        ):
+            raise KeyError(f"cluster_within {cluster_within} not in metadata.")
 
-        def run_clustering(mc: MotifCompendium, init_col: str | None) -> list[int]:
+        def run_clustering(mc: MotifCompendium) -> list[int]:
             """Clusters mc, reading weights and initializations from its metadata."""
-            step_algorithm_kwargs = None
-            if per_algorithm_kwargs is not None:
-                step_algorithm_kwargs = []
-                for alg_kwargs in per_algorithm_kwargs:
-                    alg_kwargs = alg_kwargs.copy()
-                    step_weight_col = alg_kwargs.pop("weight_col", None)
-                    if step_weight_col is not None:
-                        alg_kwargs["weights"] = mc.metadata[step_weight_col].to_numpy()
-                    step_algorithm_kwargs.append(alg_kwargs)
+            mc_algorithm_kwargs = algorithm_kwargs.copy()
+            if algorithm_weight_col is not None:
+                weights = mc.metadata[algorithm_weight_col].to_numpy()
+                mc_algorithm_kwargs["weights"] = weights
             return utils_clustering.cluster(
                 motifs=mc.motifs,
                 similarity_matrix=mc.similarity,
                 alignment_rc_matrix=mc.alignment_rc,
                 alignment_h_matrix=mc.alignment_h,
                 init_membership=(
-                    mc.metadata[init_col].to_numpy() if init_col is not None else None
+                    mc.metadata[init_clustering_col].to_numpy()
+                    if init_clustering_col is not None
+                    else None
                 ),
                 weights=(
-                    mc.metadata[weight_col].to_numpy() if weight_col is not None else None
+                    mc.metadata[weight_col].to_numpy()
+                    if weight_col is not None
+                    else None
                 ),
                 similarity_threshold=similarity_threshold,
                 algorithm=algorithm,
-                algorithm_kwargs=step_algorithm_kwargs,
+                algorithm_kwargs=mc_algorithm_kwargs,
                 **kwargs,
             )
 
-        def groups_of(column: str) -> list[list[int]]:
-            """Motif indices per value of column, in sorted order (NaN rows excluded)."""
-            groups = self.metadata.groupby(column, sort=False, observed=True).indices
-            return [
-                groups[c].tolist()
-                for c in sorted(groups, key=lambda x: (type(x).__name__, x))
-            ]
-
         # Cluster within
-        if (
-            (cluster_within is not None)
-            and (cluster_on is None)
-            and (cluster_within_on is None)
-        ):
-            # Check inputs
-            if not cluster_within in self.metadata.columns:
-                raise KeyError(f"cluster_within {cluster_within} not in metadata.")
-            # Prepare clustering
+        if cluster_within is not None:
             clusters = pd.Series(-1, index=self.metadata.index)  # -1 for int
             num_clusters_so_far = 0
-            # Cluster within each cluster_within cluster (sorted: set order varies by run)
-            for c_idxs in groups_of(cluster_within):
-                c_clusters = run_clustering(self[c_idxs], init_clustering_col)
+            # Each cluster_within cluster in turn (sorted: set order varies by run)
+            for c_idxs in self._groups_of(cluster_within):
+                c_clusters = run_clustering(self[c_idxs])
                 c_clusters = [c + num_clusters_so_far for c in c_clusters]
                 clusters.iloc[c_idxs] = c_clusters
                 num_clusters_so_far += len(set(c_clusters))
             self.metadata[save_name] = clusters
-        # Cluster on
-        elif (
-            (cluster_within is None)
-            and (cluster_on is not None)
-            and (cluster_within_on is None)
-        ):
-            # Check inputs
-            if not cluster_on in self.metadata.columns:
-                raise KeyError(f"cluster_on {cluster_on} not in metadata.")
-            # Average
-            mc_average = self.cluster_averages(
-                clustering=cluster_on,
-                aggregations=weight_col_aggregations,
-                weight_col=weight_col,
-            )
-            # Cluster
-            mc_average.metadata["cluster"] = run_clustering(mc_average, None)
-            # Map back to self
-            cluster_map = {
-                row["source_cluster"]: row["cluster"]
-                for _, row in mc_average.metadata.iterrows()
-            }
-            self.metadata[save_name] = [
-                cluster_map[c] for c in self.metadata[cluster_on]
-            ]
-        # Cluster within+on
-        elif (
-            (cluster_within is None)
-            and (cluster_on is None)
-            and (cluster_within_on is not None)
-        ):
-            # Check inputs
-            if not (
-                (type(cluster_within_on) == tuple)
-                and (len(cluster_within_on) == 2)
-                and (type(cluster_within_on[0]) == str)
-                and (type(cluster_within_on[1]) == str)
-            ):
-                raise TypeError("cluster_within_on must be a tuple of two strings.")
-            if not cluster_within_on[0] in self.metadata.columns:
-                raise KeyError(
-                    f"cluster_within_on-->cluster_within {cluster_within_on[0]} not in metadata."
-                )
-            if not cluster_within_on[1] in self.metadata.columns:
-                raise KeyError(
-                    f"cluster_within_on-->cluster_on {cluster_within_on[1]} not in metadata."
-                )
-            # Prepare clustering
-            clusters = pd.Series(-1, index=self.metadata.index)  # -1 for int
-            num_clusters_so_far = 0
-            cluster_within, cluster_on = cluster_within_on
-            # Cluster within each cluster_within cluster (sorted: set order varies by run)
-            for c_idxs in groups_of(cluster_within):
-                # Motifs corresponding to cluster_within
-                c_mc = self[c_idxs]
-                # Average for cluster_on
-                c_mc_average = c_mc.cluster_averages(
-                    clustering=cluster_on,
-                    aggregations=weight_col_aggregations,
-                    weight_col=weight_col,
-                )
-                # Cluster
-                c_mc_average.metadata["cluster"] = run_clustering(c_mc_average, None)
-                # Map back to c_mc
-                c_cluster_map = {
-                    row["source_cluster"]: row["cluster"]
-                    for _, row in c_mc_average.metadata.iterrows()
-                }
-                c_clusters = [c_cluster_map[c] for c in c_mc[cluster_on]]
-                c_clusters = [c + num_clusters_so_far for c in c_clusters]
-                num_clusters_so_far += len(set(c_clusters))
-                # Map back to self
-                clusters.iloc[c_idxs] = c_clusters
-            self.metadata[save_name] = clusters
-        # If all are None, cluster on entire MotifCompendium
-        elif (
-            (cluster_within is None)
-            and (cluster_on is None)
-            and (cluster_within_on is None)
-        ):
-            self.metadata[save_name] = run_clustering(self, init_clustering_col)
-        # Otherwise, throw error
+        # Otherwise, cluster the entire MotifCompendium
         else:
-            raise ValueError(
-                "Only one of cluster_within, cluster_on, or cluster_within_on can be used at once."
-            )
+            self.metadata[save_name] = run_clustering(self)
         # Sort clusters by number of constituents
         if largest_clusters_first:
-            sorted_clusters = self.metadata[save_name].value_counts().index.tolist()
-            cluster_map = {
-                old_cluster: new_cluster
-                for new_cluster, old_cluster in enumerate(sorted_clusters)
-            }
-            self.metadata[save_name] = self.metadata[save_name].map(cluster_map)
+            self._largest_clusters_first(save_name)
+
+    def _groups_of(self, column: str) -> list[list[int]]:
+        """Motif indices per value of column, in sorted order (NaN rows excluded).
+
+        Values are sorted by type name, then value: groupby's order over values from a
+        set varies by run.
+        """
+        groups = self.metadata.groupby(column, sort=False, observed=True).indices
+        return [
+            groups[c].tolist()
+            for c in sorted(groups, key=lambda x: (type(x).__name__, x))
+        ]
+
+    def _largest_clusters_first(self, column: str) -> None:
+        """Renumbers the clusters in column by size: cluster 0 is the largest."""
+        sorted_clusters = self.metadata[column].value_counts().index.tolist()
+        cluster_map = {
+            old_cluster: new_cluster
+            for new_cluster, old_cluster in enumerate(sorted_clusters)
+        }
+        self.metadata[column] = self.metadata[column].map(cluster_map)
 
     def clustering_quality(
         self,

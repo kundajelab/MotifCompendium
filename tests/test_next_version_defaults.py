@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 import MotifCompendium
+import MotifCompendium.analysis.clustering as analysis_clustering
 import MotifCompendium.analysis.export as analysis_export
 import MotifCompendium.analysis.filtering as analysis_filtering
 import MotifCompendium.utils.clustering as utils_clustering
@@ -157,12 +158,23 @@ def test_medoid_reference_and_clustered_export(tmp_path):
 
 
 def test_cluster_default_chain():
+    """next_version's default cluster() chain is chain()'s default; cluster() runs one algorithm."""
     mc = _compendium()
     mc = mc[np.sum(np.abs(mc.motifs), axis=(1, 2)) > 0]
-    a, b = mc.copy(), mc.copy()
-    a.cluster(similarity_threshold=0.5)
-    b.cluster(algorithm=["cpm_leiden", "k_centroids"], similarity_threshold=0.5)
+    a, b, c = mc.copy(), mc.copy(), mc.copy()
+    analysis_clustering.chain(a, similarity_threshold=0.5)
+    analysis_clustering.chain(b, ["cpm_leiden", "k_centroids"], similarity_threshold=0.5)
     assert a["cluster"].equals(b["cluster"])
+    # The chain's steps: CPM Leiden, then K-centroids from its (unsorted) clustering
+    c.cluster("cpm_leiden", 0.5, "step", largest_clusters_first=False)
+    c.cluster("k_centroids", 0.5, "step", init_clustering_col="step")
+    assert a["cluster"].equals(c["step"])
+    # cluster()'s default is CPM Leiden alone
+    c.cluster(similarity_threshold=0.5)
+    c.cluster("cpm_leiden", 0.5, "cpm")
+    assert c["cluster"].equals(c["cpm"])
+    with pytest.raises(TypeError, match="chain"):
+        c.cluster(["cpm_leiden", "k_centroids"], 0.5)
 
 
 def test_cluster_averages_concat_split_and_quality_stats():

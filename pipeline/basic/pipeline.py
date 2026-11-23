@@ -14,9 +14,9 @@ import matplotlib.pyplot as plt
 import MotifCompendium
 import MotifCompendium.utils.config as utils_config
 import MotifCompendium.analysis.annotation as annotation
+import MotifCompendium.analysis.clustering as clustering
 import MotifCompendium.analysis.evaluation as evaluation
 import MotifCompendium.analysis.filtering as filtering
-import MotifCompendium.utils.clustering as utils_clustering
 import MotifCompendium.utils.loader as utils_loader
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.plotting as utils_plotting
@@ -1135,42 +1135,24 @@ if __name__ == "__main__":
                     logging.info(f"Clustering motifs using: {cluster_col_name}...")
                 if args.time:
                     start_time = time.time()
-                if args.cluster_on and args.cluster_within: # Cluster ON and WITHIN
-                    mc.cluster(
-                        algorithm=ClusterArgs.algorithm,
-                        similarity_threshold=sim_threshold,
-                        cluster_within_on=(args.cluster_within, args.cluster_on),
-                        cluster_on_weight=ClusterArgs.scaled_weight_col,
-                        save_name=cluster_col_name,
+                if args.cluster_on: # Cluster ON (and WITHIN)
+                    clustering.cluster_on(
+                        mc,
+                        args.cluster_on,
+                        ClusterArgs.algorithm,
+                        sim_threshold,
+                        cluster_col_name,
+                        cluster_within=args.cluster_within or None,
+                        weight_col=ClusterArgs.scaled_weight_col,
                         largest_clusters_first=True,
                         seeds=ClusterArgs.seeds,
                         **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm],
                     )
-                elif args.cluster_on and not args.cluster_within: # Cluster ON only
+                else: # Cluster WITHIN, or STANDARD
                     mc.cluster(
                         algorithm=ClusterArgs.algorithm,
                         similarity_threshold=sim_threshold,
-                        cluster_on=args.cluster_on,
-                        cluster_on_weight=ClusterArgs.scaled_weight_col,
-                        save_name=cluster_col_name,
-                        largest_clusters_first=True,
-                        seeds=ClusterArgs.seeds,
-                        **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm],
-                    )
-                elif not args.cluster_on and args.cluster_within: # Cluster WITHIN only
-                    mc.cluster(
-                        algorithm=ClusterArgs.algorithm,
-                        similarity_threshold=sim_threshold,
-                        cluster_within=args.cluster_within,
-                        save_name=cluster_col_name,
-                        largest_clusters_first=True,
-                        seeds=ClusterArgs.seeds,
-                        **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm],
-                    )
-                else: # Cluster STANDARD
-                    mc.cluster(
-                        algorithm=ClusterArgs.algorithm,
-                        similarity_threshold=sim_threshold,
+                        cluster_within=args.cluster_within or None,
                         save_name=cluster_col_name,
                         largest_clusters_first=True,
                         seeds=ClusterArgs.seeds,
@@ -1191,107 +1173,41 @@ if __name__ == "__main__":
                 if args.verbose:
                     logging.info(f"  Finished round: {mc[cluster_col_name].nunique()}...")
 
-                # Recursive cluster
+                # Recursive cluster, then force-cluster: on the cluster averages until unchanged, each pass cleaned up by K-means
+                recursive_kwargs = dict(
+                    weight_col=ClusterArgs.scaled_weight_col,
+                    reassign_algorithm=ClusterArgs.algorithm_clean if args.sim_threshold_clean else None,
+                    reassign_kwargs={"assignment_threshold": args.sim_threshold_clean},
+                    reassign_within=False,
+                    max_iterations=ClusterArgs.max_iter,
+                    log=(lambda message: logging.info(f"  {message}")) if args.verbose else None,
+                )
                 if args.cluster_recursive:
-                    membership_cluster = mc[cluster_col_name]
                     if args.verbose:
-                            logging.info(f"Recursively clustering using: {cluster_col_name}")
-                    for i in range(ClusterArgs.max_iter):
-                        if args.verbose:
-                            logging.info(f"  Iteration {i+1}... ({mc[cluster_col_name].nunique()} clusters)")
-                        if args.cluster_within:
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm,
-                                similarity_threshold=sim_threshold,
-                                cluster_within_on=(args.cluster_within, cluster_col_name),
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=cluster_col_name,
-                                largest_clusters_first=True,
-                                seeds=ClusterArgs.seeds,
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm],
-                            )
-                        else:
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm,
-                                similarity_threshold=sim_threshold,
-                                cluster_on=cluster_col_name,
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=cluster_col_name,
-                                largest_clusters_first=True,
-                                seeds=ClusterArgs.seeds,
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm],
-                            )
-                        # Clean up: K-means cluster
-                        if args.sim_threshold_clean:
-                            if args.verbose:
-                                logging.info(f"  Cleaning up {i+1}... ({mc[cluster_col_name].nunique()} clusters)")
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_clean,
-                                assignment_threshold=args.sim_threshold_clean,
-                                init_clustering_col=cluster_col_name,
-                                weight_col=ClusterArgs.scaled_weight_col,
-                                save_name=cluster_col_name,
-                                largest_clusters_first=True,
-                            )
-                        # Check convergence
-                        new_membership_cluster = mc[cluster_col_name]
-                        if np.array_equal(membership_cluster, new_membership_cluster):
-                            if args.verbose:
-                                logging.info(f"  Finished round: {mc[cluster_col_name].nunique()}...")
-                            break
-                        else:
-                            membership_cluster = new_membership_cluster
-
-                # Force-cluster
+                        logging.info(f"Recursively clustering using: {cluster_col_name}")
+                    clustering.recursive(
+                        mc,
+                        ClusterArgs.algorithm,
+                        sim_threshold,
+                        cluster_col_name,
+                        cluster_within=args.cluster_within or None,
+                        seeds=ClusterArgs.seeds,
+                        **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm],
+                        **recursive_kwargs,
+                    )
                 if args.sim_threshold_force:
-                    membership_cluster = mc[cluster_col_name]
                     if args.verbose:
                         logging.info(f"Force-clustering motifs using: {ClusterArgs.algorithm_force}_{args.sim_threshold_force}...")
-                    for i in range(ClusterArgs.max_iter):
-                        if args.verbose:
-                            logging.info(f"  Iteration {i+1}... ({mc[cluster_col_name].nunique()} clusters)")
-                        if args.cluster_within:
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_force,
-                                similarity_threshold=args.sim_threshold_force,
-                                cluster_within_on=(args.cluster_within, cluster_col_name),
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=cluster_col_name,
-                                largest_clusters_first=True,
-                                seed=ClusterArgs.seeds[0],
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
-                            )
-                        else:
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_force,
-                                similarity_threshold=args.sim_threshold_force,
-                                cluster_on=cluster_col_name,
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=cluster_col_name,
-                                largest_clusters_first=True,
-                                seed=ClusterArgs.seeds[0],
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
-                            )
-                        # Clean up: K-means cluster
-                        if args.sim_threshold_clean:
-                            if args.verbose:
-                                logging.info(f"  Cleaning up {i+1}... ({mc[cluster_col_name].nunique()} clusters)")
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_clean,
-                                assignment_threshold=args.sim_threshold_clean,
-                                init_clustering_col=cluster_col_name,
-                                weight_col=ClusterArgs.scaled_weight_col,
-                                save_name=cluster_col_name,
-                                largest_clusters_first=True,
-                            )
-                        # Check convergence
-                        new_membership_cluster = mc[cluster_col_name]
-                        if np.array_equal(membership_cluster, new_membership_cluster):
-                            if args.verbose:
-                                logging.info(f"  Finished round: {mc[cluster_col_name].nunique()}...")
-                            break
-                        else:
-                            membership_cluster = new_membership_cluster
+                    clustering.recursive(
+                        mc,
+                        ClusterArgs.algorithm_force,
+                        args.sim_threshold_force,
+                        cluster_col_name,
+                        cluster_within=args.cluster_within or None,
+                        seed=ClusterArgs.seeds[0],
+                        **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
+                        **recursive_kwargs,
+                    )
 
                 if args.verbose:
                     logging.info(f"Total number of clusters ({cluster_col_name}): {mc[cluster_col_name].nunique()}")
@@ -1308,12 +1224,13 @@ if __name__ == "__main__":
                         logging.info(f"Meta-clustering motifs using: {ClusterArgs.algorithm_meta}_{args.sim_threshold_meta}{recursive_name or ''}{force_name or ''}...")
                     if args.time:
                         start_time = time.time()
-                    mc.cluster(
-                        algorithm=ClusterArgs.algorithm_meta,
-                        similarity_threshold=args.sim_threshold_meta,
-                        cluster_on=cluster_col_name,
-                        cluster_on_weight=ClusterArgs.scaled_weight_col,
-                        save_name=metacluster_col_name,
+                    clustering.cluster_on(
+                        mc,
+                        cluster_col_name,
+                        ClusterArgs.algorithm_meta,
+                        args.sim_threshold_meta,
+                        metacluster_col_name,
+                        weight_col=ClusterArgs.scaled_weight_col,
                         largest_clusters_first=True,
                         seeds=ClusterArgs.seeds,
                         **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_meta],
@@ -1333,86 +1250,31 @@ if __name__ == "__main__":
                     if args.verbose:
                         logging.info(f"  Finished round: {mc[metacluster_col_name].nunique()}...")
 
-                    # Recursive cluster:
+                    # Recursive cluster, then force-cluster
                     if args.cluster_recursive:
-                        membership_metacluster = mc[metacluster_col_name]
                         if args.verbose:
-                                logging.info(f"Recursively clustering using: {metacluster_col_name}")
-                        for i in range(ClusterArgs.max_iter):
-                            if args.verbose:
-                                logging.info(f"  Iteration {i+1}... ({mc[metacluster_col_name].nunique()} clusters)")
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_meta,
-                                similarity_threshold=args.sim_threshold_meta,
-                                cluster_on=metacluster_col_name,
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=metacluster_col_name,
-                                largest_clusters_first=True,
-                                seeds=ClusterArgs.seeds,
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_meta],
-                            )
-
-                            # Clean up: K-means cluster
-                            if args.sim_threshold_clean:
-                                if args.verbose:
-                                    logging.info(f"Cleaning up motifs using: {clean_name}... ({mc[metacluster_col_name].nunique()} clusters)")
-                                mc.cluster(
-                                    algorithm=ClusterArgs.algorithm_clean,
-                                    assignment_threshold=args.sim_threshold_clean,
-                                    init_clustering_col=metacluster_col_name,
-                                    weight_col=ClusterArgs.scaled_weight_col,
-                                    save_name=metacluster_col_name,
-                                    largest_clusters_first=True,
-                                )
-
-                            # Check convergence
-                            new_membership_metacluster = mc[metacluster_col_name]
-                            if np.array_equal(membership_metacluster, new_membership_metacluster):
-                                if args.verbose:
-                                    logging.info(f"  Finished round: {mc[metacluster_col_name].nunique()}...")
-                                break
-                            else:
-                                membership_metacluster = new_membership_metacluster
-
-                    # Force-cluster:
+                            logging.info(f"Recursively clustering using: {metacluster_col_name}")
+                        clustering.recursive(
+                            mc,
+                            ClusterArgs.algorithm_meta,
+                            args.sim_threshold_meta,
+                            metacluster_col_name,
+                            seeds=ClusterArgs.seeds,
+                            **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_meta],
+                            **recursive_kwargs,
+                        )
                     if args.sim_threshold_force:
-                        membership_metacluster = mc[metacluster_col_name]
                         if args.verbose:
                             logging.info(f"Force-clustering motifs using: {ClusterArgs.algorithm_force}_{args.sim_threshold_force}...")
-                        for i in range(ClusterArgs.max_iter):
-                            if args.verbose:
-                                logging.info(f"  Iteration {i+1}... ({mc[metacluster_col_name].nunique()} clusters)")
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_force,
-                                similarity_threshold=args.sim_threshold_force,
-                                cluster_on=metacluster_col_name,
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=metacluster_col_name,
-                                largest_clusters_first=True,
-                                seed=ClusterArgs.seeds[0],
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
-                            )
-                            # Clean up: K-means cluster
-                            if args.sim_threshold_clean:
-                                if args.verbose:
-                                    logging.info(f"Cleaning up motifs using: {clean_name}... ({mc[metacluster_col_name].nunique()} clusters)")
-                                mc.cluster(
-                                    algorithm=ClusterArgs.algorithm_clean,
-                                    assignment_threshold=args.sim_threshold_clean,
-                                    init_clustering_col=metacluster_col_name,
-                                    weight_col=ClusterArgs.scaled_weight_col,
-                                    save_name=metacluster_col_name,
-                                    largest_clusters_first=True,
-                                )
-
-                            # Check convergence
-                            new_membership_metacluster = mc[metacluster_col_name]
-                            if np.array_equal(membership_metacluster, new_membership_metacluster):
-                                if args.verbose:
-                                    logging.info(f"  Finished round: {mc[metacluster_col_name].nunique()}...")
-                                break
-                            else:
-                                membership_metacluster = new_membership_metacluster
+                        clustering.recursive(
+                            mc,
+                            ClusterArgs.algorithm_force,
+                            args.sim_threshold_force,
+                            metacluster_col_name,
+                            seed=ClusterArgs.seeds[0],
+                            **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
+                            **recursive_kwargs,
+                        )
 
                     if args.verbose:
                         logging.info(f"Total number of meta-clusters ({metacluster_col_name}): {mc[metacluster_col_name].nunique()}")
@@ -1453,83 +1315,33 @@ if __name__ == "__main__":
                     if args.verbose:
                         logging.info(f"  Finished round: {mc[subcluster_col_name].nunique()}...")
 
-                    # Recursive cluster:
+                    # Recursive cluster, then force-cluster
                     if args.cluster_recursive:
-                        membership_subcluster = mc[subcluster_col_name]
                         if args.verbose:
-                                logging.info(f"Recursively clustering using: {subcluster_col_name}")
-                        for i in range(ClusterArgs.max_iter):
-                            if args.verbose:
-                                logging.info(f"  Iteration {i+1}... ({mc[subcluster_col_name].nunique()} clusters)")
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_sub,
-                                similarity_threshold=args.sim_threshold_sub,
-                                cluster_within_on=(cluster_col_name, subcluster_col_name),
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=subcluster_col_name,
-                                largest_clusters_first=True,
-                                seeds=ClusterArgs.seeds,
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_sub],
-                            )
-                            # Clean up: K-means cluster
-                            if args.sim_threshold_clean:
-                                if args.verbose:
-                                    logging.info(f"  Cleaning up {i+1}... ({mc[subcluster_col_name].nunique()} clusters)")
-                                mc.cluster(
-                                    algorithm=ClusterArgs.algorithm_clean,
-                                    assignment_threshold=args.sim_threshold_clean,
-                                    init_clustering_col=subcluster_col_name,
-                                    weight_col=ClusterArgs.scaled_weight_col,
-                                    save_name=subcluster_col_name,
-                                    largest_clusters_first=True,
-                                )
-
-                            # Check convergence
-                            new_membership_subcluster = mc[subcluster_col_name]
-                            if np.array_equal(membership_subcluster, new_membership_subcluster):
-                                if args.verbose:
-                                    logging.info(f"  Finished round: {mc[subcluster_col_name].nunique()}...")
-                                break
-                            else:
-                                membership_subcluster = new_membership_subcluster
-                    # Force-cluster:
+                            logging.info(f"Recursively clustering using: {subcluster_col_name}")
+                        clustering.recursive(
+                            mc,
+                            ClusterArgs.algorithm_sub,
+                            args.sim_threshold_sub,
+                            subcluster_col_name,
+                            cluster_within=cluster_col_name,
+                            seeds=ClusterArgs.seeds,
+                            **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_sub],
+                            **recursive_kwargs,
+                        )
                     if args.sim_threshold_force:
-                        membership_subcluster = mc[subcluster_col_name]
                         if args.verbose:
                             logging.info(f"Force-clustering motifs using: {ClusterArgs.algorithm_force}_{args.sim_threshold_force}...")
-                        for i in range(ClusterArgs.max_iter):
-                            if args.verbose:
-                                logging.info(f"  Iteration {i+1}... ({mc[subcluster_col_name].nunique()} clusters)")
-                            mc.cluster(
-                                algorithm=ClusterArgs.algorithm_force,
-                                similarity_threshold=args.sim_threshold_force,
-                                cluster_within_on=(cluster_col_name, subcluster_col_name),
-                                cluster_on_weight=ClusterArgs.scaled_weight_col,
-                                save_name=subcluster_col_name,
-                                largest_clusters_first=True,
-                                seed=ClusterArgs.seeds[0],
-                                **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
-                            )
-                            # Clean up: K-means cluster
-                            if args.sim_threshold_clean:
-                                if args.verbose:
-                                    logging.info(f"  Cleaning up {i+1}... ({mc[subcluster_col_name].nunique()} clusters)")
-                                mc.cluster(
-                                    algorithm=ClusterArgs.algorithm_clean,
-                                    assignment_threshold=args.sim_threshold_clean,
-                                    init_clustering_col=subcluster_col_name,
-                                    weight_col=ClusterArgs.scaled_weight_col,
-                                    save_name=subcluster_col_name,
-                                    largest_clusters_first=True,
-                                )
-                            # Check convergence
-                            new_membership_subcluster = mc[subcluster_col_name]
-                            if np.array_equal(membership_subcluster, new_membership_subcluster):
-                                if args.verbose:
-                                    logging.info(f"  Finished round: {mc[subcluster_col_name].nunique()}...")
-                                break
-                            else:
-                                membership_subcluster = new_membership_subcluster
+                        clustering.recursive(
+                            mc,
+                            ClusterArgs.algorithm_force,
+                            args.sim_threshold_force,
+                            subcluster_col_name,
+                            cluster_within=cluster_col_name,
+                            seed=ClusterArgs.seeds[0],
+                            **ClusterArgs.algorithm_kwargs[ClusterArgs.algorithm_force],
+                            **recursive_kwargs,
+                        )
 
                     if args.verbose:
                         logging.info(f"Total number of sub-clusters ({subcluster_col_name}): {mc[subcluster_col_name].nunique()}")

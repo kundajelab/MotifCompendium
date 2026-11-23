@@ -1,7 +1,9 @@
-"""cluster(cluster_within=..., cluster_on_weight=...): allowed, as in next_version.
+"""next_version's cluster(cluster_within=..., cluster_on_weight=...) and its other multi-step calls.
 
-cluster_on_weight acts as weight_col: with cluster_within, each cluster_within group is clustered
-with its motifs' weights (next_version af2c29c). The memberships are compared with next_version's
+In next_version, cluster_on_weight acts as weight_col: with cluster_within, each cluster_within
+group is clustered with its motifs' weights (next_version af2c29c). In v1 these calls are the
+recipes of MotifCompendium.analysis.clustering (chain(), cluster_on(), with weight_col), and
+cluster() raises on the next_version arguments. The memberships are compared with next_version's
 on the tutorial compendium when next_version (NEXT_VERSION_ROOT, or the default path below) and
 the tutorial data are available, each version run in its own process.
 """
@@ -17,6 +19,7 @@ import pandas as pd
 import pytest
 
 import MotifCompendium
+import MotifCompendium.analysis.clustering as analysis_clustering
 import MotifCompendium.utils.clustering as utils_clustering
 
 _NV_ROOT = os.environ.get(
@@ -24,11 +27,18 @@ _NV_ROOT = os.environ.get(
 )
 _TUTORIAL_CACHE = os.path.expanduser("~/.cache/MotifCompendium/data/tutorial_data/0")
 
-# Run by each version: the tutorial compendium's memberships for these calls
+# Run by each version: the tutorial compendium's memberships for these calls (next_version's
+#   cluster() arguments; v1 runs them as its recipes)
 _SCRIPT = """
 import json, sys, warnings
+import numpy as np
 import MotifCompendium
 MotifCompendium.set_compute_options(max_cpus=2)
+try:
+    import MotifCompendium.analysis.clustering as ac
+    V1 = hasattr(ac, "chain")
+except ImportError:
+    V1 = False
 d = sys.argv[1]
 mc = MotifCompendium.build_from_modisco(
     {"cardiomyocyte": d + "/cardiomyocyte_modisco.h5", "endothelial": d + "/endothelial_modisco.h5"}
@@ -45,14 +55,73 @@ calls = {
     "within_on_w": dict(
         similarity_threshold=0.85, cluster_within_on=("model", "c95"), cluster_on_weight="num_seqlets"
     ),
+    "on_w": dict(similarity_threshold=0.85, cluster_on="c95", cluster_on_weight="num_seqlets"),
+    "on_cpm": dict(algorithm="cpm_leiden", similarity_threshold=0.8, cluster_on="c95"),
 }
+
+
+def run(name, kwargs):
+    if not V1:
+        mc.cluster(save_name=name, **kwargs)
+        return
+    kwargs = dict(kwargs)
+    if "cluster_on_weight" in kwargs:
+        kwargs["weight_col"] = kwargs.pop("cluster_on_weight")
+    if "cluster_within_on" in kwargs:
+        kwargs["cluster_within"], kwargs["cluster_on"] = kwargs.pop("cluster_within_on")
+    algorithm = kwargs.pop("algorithm", ("cpm_leiden", "k_centroids"))  # next_version's default
+    if "cluster_on" in kwargs:
+        ac.cluster_on(mc, kwargs.pop("cluster_on"), algorithm, save_name=name, **kwargs)
+    else:
+        ac.chain(mc, algorithm, save_name=name, **kwargs)
+
+
+
+
+def recursive(name, within):
+    # The atlas pipelines' clustering: recursive() in v1, its loops in next_version
+    reassign = dict(assignment_threshold=0.1, n_iterations=-1)
+    if V1:
+        common = dict(cluster_within=within, weight_col="num_seqlets", reassign_kwargs=reassign)
+        ac.recursive(mc, "cpm_leiden", 0.8, name, initialize=True, max_iterations=3,
+                     n_iterations=-1, seeds=[100, 200], **common)
+        ac.recursive(mc, "dcc", 0.85, name, max_iterations=50, density=1.0, seed=100, **common)
+        return
+    within_kw = {} if within is None else {"cluster_within": within}
+    on = {"cluster_on": name} if within is None else {"cluster_within_on": (within, name)}
+
+    def reassign_step():
+        mc.cluster(algorithm="k_centroids", save_name=name, init_clustering_col=name,
+                   weight_col="num_seqlets", **reassign, **within_kw)
+
+    mc.cluster(algorithm="cpm_leiden", similarity_threshold=0.8, save_name=name,
+               n_iterations=-1, seeds=[100, 200], **within_kw)
+    reassign_step()
+    membership = mc[name]
+    for alg, thr, n, akw in [("cpm_leiden", 0.8, 3, {"n_iterations": -1, "seeds": [100, 200]}),
+                             ("dcc", 0.85, 50, {"density": 1.0, "seed": 100})]:
+        for i in range(n):
+            mc.cluster(algorithm=alg, similarity_threshold=thr, save_name=name,
+                       cluster_on_weight="num_seqlets", **on, **akw)
+            reassign_step()
+            new_membership = mc[name]
+            if np.array_equal(membership, new_membership):
+                break
+            membership = new_membership
+
+
 out = {"name": [str(x) for x in mc["name"]], "warnings": {}}
 for name, kwargs in calls.items():
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        mc.cluster(save_name=name, **kwargs)
+        run(name, kwargs)
     out[name] = [int(x) for x in mc[name]]
     out["warnings"][name] = [x.category.__name__ for x in w if "cluster_on_weight" in str(x.message)]
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    for name, within in [("recursive", None), ("recursive_within", "model")]:
+        recursive(name, within)
+        out[name] = [int(x) for x in mc[name]]
 json.dump(out, open(sys.argv[2], "w"))
 """
 
@@ -82,37 +151,36 @@ def _compendium(n=40, length=10, seed=0):
 @pytest.mark.parametrize("threshold", [0.6, 0.75, 0.9])
 def test_cluster_within_cluster_on_weight(threshold):
     mc = _compendium()
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        mc.cluster(
-            similarity_threshold=threshold,
-            save_name="on_weight",
-            cluster_within="group",
-            cluster_on_weight="w",
-        )
-    assert not [x for x in w if "cluster_on_weight" in str(x.message)]  # No warning
-    mc.cluster(
+    # next_version's cluster(cluster_within=, cluster_on_weight=) is chain(cluster_within=, weight_col=)
+    analysis_clustering.chain(
+        mc,
         similarity_threshold=threshold,
         save_name="weight_col",
         cluster_within="group",
         weight_col="w",
     )
-    assert mc["on_weight"].tolist() == mc["weight_col"].tolist()  # cluster_on_weight is weight_col
-    # Each group clustered with its motifs' weights (next_version's definition)
+    with pytest.raises(TypeError, match="weight_col"):
+        mc.cluster(
+            similarity_threshold=threshold, cluster_within="group", cluster_on_weight="w"
+        )
+    # Each group clustered with its motifs' weights (next_version's definition): CPM Leiden,
+    #   then K-centroids from its clustering
     for group in sorted(set(mc["group"])):
         sub = mc[mc["group"] == group]
+        cpm = utils_clustering.cluster(sub.similarity, threshold, "cpm_leiden")
         expected = utils_clustering.cluster(
+            sub.similarity,
+            threshold,
+            "k_centroids",
             motifs=sub.motifs,
-            similarity_matrix=sub.similarity,
             alignment_rc_matrix=sub.alignment_rc,
             alignment_h_matrix=sub.alignment_h,
+            init_membership=np.asarray(cpm),
             weights=sub["w"].to_numpy(),
-            similarity_threshold=threshold,
-            algorithm=["cpm_leiden", "k_centroids"],
         )
-        assert _partition(sub["on_weight"]) == _partition(expected)
-        others = mc[mc["group"] != group]["on_weight"]
-        assert set(sub["on_weight"]).isdisjoint(others)  # No cluster across groups
+        assert _partition(sub["weight_col"]) == _partition(expected)
+        others = mc[mc["group"] != group]["weight_col"]
+        assert set(sub["weight_col"]).isdisjoint(others)  # No cluster across groups
 
 
 def test_cluster_within_on_weight_next_version(tmp_path):
@@ -138,7 +206,8 @@ def test_cluster_within_on_weight_next_version(tmp_path):
         results[version] = json.loads(out.read_text())
     v1, nv = results["v1"], results["next_version"]
     assert v1["name"] == nv["name"]
-    for call in ["c95", "within_w", "within", "within_w_cc", "within_cc", "within_on_w"]:
+    calls = ["c95", "within_w", "within", "within_w_cc", "within_cc", "within_on_w", "on_w", "on_cpm"]
+    for call in calls + ["recursive", "recursive_within"]:
         assert v1[call] == nv[call], call
     # The weights change these memberships, so the comparison covers them
     assert _partition(v1["within_w"]) != _partition(v1["within"])
