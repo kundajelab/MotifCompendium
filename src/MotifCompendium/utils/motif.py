@@ -221,6 +221,45 @@ def trim_motif(motif: np.ndarray, importance: float | int = 0):
     return motif[min_index:max_index]
 
 
+def l1_norm_position(motifs: np.ndarray) -> np.ndarray:
+    """Normalizes each position of each motif, so that its values sum to 1.
+
+    Each position's values are divided by their sum (for a non-negative motif, its
+    letter probabilities). A position whose values sum to 0 becomes all zero.
+
+    Args:
+        motifs: A (L, 4) motif or (N, L, 4) motif stack.
+
+    Returns:
+        The position-normalized motif or motif stack.
+    """
+    norm = np.sum(motifs, axis=-1, keepdims=True)
+    return np.divide(
+        motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm != 0
+    )
+
+
+@single_or_many_motifs
+def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
+    """L1 normalizes each motif, so that the absolute values of each motif sum to 1.
+
+    An all-zero motif stays all zero.
+
+    Args:
+        motifs: A (L, 4) motif or (N, L, 4) motif stack.
+
+    Returns:
+        The L1 normalized motif or motif stack.
+    """
+    norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
+    return np.divide(
+        motifs,
+        norm,
+        out=np.zeros_like(motifs, dtype=np.result_type(motifs.dtype, np.float32)),
+        where=(norm != 0),
+    )
+
+
 ################################
 # OPERATIONS ON ALIGNED MOTIFS #
 ################################
@@ -618,28 +657,39 @@ def normalized_last_axis_entropy(x: np.ndarray) -> np.ndarray:
 
 
 @single_or_many_motifs
-def ic_scale(motifs: np.ndarray) -> np.ndarray:
+def ic_scale(motifs: np.ndarray, *, invert: bool = False) -> np.ndarray:
     """Rescale a motif/stack by per position information content.
 
     Each position in the motif is scaled by the information content at that position.
     The information content at a position is computed as 1 - base4entropy of the per
-    base importance at that position.
+    base importance at that position. If invert is True, each position is divided by its
+    information content instead.
 
     Args:
         motifs: A (L, 4) motif or (N, L, 4) motif stack.
+        invert: Whether to divide each position by its information content instead of
+          multiplying by it. Positions with an information content of 0 are set to 0.
 
     Returns:
-        An information content scaled (L, 4) motif or (N, L, 4) motif stack.
+        An information content scaled (L, 4) motif or (N, L, 4) motif stack, or with
+          invert, one scaled by the inverse of the information content.
 
     Note:
         If a position only has one base at a position, it will not change. If only two
           bases are present but are represented equally, their weights will be halved.
           And if all bases are present and represented equally, the weights will for all
           bases at that position will be set to 0.
+        Scaling a position does not change its information content, so
+          ic_scale(ic_scale(m), invert=True) recovers m (up to floating-point rounding),
+          except at the positions that ic_scale() set to 0.
     """
     x_abs = np.abs(motifs)
     entropy = normalized_last_axis_entropy(x_abs)  # (N, L, 1)
     ic = 1 - entropy
+    if invert:
+        return np.divide(
+            motifs, ic, out=np.zeros_like(motifs, dtype=motifs.dtype), where=(ic != 0)
+        )
     return motifs * ic
 
 
@@ -652,45 +702,6 @@ def abs_ic_scale_normalize(x: np.ndarray) -> np.ndarray:
     x = np.abs(x)
     x = ic_scale(x)
     return l1_norm_motif(x)
-
-
-def l1_norm_position(motifs: np.ndarray) -> np.ndarray:
-    """Normalizes each position of each motif, so that its values sum to 1.
-
-    Each position's values are divided by their sum (for a non-negative motif, its
-    letter probabilities). A position whose values sum to 0 becomes all zero.
-
-    Args:
-        motifs: A (L, 4) motif or (N, L, 4) motif stack.
-
-    Returns:
-        The position-normalized motif or motif stack.
-    """
-    norm = np.sum(motifs, axis=-1, keepdims=True)
-    return np.divide(
-        motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm != 0
-    )
-
-
-@single_or_many_motifs
-def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
-    """L1 normalizes each motif, so that the absolute values of each motif sum to 1.
-
-    An all-zero motif stays all zero.
-
-    Args:
-        motifs: A (L, 4) motif or (N, L, 4) motif stack.
-
-    Returns:
-        The L1 normalized motif or motif stack.
-    """
-    norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
-    return np.divide(
-        motifs,
-        norm,
-        out=np.zeros_like(motifs, dtype=np.result_type(motifs.dtype, np.float32)),
-        where=(norm != 0),
-    )
 
 
 @single_or_many_motifs
