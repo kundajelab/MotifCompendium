@@ -1,4 +1,5 @@
 import functools
+import inspect
 import warnings
 
 import numpy as np
@@ -272,6 +273,20 @@ def _calculate_metrics(func):
             results[idxs] = trimmed_results
         return results[0] if single else results
 
+    # The signature shown (help, Sphinx, tools/check_client_api.py): func's plus trim_importance (functools.wraps
+    # would otherwise show func's alone)
+    signature = inspect.signature(func)
+    wrapper.__signature__ = signature.replace(
+        parameters=[
+            *signature.parameters.values(),
+            inspect.Parameter(
+                "trim_importance",
+                inspect.Parameter.KEYWORD_ONLY,
+                default=None,
+                annotation=float | int | None,
+            ),
+        ]
+    )
     return wrapper
 
 
