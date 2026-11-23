@@ -1621,7 +1621,7 @@ def run_encode_composite(args):
     mc_encode_composite[ReferenceMatchCols.ref_name_col] = mc_encode_composite.metadata[
         [f'{ReferenceMatchCols.ref_col}_name{submotif_i}' for submotif_i in range(MotifMatchArgs.max_submotifs)]
     ].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1
     )
 
