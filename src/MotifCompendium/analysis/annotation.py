@@ -1659,7 +1659,7 @@ def _annotate_per_round(
                     match_alignment_rc = top_alignment_rc  # (N,)
 
                 # Subtract best match component (always using single best match)
-                my_motifs = utils_motif.remove_motif_component(
+                my_motifs, _ = utils_motif.remove_motif_component(
                     my_motifs,
                     top_match_motif,
                     top_alignment_rc,
@@ -1860,8 +1860,9 @@ def _remove_monomer(
         The (N, L, 4) residuals after the removal, the (N, L, 4) removed components (0
           where the monomer is not a good match) and the (N,) bool mask of good matches.
     """
-    # The removed component, and what is left of the motif (not clipped, unlike
-    # utils_motif.remove_motif_component(): the composite's match score reads both)
+    # The removed component, and what is left of the motif (not clipped, as
+    # utils_motif.remove_motif_component(clip=False): the composite's match score reads
+    # both)
     potential_reconstruction = utils_motif.motif_component(
         previous_residual, monomers, alignment_rc, alignment_h
     )

@@ -317,7 +317,7 @@ def assign_direct_composite(
         match_idx[~match_mask] = -1
         match_motif[~match_mask] = 0
         # Subtract best match
-        my_motifs = utils_motif.remove_motif_component(
+        my_motifs, _ = utils_motif.remove_motif_component(
             my_motifs,
             match_motif,
             alignment_rc,
@@ -365,7 +365,7 @@ def assign_direct_composite(
     
                 # Subtract best match
                 if match_mask.any():
-                    my_motifs = utils_motif.remove_motif_component(
+                    my_motifs, _ = utils_motif.remove_motif_component(
                         my_motifs,
                         match_motif,
                         alignment_rc,

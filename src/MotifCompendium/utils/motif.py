@@ -32,57 +32,6 @@ def single_or_many_motifs(func):
     return wrapper
 
 
-def calculate_metrics(func):
-    """Decorator for motif metrics: single or many motifs, plus optional flank trimming.
-
-    Wraps func with single_or_many_motifs() and adds a keyword-only trim_importance. When it
-    is None (the default), func is called on the motifs as given. Otherwise each motif is
-    trimmed as trim_motif() trims it (left untrimmed if no position passes the threshold),
-    L1 normalized, and func is called once per trimmed length on all motifs of that length.
-    """
-    decorated = single_or_many_motifs(func)
-
-    @functools.wraps(func)
-    def wrapper(motifs, *args, trim_importance: float | int | None = None, **kwargs):
-        validate_motif(motifs)
-        # No trim
-        if trim_importance is None:
-            return decorated(motifs, *args, **kwargs)
-        if not (
-            isinstance(trim_importance, (int, float)) and 0 <= trim_importance <= 1
-        ):
-            raise ValueError("trim_importance must be a number in [0, 1].")
-        single = motifs.ndim == 2
-        if single:
-            motifs = motifs[np.newaxis, :, :]  # (1, L, 4)
-        N, L, _ = motifs.shape
-        if N == 0:
-            raise ValueError("Cannot compute metrics for an empty motif stack.")
-        per_position_totals = np.sum(np.abs(motifs), axis=2)  # (N, L)
-        included_positions = per_position_totals > trim_importance * np.sum(
-            per_position_totals, axis=1, keepdims=True
-        )  # (N, L)
-        kept = included_positions.any(axis=1)
-        starts = np.where(kept, np.argmax(included_positions, axis=1), 0)
-        lengths = (
-            np.where(kept, L - np.argmax(included_positions[:, ::-1], axis=1), L)
-            - starts
-        )
-        results = None
-        for length in np.unique(lengths):
-            idxs = np.flatnonzero(lengths == length)
-            trimmed = l1_norm_motif(
-                motifs[idxs[:, None], starts[idxs, None] + np.arange(length)]
-            )  # (n, length, 4)
-            trimmed_results = decorated(trimmed, *args, **kwargs)
-            if results is None:
-                results = np.empty(N, dtype=np.asarray(trimmed_results).dtype)
-            results[idxs] = trimmed_results
-        return results[0] if single else results
-
-    return wrapper
-
-
 def validate_motif(motifs: np.ndarray) -> None:
     """Validate that a variable represents a motif/stack."""
     if not isinstance(motifs, np.ndarray):
@@ -260,9 +209,6 @@ def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
     )
 
 
-################################
-# OPERATIONS ON ALIGNED MOTIFS #
-################################
 @single_or_many_motifs
 def view_motif_from_position_range(
     motifs: np.ndarray,
@@ -553,17 +499,20 @@ def remove_motif_component(
     remove_motifs: np.ndarray,
     alignment_rc: np.ndarray,
     alignment_h: np.ndarray,
-) -> np.ndarray:
+    *,
+    clip: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
     """Remove the component of one set of motifs from another set of motifs.
 
     Given a set of motifs of interest, main_motifs, and another set of motifs,
     remove_motifs, whose component you want to remove from main_motifs, remove the
     component of remove_motifs from main_motifs. Removal is done by subtracting the
     projection of main_motifs onto remove_motifs from main_motifs (see
-    motif_component()). Values of the residual whose sign is opposite to that of the motif
-    (by its sum) are then set to 0: negative values of positive motifs and positive values
-    of negative motifs. Alignment information of how to reverse complement and shift the
-    main_motifs to align with remove_motifs is also required.
+    motif_component()). If clip is True, values of the residual whose sign is opposite
+    to that of the motif (by its sum) are then set to 0: negative values of positive
+    motifs and positive values of negative motifs. Alignment information of how to
+    reverse complement and shift remove_motifs to align with main_motifs is also
+    required.
 
     Args:
         main_motifs: A (N, L, 4) motif stack representing the motifs from which
@@ -578,16 +527,39 @@ def remove_motif_component(
           remove_motifs align with main_motifs. alignment_h[i] represents how many
           positions to the right remove_motifs[i] must be shifted to align with
           main_motifs[i].
+        clip: Whether to clip the residual to the sign of each motif (keyword-only). If
+          False, the residual is the plain difference
+          main_motifs - scaled_removed_motifs.
 
     Returns:
-        A (N, L, 4) motif stack: main_motifs after the components of remove_motifs have
-          been removed from them, clipped to the sign of each motif.
+        A tuple (main_motifs_updated, scaled_removed_motifs) of (N, L, 4) motif stacks.
+          main_motifs_updated is main_motifs after the components of remove_motifs have
+          been removed from them (clipped to the sign of each motif if clip is True).
+          scaled_removed_motifs holds the subtracted components: each
+          remove_motifs[i], aligned to main_motifs[i] and scaled by the scalar
+          projection of main_motifs[i] onto it, as motif_component() returns them.
+
+    Note:
+        With clip=True, main_motifs - main_motifs_updated differs from
+          scaled_removed_motifs wherever the residual was clipped.
+
+    Example:
+        >>> updated, removed = remove_motif_component(
+        ...     main_motifs, remove_motifs, alignment_rc, alignment_h
+        ... )
+        >>> residual, _ = remove_motif_component(
+        ...     main_motifs, remove_motifs, alignment_rc, alignment_h, clip=False
+        ... )
+        >>> np.allclose(residual + removed, main_motifs)
+        True
     """
-    return _clip_to_motif_sign(
-        main_motifs
-        - motif_component(main_motifs, remove_motifs, alignment_rc, alignment_h),
-        main_motifs,
+    scaled_removed_motifs = motif_component(
+        main_motifs, remove_motifs, alignment_rc, alignment_h
     )
+    main_motifs_updated = main_motifs - scaled_removed_motifs
+    if clip:
+        main_motifs_updated = _clip_to_motif_sign(main_motifs_updated, main_motifs)
+    return main_motifs_updated, scaled_removed_motifs
 
 
 def _clip_to_motif_sign(residuals: np.ndarray, motifs: np.ndarray) -> np.ndarray:
@@ -604,10 +576,19 @@ def motif_component(
 ) -> np.ndarray:
     """The component of each of main_motifs along its (aligned) motif of remove_motifs.
 
-    The projection of main_motifs[i] onto remove_motifs[i], aligned to main_motifs[i]
-    (alignment_rc and alignment_h as in remove_motif_component()): the aligned motif
-    scaled by the scalar projection of main_motifs[i] onto it. This is what
-    remove_motif_component() subtracts (before clipping).
+    The projection of main_motifs[i] onto remove_motifs[i], aligned to main_motifs[i]:
+    the aligned motif scaled by the scalar projection of main_motifs[i] onto it. This is
+    what remove_motif_component() subtracts (before any clipping) and returns as its
+    second element.
+
+    Args:
+        main_motifs: A (N, L, 4) motif stack representing the motifs to project.
+        remove_motifs: A (N, L, 4) motif stack representing the motifs to project onto,
+          once aligned to main_motifs.
+        alignment_rc: A (N, ) forward/reverse complement alignment vector, as in
+          remove_motif_component().
+        alignment_h: A (N, ) horizontal alignment vector, as in
+          remove_motif_component().
 
     Returns:
         A (N, L, 4) motif stack of the components.

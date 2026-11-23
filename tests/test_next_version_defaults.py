@@ -200,12 +200,13 @@ def test_remove_motif_component_clips():
     main = np.abs(rng.normal(size=(5, 10, 4)))
     remove = np.abs(rng.normal(size=(5, 10, 4)))
     rc, h = np.zeros(5, dtype=bool), np.zeros(5, dtype=int)
-    residual = utils_motif.remove_motif_component(main, remove, rc, h)
+    residual, removed = utils_motif.remove_motif_component(main, remove, rc, h)
     component = utils_motif.motif_component(main, remove, rc, h)
     assert isinstance(residual, np.ndarray) and residual.shape == main.shape
     assert np.array_equal(residual, np.clip(main - component, 0, None))  # positive motifs
+    assert np.array_equal(removed, component)
     neg = -main
-    assert np.all(utils_motif.remove_motif_component(neg, remove, rc, h) <= 0)
+    assert np.all(utils_motif.remove_motif_component(neg, remove, rc, h)[0] <= 0)
 
 
 def test_clustering_functions():

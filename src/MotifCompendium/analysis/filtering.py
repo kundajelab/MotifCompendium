@@ -1,3 +1,4 @@
+import functools
 import warnings
 
 import numpy as np
@@ -197,7 +198,7 @@ def _calculate_filters(
     for filter_metric in metric_list:
         if filter_metric in _PREPARED_METRICS:
             formula = globals()[_PREPARED_METRICS[filter_metric]]
-            mc[filter_metric] = on_valid(utils_motif.calculate_metrics(formula), valid)
+            mc[filter_metric] = on_valid(_calculate_metrics(formula), valid)
             continue
         match filter_metric:
             case "posneg_inverted":
@@ -221,7 +222,60 @@ def _calculate_filters(
             case _:
                 raise ValueError(f"Filter metric {filter_metric} is not implemented.")
 
-@utils_motif.calculate_metrics
+
+def _calculate_metrics(func):
+    """Decorator for motif metrics: single or many motifs, plus optional flank trimming.
+
+    Wraps func with utils_motif.single_or_many_motifs() and adds a keyword-only
+    trim_importance. When it is None (the default), func is called on the motifs as
+    given. Otherwise each motif is trimmed as utils_motif.trim_motif() trims it (left
+    untrimmed if no position passes the threshold), L1 normalized, and func is called
+    once per trimmed length on all motifs of that length.
+    """
+    decorated = utils_motif.single_or_many_motifs(func)
+
+    @functools.wraps(func)
+    def wrapper(motifs, *args, trim_importance: float | int | None = None, **kwargs):
+        utils_motif.validate_motif(motifs)
+        # No trim
+        if trim_importance is None:
+            return decorated(motifs, *args, **kwargs)
+        if not (
+            isinstance(trim_importance, (int, float)) and 0 <= trim_importance <= 1
+        ):
+            raise ValueError("trim_importance must be a number in [0, 1].")
+        single = motifs.ndim == 2
+        if single:
+            motifs = motifs[np.newaxis, :, :]  # (1, L, 4)
+        N, L, _ = motifs.shape
+        if N == 0:
+            raise ValueError("Cannot compute metrics for an empty motif stack.")
+        per_position_totals = np.sum(np.abs(motifs), axis=2)  # (N, L)
+        included_positions = per_position_totals > trim_importance * np.sum(
+            per_position_totals, axis=1, keepdims=True
+        )  # (N, L)
+        kept = included_positions.any(axis=1)
+        starts = np.where(kept, np.argmax(included_positions, axis=1), 0)
+        lengths = (
+            np.where(kept, L - np.argmax(included_positions[:, ::-1], axis=1), L)
+            - starts
+        )
+        results = None
+        for length in np.unique(lengths):
+            idxs = np.flatnonzero(lengths == length)
+            trimmed = utils_motif.l1_norm_motif(
+                motifs[idxs[:, None], starts[idxs, None] + np.arange(length)]
+            )  # (n, length, 4)
+            trimmed_results = decorated(trimmed, *args, **kwargs)
+            if results is None:
+                results = np.empty(N, dtype=np.asarray(trimmed_results).dtype)
+            results[idxs] = trimmed_results
+        return results[0] if single else results
+
+    return wrapper
+
+
+@_calculate_metrics
 def calculate_full_motif_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate the full motif entropy of a motif/stack.
 
@@ -258,7 +312,7 @@ def _full_motif_entropy(x: np.ndarray) -> np.ndarray:
     return utils_motif.normalized_last_axis_entropy(x_fullmotif).squeeze(axis=-1)
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_weighted_base_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate the position-weighted across-base entropy of a motif/stack.
 
@@ -293,7 +347,7 @@ def _weighted_base_entropy(x: np.ndarray) -> np.ndarray:
     return np.sum(across_base_entropy * position_importance, axis=(1, 2))  # (N, )
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_weighted_position_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate the base-weighted across-position entropy of a motif/stack.
 
@@ -334,7 +388,7 @@ def _weighted_position_entropy(x: np.ndarray) -> np.ndarray:
     return np.sum(across_position_entropy * base_importance, axis=1)  # (N, )
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_position_versus_base_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate across-position * (1 - across-base) entropy for a motif/stack.
 
@@ -374,7 +428,7 @@ def _position_versus_base_entropy(x: np.ndarray) -> np.ndarray:
     return across_position_entropy * (1 - across_base_entropy)
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_copair_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate a measure of copair entropy of a motif/stack.
 
@@ -424,7 +478,7 @@ def _copair_entropy(x: np.ndarray) -> np.ndarray:
     return across_position_entropy * (1 - across_base_entropy)
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_copair_composition(x: np.ndarray) -> float | np.ndarray:
     """Calculate a measure of copair composition of a motif/stack.
 
@@ -468,7 +522,7 @@ def _copair_composition(x: np.ndarray) -> np.ndarray:
     return np.sum(np.max(copair_scores, axis=2), axis=1)  # (N, )
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate a measure of dinucleotide entropy of a motif/stack.
 
@@ -531,7 +585,7 @@ def _dinucleotide_entropy(x: np.ndarray) -> np.ndarray:
     return across_position_entropy * (1 - across_base_entropy)
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_dinucleotide_alternating_composition(x: np.ndarray) -> float | np.ndarray:
     """Calculate a measure of dinucleotide composition of a motif/stack.
 
@@ -586,7 +640,7 @@ def _dinucleotide_alternating_composition(x: np.ndarray) -> np.ndarray:
     return np.max(dinucleotide_composition, axis=(1, 2))
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_dinucleotide_score(x: np.ndarray) -> float | np.ndarray:
     """Calculate a measure of dinucleotide occurrence of a motif/stack.
 
@@ -636,7 +690,7 @@ def _dinucleotide_score(x: np.ndarray) -> np.ndarray:
     return np.max(np.sum(dinucleotide_scores, axis=1), axis=(1, 2))  # (N, )
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_truncated(x: np.ndarray, threshold: float = 0.1) -> bool | np.ndarray:
     """Calculate whether a motif or motif stack is truncated.
 
@@ -659,7 +713,7 @@ def calculate_truncated(x: np.ndarray, threshold: float = 0.1) -> bool | np.ndar
     )  # The same margin at both ends
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_possum_vs_negsum(x: np.ndarray) -> float | np.ndarray:
     """Calculate the ratio of the sum of positive values to the absolute value of the sum of negative values in a motif or motif stack.
 
@@ -703,7 +757,7 @@ def calculate_possum_vs_negsum(x: np.ndarray) -> float | np.ndarray:
     return ratio
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
     """Calculate the ratio of the dominant signal to the weaker signal in a motif or motif stack.
 
@@ -747,7 +801,7 @@ def calculate_posmax_vs_negmax(x: np.ndarray) -> float | np.ndarray:
     return ratio
 
 
-@utils_motif.calculate_metrics
+@_calculate_metrics
 def calculate_max_vs_mean(x: np.ndarray) -> float | np.ndarray:
     """Calculate the ratio of the max value to the mean value in a motif or motif stack.
 

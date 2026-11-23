@@ -1,8 +1,12 @@
-"""utils.motif: ic_scale(invert=) and the L1 normalizations.
+"""utils.motif: ic_scale(invert=), the L1 normalizations and remove_motif_component().
 
 ic_scale(invert=True) follows next_version (MotifCompendium/utils/motif.py:818 at 8abd245): each
 test compares it with next_version's definition, copied below, and, when next_version's source is
 available (NEXT_VERSION_MOTIF, or the default path below), with next_version's own function.
+
+remove_motif_component() returns (main_motifs_updated, scaled_removed_motifs) and takes clip=: with
+clip=True, main_motifs_updated is bit for bit what it returned before (v1point1 5e2b2aa, next_version's
+clipped residual), from its definition below and, when available, next_version's own function.
 """
 
 import importlib.util
@@ -169,3 +173,125 @@ def test_l1_norms():
     expected = np.divide(motifs, totals, out=np.zeros_like(motifs), where=(totals != 0))
     assert np.array_equal(utils_motif.l1_norm_position(motifs), expected)
     assert np.array_equal(utils_motif.l1_norm_position(motifs[0]), expected[0])
+
+
+# remove_motif_component() before it returned a tuple (v1point1 5e2b2aa), from its definition
+def _old_remove_motif_component(main, remove, alignment_rc, alignment_h):
+    """remove[i] reverse complemented by alignment_rc[i], shifted alignment_h[i] positions right
+    and cropped to main[i]'s positions, scaled by the scalar projection of main[i] onto it and
+    subtracted from main[i]; the residual's values of the opposite sign to main[i] (by its sum)
+    set to 0. The same arithmetic as align_motifs(), compute_motif_scalar_projection() and the
+    clip."""
+    N, L, K = main.shape
+    rc = np.expand_dims(alignment_rc, axis=(1, 2))
+    complemented = remove * (1 - rc) + remove[:, ::-1, ::-1] * rc
+    aligned = np.zeros((N, L, K))
+    for i, h in enumerate(alignment_h):
+        lo, hi = max(0, h), min(L, L + h)
+        aligned[i, lo:hi] = complemented[i, lo - h : hi - h]
+    uTv = np.sum(main * aligned, axis=(1, 2), keepdims=True)
+    vTv = np.sum(aligned**2, axis=(1, 2), keepdims=True)
+    projection = np.divide(uTv, vTv, where=(vTv != 0), out=np.zeros_like(uTv))
+    residual = main - projection * aligned
+    sign = np.where(np.sum(main, axis=(1, 2), keepdims=True) < 0, -1, 1)
+    return np.clip(residual * sign, a_min=0, a_max=None) * sign
+
+
+def _same_bits(a, b):
+    return a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+def _random_removal_cases():
+    """(main, remove, alignment_rc, alignment_h): signed, positive, negative and all-zero motifs."""
+    cases = []
+    for seed in range(4):
+        rg = np.random.default_rng(seed)
+        main = rg.normal(size=(40, 24, 4))
+        main[:8] = np.abs(main[:8])
+        main[8:16] = -np.abs(main[8:16])
+        main[16] = 0  # all zero
+        remove = rg.normal(size=(40, 24, 4))
+        remove[17] = 0  # nothing to remove
+        remove[18] = main[18]  # removes all of main[18] (with h = 0, no rc)
+        rc = rg.integers(0, 2, size=40)
+        h = rg.integers(-23, 24, size=40)  # From no overlap but one position to full overlap
+        rc[18], h[18] = 0, 0
+        cases.append((main, remove, rc.astype(bool) if seed % 2 else rc, h))
+    return cases
+
+
+def _tutorial_removal_cases():
+    import MotifCompendium.utils.loader as utils_loader
+
+    files = {
+        "cardiomyocyte_modisco.h5": utils_loader.load_modisco,
+        "endothelial_modisco.h5": utils_loader.load_modisco,
+        "JASPAR2024_CORE_non-redundant_pfms_meme.txt": utils_loader.load_pfm,
+    }
+    if not all(os.path.isfile(os.path.join(_TUTORIAL_CACHE, f)) for f in files):
+        pytest.skip(f"tutorial data not cached in {_TUTORIAL_CACHE}")
+    rg = np.random.default_rng(7)
+    cases = []
+    for f, loader in files.items():
+        motifs, _ = loader(os.path.join(_TUTORIAL_CACHE, f))
+        n, L = motifs.shape[0], motifs.shape[1]
+        i, j = rg.integers(0, n, size=(2, min(n, 300)))
+        rc = rg.integers(0, 2, size=len(i)).astype(bool)
+        h = rg.integers(-(L - 1), L, size=len(i))
+        cases.append((motifs[i], motifs[j], rc, h))
+        cases.append((motifs[i], motifs[j], np.zeros(len(i), int), np.zeros(len(i), int)))
+    return cases
+
+
+def _check_removal(main, remove, rc, h):
+    component = utils_motif.motif_component(main, remove, rc, h)
+    updated, removed = utils_motif.remove_motif_component(main, remove, rc, h)
+    assert _same_bits(updated, _old_remove_motif_component(main, remove, rc, h))
+    assert _same_bits(removed, component)
+    clipped, removed_clipped = utils_motif.remove_motif_component(main, remove, rc, h, clip=True)
+    assert _same_bits(clipped, updated) and _same_bits(removed_clipped, component)
+    residual, removed_unclipped = utils_motif.remove_motif_component(
+        main, remove, rc, h, clip=False
+    )
+    assert _same_bits(residual, main - component)
+    assert _same_bits(removed_unclipped, component)
+    # The clip only zeroes values of the opposite sign to the motif
+    positive = np.sum(main, axis=(1, 2)) >= 0
+    assert np.all(updated[positive] >= 0) and np.all(updated[~positive] <= 0)
+    kept = updated != 0
+    assert np.array_equal(updated[kept], residual[kept])
+    return updated, residual
+
+
+def test_remove_motif_component_random_motifs():
+    for main, remove, rc, h in _random_removal_cases():
+        updated, residual = _check_removal(main, remove, rc, h)
+        assert np.array_equal(updated[16], np.zeros((24, 4)))  # all zero stays zero
+        assert np.array_equal(residual[17], main[17])  # Nothing removed (only clipped)
+        assert np.allclose(residual[18], 0)  # main[18] is all its own component
+        assert not np.array_equal(updated, residual)  # Clipping changed something
+
+
+def test_remove_motif_component_tutorial_motifs():
+    for main, remove, rc, h in _tutorial_removal_cases():
+        _check_removal(main, remove, rc, h)
+
+
+def test_remove_motif_component_next_version_function():
+    nv = _next_version_motif_module()
+    for main, remove, rc, h in _random_removal_cases():
+        updated, _ = utils_motif.remove_motif_component(main, remove, rc, h)
+        assert np.array_equal(updated, nv.remove_motif_component(main, remove, rc, h))
+
+
+def test_remove_motif_component_arguments():
+    main, remove, rc, h = _random_removal_cases()[0]
+    assert isinstance(utils_motif.remove_motif_component(main, remove, rc, h), tuple)
+    updated, removed = utils_motif.remove_motif_component(main, remove, rc, h)
+    assert all(isinstance(r, np.ndarray) and r.shape == main.shape for r in (updated, removed))
+    residual, removed = utils_motif.remove_motif_component(main, remove, rc, h, clip=False)
+    assert np.allclose(residual + removed, main)  # The docstring's example
+    with pytest.raises(TypeError):
+        utils_motif.remove_motif_component(main, remove, rc, h, False)  # clip is keyword-only
+    with pytest.raises(ValueError):
+        utils_motif.remove_motif_component(main, remove[:, :10], rc, h)

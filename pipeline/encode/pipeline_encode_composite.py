@@ -2025,7 +2025,7 @@ def run_encode_composite(args):
                                         logo_plotting_kws={"ic_scale": False, "trim": logo_trimming})
                 if not active.any():
                     break
-                working = utils_motif.remove_motif_component(
+                working, _ = utils_motif.remove_motif_component(
                     working,
                     match_motifs,
                     alignment_rc[np.arange(len(working)), match_idx],

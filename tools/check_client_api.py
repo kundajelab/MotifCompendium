@@ -12,7 +12,9 @@ the package found in ``--src`` (default: ``<repo>/src``, next to this tool):
   - method calls on MotifCompendium objects bind to MotifCompendium methods. Compendium
     objects are found heuristically: names such as ``mc``, ``mc_x``, ``x_mc``, values
     returned by package calls annotated as returning a MotifCompendium, ``mc[...]`` and
-    chained calls, and parameters annotated as MotifCompendium.
+    chained calls, and parameters annotated as MotifCompendium;
+  - the result of a call that returns a tuple in v1 but a single value in next_version
+    (``TUPLE_RESULTS``) is not assigned to a single target.
 
 Output: one ``file:line: problem`` line per problem (``file:cell C:line`` in notebooks, C
 counting all cells from 0), then a per-file summary. Exit code 1 if any problem was found
@@ -76,6 +78,13 @@ NOTES = {
     "MotifCompendium.utils.loader.load_modisco": [((), None, "returns (motifs, metadata DataFrame); 2nd positional is load_subpatterns (next_version: score_type; a 5-tuple)")],
     "MotifCompendium.utils.loader.load_modiscos": [((), None, "returns (motifs, metadata DataFrame) (next_version: a 6-tuple)")],
     "MotifCompendium.utils.clustering.cluster": [((), None, "signature (similarity_matrix, similarity_threshold, algorithm, *, motifs, ...) (next_version: (motifs, similarity_matrix, alignment_rc_matrix, alignment_h_matrix, algorithm, ...))")],
+}
+
+# Calls that return a tuple in v1 but a single value in next_version: assigning the result
+# to a single target (next_version's ``x = f(...)``) is reported as a problem.
+# key: qualified name; value: what v1 returns.
+TUPLE_RESULTS = {
+    "MotifCompendium.utils.motif.remove_motif_component": "(main_motifs_updated, scaled_removed_motifs) (next_version: main_motifs_updated only)",
 }
 
 
@@ -237,11 +246,25 @@ class Checker:
                 call_funcs.add(id(node.func))
                 self._check_call(node)
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call):
+                self._check_tuple_result(node)
+        for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and id(node) not in call_funcs:
                 self._resolve(node)  # reports missing attributes
                 if self._is_compendium(node.value, strict=True) and node.attr not in self.mc_methods \
                         and node.attr not in self.mc_instance_attrs and isinstance(node.ctx, ast.Load):
                     self._problem(node, f"MotifCompendium has no attribute {node.attr!r}")
+
+    def _check_tuple_result(self, node):
+        """A TUPLE_RESULTS call assigned to a single target (not unpacked)."""
+        r = self._resolve(node.value.func)
+        if r is None or r[0] is None:
+            return
+        obj, q = r
+        key = q if q in TUPLE_RESULTS else getattr(obj, "__module__", "") + "." + getattr(obj, "__qualname__", "")
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if key in TUPLE_RESULTS and not all(isinstance(t, (ast.Tuple, ast.List)) for t in targets):
+            self._problem(node, f"{q}() returns {TUPLE_RESULTS[key]}: unpack the result")
 
     # ---------------------------------------------------------------- resolution
     def _resolve(self, node):
