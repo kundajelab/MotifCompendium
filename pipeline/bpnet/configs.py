@@ -930,9 +930,9 @@ class ClusterArgs:
         (DirectTypeArgs.tf_direct_col, "concat", DirectTypeArgs.tf_direct_col),
         (DirectTypeArgs.family_direct_col, "concat", DirectTypeArgs.family_direct_col),
         (LabelCols.label_col, "concat", LabelCols.label_constit_1_col),  # [Dimer-style notation] Combined
-        (LabelCols.label_constit_1_col, "concat", LabelCols.label_constit_all_col),
+        (LabelCols.label_constit_all_col, "concat", LabelCols.label_constit_all_col),
         (LabelCols.direct_label_col, "concat", LabelCols.direct_label_constit_1_col),  # [Dimer-style notation] Combined (Direct)
-        (LabelCols.direct_label_constit_1_col, "concat", LabelCols.direct_label_constit_all_col),
+        (LabelCols.direct_label_constit_all_col, "concat", LabelCols.direct_label_constit_all_col),
         (LabelCols.label_core_col, "concat", LabelCols.label_core_constit_1_col),  # [Dimer-style notation] Core TF
         (LabelCols.label_core_constit_all_col, "concat", LabelCols.label_core_constit_all_col),
         (LabelCols.direct_label_core_col, "concat", LabelCols.direct_label_core_constit_1_col),  # [Dimer-style notation] Core TF (Direct)
