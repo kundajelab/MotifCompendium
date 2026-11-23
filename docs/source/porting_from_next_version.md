@@ -29,9 +29,12 @@ import MotifCompendium.analysis.filtering as filtering      # calculate_filters
 import MotifCompendium.analysis.evaluation as evaluation    # judge_clustering, plot_*
 ```
 
-All other modules keep their paths: `MotifCompendium.utils.{clustering, composite,
-config, loader, motif, plotting, similarity, visualization}`. Their contents differ in
-places (below).
+`MotifCompendium.utils.composite` (the Bellman-Ford composites and the ZNF alignment) is
+part of `MotifCompendium.analysis.annotation`: `import MotifCompendium.utils.composite as
+utils_composite` becomes `import MotifCompendium.analysis.annotation as annotation`, and
+`utils_composite.X` becomes `annotation.X` (same names). All other modules keep their
+paths: `MotifCompendium.utils.{clustering, config, loader, motif, plotting, similarity,
+visualization}`. Their contents differ in places (below).
 
 In v1, many parameters are keyword-only (they come after `*` in the signature). This
 covers `safe=`, every `set_compute_options()` argument, and most options listed below.
@@ -62,13 +65,15 @@ Pass them by name.
 
 | next_version | v1 | notes |
 |---|---|---|
-| `mc.cluster(algorithm=..., similarity_threshold=, save_name=, cluster_within=, cluster_on=, cluster_within_on=, cluster_on_weight=, init_clustering_col=, weight_col=, algorithm_kwargs=, largest_clusters_first=, **algorithm kwargs)` | Same (all except the first three are keyword-only) | Same default algorithm chain (`["cpm_leiden", "k_centroids"]`), algorithm aliases, `algorithm_kwargs`, and `cluster_on` averages (in each cluster's medoid's frame) |
+| `mc.cluster(algorithm=..., similarity_threshold=, save_name=, cluster_within=, cluster_on=, cluster_within_on=, cluster_on_weight=, init_clustering_col=, weight_col=, algorithm_kwargs=, largest_clusters_first=, **algorithm kwargs)` | Same (all except the first three are keyword-only) | Same default algorithm chain (`["cpm_leiden", "k_centroids"]`), algorithm aliases, `algorithm_kwargs`, and `cluster_on` averages (in each cluster's medoid's frame). `cluster_within` with `cluster_on_weight` is allowed, as in next_version (`cluster_on_weight` acts as `weight_col` in each group; same memberships); v1 emits no FutureWarning for `cluster_on_weight` |
 | `mc.cluster_averages(clustering=, aggregations=, weight_col=, compute_quality_stats=, reference="medoid")` | `mc.cluster_averages(clustering, aggregations, compute_quality_stats, weight_col=, logo_plotting_kws={}, reference="medoid")` | Same, including `"concat"` (comma-separated items) and the quality statistics (columns and logos). `weight_col`/`reference` are keyword-only; `logo_plotting_kws` is passed to `add_logos()` for the quality-stat logos |
 | `mc.clustering_quality(clustering, mc_avg=None, with_stats=False)` | `mc.clustering_quality(clustering, with_stats=False, mc_avg=None)` | Same; `mc_avg` is keyword-only. With `with_stats=True`, `(quality_df, stats_metadata, stats_motifs)` |
-| `mc.add_logos(motifs, image_name, trim=t, length=n)` | `mc.add_logos(motifs, image_name, logo_plotting_kws={"trim": t, "length": n})` | A positional third argument (next_version's `trim`) is an error in v1. `logo_plotting_kws` also takes `ic_scale` (default False) and `bgcolor` |
-| `mc.add_logo_stacks(stacks, name, rc_list, h_list, trim, length)` | Same (+ `ic_scale=False`) | |
-| `mc.summary_table_html(html_out=, columns=, logo_trimming=t, editable=, column_desc_dict=)` | `mc.summary_table_html(html_out, columns, editable, logo_plotting_kws={"trim": t}, column_desc_dict=)` | Same table (next_version's template). The default `{"trim": True}` is next_version's `logo_trimming=True`. Logos are only drawn if `logo (fwd)`/`logo (rev)` are not already saved images. v1's column filters also take `n[min,max]` (numeric range) and `r[regex]` |
+| `mc.add_logos(motifs, image_name, trim=t, length=n)` | `mc.add_logos(motifs, image_name, logo_plotting_kws={"trim": ("trim", t)})`, or `{"trim": ("length", n)}` | A positional third argument (next_version's `trim`) is an error in v1. `logo_plotting_kws` also takes `ic_scale` (default False) and `bgcolor`; a bare trim value raises TypeError, a `"length"` or other unknown key ValueError. The logos are drawn with `plot_motifs()`, as in next_version |
+| `mc.add_logo_stacks(stacks, name, rc_list, h_list, trim, length)` | `mc.add_logo_stacks(stacks, name, rc_list, h_list, logo_plotting_kws={"trim": ..., "ic_scale": ..., "bgcolor": ...})` | As `add_logos()`; a positional `trim`/`length` is an error |
+| `mc.summary_table_html(html_out=, columns=, logo_trimming=t, editable=, column_desc_dict=)` | `mc.summary_table_html(html_out, columns, editable, logo_plotting_kws={"trim": ("trim", t)}, column_desc_dict=)` | Same table (next_version's template). The default `{"trim": ("trim", True)}` is next_version's `logo_trimming=True`. v1's `summary_table_excel(xlsx_out, columns, *, logo_plotting_kws=, column_desc_dict=)` writes the same table as .xlsx (first column the metadata index, logos as images over their cells, column descriptions as header comments); `logo_plotting_kws` is keyword-only in both. Logos are only drawn if `logo (fwd)`/`logo (rev)` are not already saved images. v1's column filters also take `n[min,max]` (numeric range) and `r[regex]` |
 | `mc.update_from_summary_table(html)` | Same | Reads the file saved with the table's "Save Edits" button |
+| (none) | `mc.update_from_excel(xlsx)` | v1 only: the counterpart of `update_from_summary_table()` for the file `summary_table_excel()` writes (rows by the index column; only edited cells; a cleared cell becomes NaN) |
+| `mc.metadata.update(df)` (pandas) | `mc.update(other, *, on=None, overwrite=True, filter_func=None, errors="ignore")` | v1 only: `pandas.DataFrame.update` on the metadata, aligned on the index or a key column (`on`); `other` is a DataFrame, Series or MotifCompendium. Its docstring lists the few dtype differences from pandas |
 | `mc.add_motif_strings(name=, specificity=, importance=)` | `mc.add_motif_strings(name, specificity=, importance=, ic_scale=False)` | Same defaults; `ic_scale=True` computes the strings of IC-scaled motifs |
 | `mc.get_similarity_slice(s1, s2, with_names=True)` | `mc.get_similarity_slice(s1, s2, motif_names="name")` | |
 | `mc.assign_label_from_motifs(...)` | `annotation.annotate_from_labeled_motifs(mc, ...)` | See section 5 |
@@ -110,7 +115,7 @@ annotation.annotate_from_compendium(
     mc, ref, reference_label_col="name", save_col_prefix="m",
     min_match_similarity=0.8, save_all_matches=False, max_composite_size=3,
     label_unsigned=True, save_images=True,
-    logo_plotting_kws={"trim": t},   # default {"trim": True}: next_version's default
+    logo_plotting_kws={"trim": ("trim", t)},   # default {"trim": ("trim", True)}: next_version's default
     keep_other_rounds=True)
 ```
 
@@ -123,8 +128,8 @@ annotation.annotate_from_compendium(
 | `max_submotifs=k` (default 1; k > 1, or -1 greedy) | `max_composite_size=k` (default: 1 round) | Keep the default `annotation_type="all"` (or `"single"`, which means k=1). `multi_match` must stay 1. `sufficient_match_similarity` and `min_monomeric_match_score` are not used |
 | `label_unsigned=True` | `label_unsigned=True` | Same default |
 | `save_all_matches`, `save_images`, `keep_other_rounds` | Same names | |
-| `logo_trimming=t` | `logo_plotting_kws={"trim": t}` | Same defaults: `True` for `annotate_from_compendium`, 0 for the other two |
-| `logo_length=n` | `logo_plotting_kws={"trim": False, "length": n}` | |
+| `logo_trimming=t` | `logo_plotting_kws={"trim": ("trim", t)}` | Same defaults: `("trim", True)` for `annotate_from_compendium`, `("trim", 0)` for the other two |
+| `logo_length=n` | `logo_plotting_kws={"trim": ("length", n)}` | |
 | (reference logos `logo (fwd)`/`logo (rev)` reused when present) | `use_reference_logos=None` (default: same rule) | |
 
 Two other functions follow the same pattern:
@@ -140,7 +145,7 @@ setting (`ic_scaled_similarity`) are the same (section 9).
 |---|---|---|
 | `utils_config.get_ic_scale()`, `set_ic_scale(b)` | `utils_config.get_ic_scaled_similarity()`, `set_ic_scaled_similarity(b)` | |
 | `utils_config.get_float32()`, `set_float32()` and the other getters and setters | Same | |
-| `utils_motif.ic_scale(x)` | `utils_motif.ic_scale(x)` | No `invert=` |
+| `utils_motif.ic_scale(x, invert=)` | `utils_motif.ic_scale(motifs, *, invert=False)` | Same values; `invert` is keyword-only (`ic_scale(x, True)` is a TypeError) |
 | `utils_motif.remove_motif_component(m, r, rc, h)` | Same | The removed component itself is `utils_motif.motif_component(m, r, rc, h)` |
 | `utils_motif.trim_motif`, `pad_motif`, `reverse_complement`, `motif_posneg_sum`, `motif_posneg_max`, `resize_motif`, `motif_to_string`, `l1_norm_motif`, `l1_norm_position` | Same, for a single motif or a stack | The first parameter of `pad_motif`, `resize_motif` and `ic_scale` is named `motifs` (next_version: `motif`/`x`), which matters only if it is passed by keyword. `motif_to_string`: `specificity`/`importance` are keyword-only, and it takes the absolute value of signed motifs |
 | `utils_motif.motif_4_to_8(x)`, `motif_8_to_4_*` | `utils.similarity._motif_4_to_8(x)`, `_motif_8_to_4_*` (private) | v1 motifs are always 4-channel |
@@ -150,13 +155,13 @@ setting (`ic_scaled_similarity`) are the same (section 9).
 | `utils_loader.load_pfms(d, motif_length)` | `utils_loader.load_pfms(d, motif_length=)` | Returns `(motifs, metadata[name, file])` with unprefixed names (next_version: `(motifs, "<set>-<name>" names, files)`) |
 | `utils_loader.load_modisco(path, score_type, load_subpatterns, width)` | `utils_loader.load_modisco(path, load_subpatterns, normalize_over_seqlets, width, score_type)` | Positional order changed. Returns `(motifs, metadata)` (next_version: a 5-tuple) |
 | `utils_loader.load_modiscos(d, score_type, load_subpatterns, width)` | `utils_loader.load_modiscos(d, load_subpatterns=, ..., score_type=)` | Returns `(motifs, metadata)` (next_version: a 6-tuple) |
-| `utils_plotting.LogoPlottingInput(motif, revcomp, pos, trim, length, name, bgcolor, encode, ax)` | `LogoPlottingInput(motif, ic_scale=False, revcomp=, pos=, trim=, length=, name=, bgcolor=, encode=, ax=)` | **`ic_scale` is the 2nd positional parameter**. Pass everything by keyword |
-| `utils_plotting.plot_motif(motif, trim, length, encode, show, save_loc)` | `plot_motif(motif, ic_scale=False, show=False, save_loc=, trim=, length=, encode=)` | Positional order changed |
-| `utils_plotting.plot_motifs(...)`, `plot_motif_stacks(...)` | Same (+ `ic_scale=False`) | |
-| `utils_plotting.plot_motif_stack(stack, rc, h, trim, length, encode, show, save_loc, parallel)` | `plot_motif_stack(stack, rc, h, ic_scale=False, show=, save_loc=, trim=, length=, encode=, parallel=)` | 4th positional is `ic_scale`. With `length=n`, v1 always shows exactly n positions of the aligned stack |
+| `utils_plotting.LogoPlottingInput(motif, revcomp, pos, trim, length, name, bgcolor, encode, ax)` | `LogoPlottingInput(motif, ic_scale=False, revcomp=, pos=, trim=None, bgcolor=, encode=, ax=, name=)` | **`ic_scale` is the 2nd positional parameter**. No `length`: `trim` is None, `("trim", t)` or `("length", n)`. Pass everything by keyword |
+| `utils_plotting.plot_motif(motif, trim, length, encode, show, save_loc)` | `plot_motif(motif, trim=None, encode=False, show=False, save_loc=None, *, ic_scale=False, bgcolor="white")` | No `length` (3rd positional in next_version): `trim=("length", n)`, so positional `encode`/`show`/`save_loc` move up by one |
+| `utils_plotting.plot_motifs(...)`, `plot_motif_stacks(...)` | `plot_motifs(motifs, trim, encode, save_locs, *, ic_scale, bgcolor)`, `plot_motif_stacks(list, rc_list, h_list, trim, encode, save_locs, *, ic_scale, bgcolor)` | No `length`; `trim` takes the tuple form |
+| `utils_plotting.plot_motif_stack(stack, rc, h, trim, length, encode, show, save_loc, parallel)` | `plot_motif_stack(stack, rc, h, trim, encode, show, save_loc, parallel, *, ic_scale, bgcolor)` | No `length`; with `trim=("length", n)` v1 always shows exactly n positions of the aligned stack |
 | `utils_plotting.encode_figure_as_utf8`, `utils_visualization.motif_collection_html` | Same | |
 | `utils_clustering.cluster(motifs, sim, rc, h, algorithm, similarity_threshold=0.0, ...)` | `utils_clustering.cluster(sim, similarity_threshold, algorithm, motifs=, alignment_rc_matrix=, alignment_h_matrix=, ...)` | Positional order changed. Prefer `mc.cluster()`. The individual algorithms (`cpm_leiden_clustering`, ...) return arrays, as in next_version |
-| `utils_composite.run_modified_bellman_ford_composite`, `run_modified_bellman_ford_alignment`, `subunit_trim_spans`, `calculate_modified_bellman_ford`, `get_alignment_modified_bellman_ford`, `calculate_modified_smith_waterman_znf` | Same | The deprecated `run_modified_smith_waterman_*`/`calculate_modified_smith_waterman`/`get_alignment_modified_smith_waterman` aliases are gone: use the `bellman_ford` names |
+| `utils_composite.run_modified_bellman_ford_composite`, `run_modified_bellman_ford_alignment`, `subunit_trim_spans`, `calculate_modified_bellman_ford`, `get_alignment_modified_bellman_ford`, `calculate_modified_smith_waterman_znf`, `ZNF_MIN_MBF_SCORE` | `annotation.<same name>` (`MotifCompendium.analysis.annotation`) | The deprecated `run_modified_smith_waterman_*`/`calculate_modified_smith_waterman`/`get_alignment_modified_smith_waterman` aliases are gone: use the `bellman_ford` names |
 
 ## 7. Column, image and file names to update in client code
 
@@ -180,7 +185,7 @@ setting (`ic_scaled_similarity`) are the same (section 9).
 - **Data.** No pipeline reads `data/` itself. References and inputs are command-line paths (`-r`/`--reference`, `--ref-*`, `-ip`). The only in-repo references are:
   - the commented-out default in `pipeline/basic/configs.py`;
   - `pipeline/README.md`, which still says `pipeline/data/MotifCompendium-Database-Human.meme.txt`; the file is now at `data/MotifCompendium-Database-Human.meme.txt`.
-  - `MotifCompendium.data` (pooch) downloads only the tutorial data and HDMA, so it does not replace `data/`.
+  - `MotifCompendium.data` (pooch) downloads the tutorial data (`load_tutorial_data(version="v0" | "v1")`; "v1" raises FileNotFoundError until reference_compendium.mc, h13_motifs.pfm and tutorial_compendium.mc are on the record) and HDMA (`HDMA_compendium()`), so it does not replace `data/`; there is no ENCODE loader yet.
 - **Absolute paths.** The `analysis/` scripts hard-code `/oak/...` defaults (font, bigWig and annotation files), which can be overridden on the command line.
 - **Other dependencies.** The pipelines need packages that the MotifCompendium package does not depend on: `pysam` (encode_hits, encode_4), `pyBigWig` (analysis/hits_metrics), `scipy`, optionally `cupy`, and for the composite ISM, `torch`, `bpnetlite`, `tangermeme`, `pyfaidx` and `plotnine`.
 

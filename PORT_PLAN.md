@@ -233,3 +233,29 @@ build_from_pfm's file column and unprefixed names (options), composite annotatio
 normalize_over_seqlets, load_pfm's format detection by content, mc[...] errors for empty or out-of-range keys,
 plot_motif_stack(length=) on the aligned span (next_version's was wrong and is fixed there too),
 utils.clustering.cluster()'s signature, 4-channel motifs, ic_scaled_similarity.
+
+## Phase 4 (2026-11-23): the user's checklist
+
+The user's checklist of what v1point1 should have, checked against v1point1 dae4f81, and the changes they asked for:
+
+- `summary_table_excel()` works again: `utils/visualization.py`'s `df_to_xlsx` (deleted by mistake in 6be569f) is
+  back, writing the table `summary_table_html()` builds (logos as images, column descriptions as header comments);
+  new `update_from_excel()`, its counterpart as `update_from_summary_table()` is the HTML table's.
+- New `MotifCompendium.update()`: `pandas.DataFrame.update` on the metadata (index or key column alignment).
+- `add_logos()` draws with `plot_motifs()` (as next_version); `add_logo_stacks(..., *, logo_plotting_kws=)` follows
+  `add_logos()`; the plot functions share next_version's positional order, v1-only options keyword-only.
+- Logo trimming is one tuple everywhere: `trim` is None, `("trim", t)` or `("length", n)`; no separate `length`
+  (a deliberate API difference from next_version). `calculate_filters(trim_importance=, trim_length=)` is unchanged.
+- `utils_motif.ic_scale(motifs, *, invert=False)` (next_version's values); `l1_norm_position` / `l1_norm_motif` in
+  MOTIF MANIPULATIONS.
+- `utils/composite.py` (Bellman-Ford composites, ZNF alignment) is now a section of `analysis/annotation.py`
+  (same names, `annotation.X`); its array backend is chosen on first use, so importing annotation does not touch CUDA.
+  The composite annotation's debug prints are gone.
+- `cluster()`: `cluster_within` with `cluster_on_weight` allowed, as next_version since af2c29c (it acts as
+  `weight_col`); no FutureWarning.
+- `data.py`: one Pooch per Zenodo record; `load_tutorial_data(version="v0" | "v1")` ("v1": the dataV1 set, whose
+  three new files are not yet on the record) and `HDMA_compendium()`. No ENCODE loader until its final-layer .mc is on
+  the ENCODE record.
+- Not changed, waiting on the user: `remove_motif_component()`'s return value and a clip flag, the
+  multi-clustering split (`analysis/clustering.py` as recipes), the formatting of `analysis/clustering.py` and of the
+  moved composite code, `calculate_metrics` in `utils/motif.py`.
