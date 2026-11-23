@@ -12,6 +12,7 @@ API Reference
    analysis.evaluation
    analysis.export
    analysis.filtering
+   analysis.ss_nmf
    utils.clustering
    utils.config
    utils.loader
