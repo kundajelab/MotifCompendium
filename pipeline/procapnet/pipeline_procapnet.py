@@ -225,7 +225,7 @@ def assign_direct_composite(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = True,
+    logo_trimming: tuple[str, bool | float | int] | None = ("trim", True),
     save_col_prefix: str = "match",
 ) -> None:
     # Check arguments
@@ -1435,7 +1435,7 @@ def run_procap_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         keep_other_rounds=True,
     )
 
@@ -1626,7 +1626,7 @@ def run_procap_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -1724,7 +1724,7 @@ def run_procap_sequential(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
                 keep_other_rounds=True,
             )
         
@@ -1782,7 +1782,7 @@ def run_procap_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         keep_other_rounds=True,
     )
 
@@ -1947,7 +1947,7 @@ def run_procap_sequential(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
         
         ## Update: Metadata, Images
@@ -2102,7 +2102,7 @@ def run_procap_sequential(args):
         aggregations=aggregations_contribcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -2195,7 +2195,7 @@ def run_procap_sequential(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
                 keep_other_rounds=True,
             )
         
@@ -2252,7 +2252,7 @@ def run_procap_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         keep_other_rounds=True,
     )
 
@@ -2665,7 +2665,7 @@ def run_procap_sequential(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
         
         ## Update: Metadata, Images
@@ -3774,7 +3774,7 @@ def run_procap_combine(args):
         aggregations=aggregations_modelcluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
     # Weighted aggregations
     weighted_aggregations_modelcluster = []
@@ -3865,7 +3865,7 @@ def run_procap_combine(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
                 keep_other_rounds=True,
             )
     
@@ -3919,7 +3919,7 @@ def run_procap_combine(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         keep_other_rounds=True,
     )
     ## Annotate: Centroids
@@ -4328,7 +4328,7 @@ def run_procap_combine(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
     
         ## Update: Metadata, Images

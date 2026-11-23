@@ -1011,7 +1011,7 @@ if __name__ == "__main__":
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
                 save_images=False,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
             ## Update: Metadata, Images
@@ -1107,7 +1107,7 @@ if __name__ == "__main__":
                     max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                     label_unsigned=True,
                     save_images=False,
-                    logo_plotting_kws={"ic_scale": False, "trim": 0},
+                    logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
                 )
 
                 ## Update: Metadata, Images
@@ -1153,7 +1153,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     # Apply filters
@@ -1304,14 +1304,14 @@ if __name__ == "__main__":
         clustering=MetadataCols.cluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     mc_cluster_noninvitro = mc_noninvitro.cluster_averages(
         clustering=MetadataCols.cluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Sort by num_hits: fixes the order in which clusters of a target are numbered below
@@ -1349,7 +1349,7 @@ if __name__ == "__main__":
             max_composite_size=MotifMatchArgs.max_submotifs_jasp,
             label_unsigned=True,
             save_images=True,
-            logo_plotting_kws={"ic_scale": False, "trim": 0},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         )
 
         # JASPAR-CORE
@@ -1362,7 +1362,7 @@ if __name__ == "__main__":
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         # JASPAR-UNVALID
@@ -1375,7 +1375,7 @@ if __name__ == "__main__":
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         # JASPAR-OTHER: If remaining
@@ -1388,7 +1388,7 @@ if __name__ == "__main__":
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         ## Update: Metadata, Images
@@ -1435,7 +1435,7 @@ if __name__ == "__main__":
             max_composite_size=MotifMatchArgs.max_submotifs_jasp,
             label_unsigned=True,
             save_images=True,
-            logo_plotting_kws={"ic_scale": False, "trim": 0},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         )
     
     annotation.annotate_from_compendium(
@@ -1446,7 +1446,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs_jasp,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
 
@@ -1586,7 +1586,7 @@ if __name__ == "__main__":
         clustering=MetadataCols.metacluster_col,
         aggregations=JasparPipelineArgs.aggregations,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
     
     # ANNOTATE ---
@@ -1599,7 +1599,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs_jasp,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     # Rename metacluster: new_name, cluster_name = name
@@ -1726,7 +1726,7 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # L1 normalize, per position
@@ -1765,7 +1765,7 @@ if __name__ == "__main__":
         aggregations=JasparPipelineArgs.aggregations,
         weight_col=JasparPipelineArgs.ppm_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # L1 normalize, per position
@@ -1887,7 +1887,7 @@ if __name__ == "__main__":
         html_out=html_cluster_invitro_path,
         columns=html_columns,
         editable=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     if args.save_all:
@@ -1897,7 +1897,7 @@ if __name__ == "__main__":
             html_out=html_cluster_noninvitro_path,
             columns=html_columns,
             editable=True,
-            logo_plotting_kws={"ic_scale": False, "trim": 0},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         )
 
         # Metaclusters
@@ -1911,7 +1911,7 @@ if __name__ == "__main__":
             html_out=html_metacluster_invitro_path,
             columns=html_columns,
             editable=True,
-            logo_plotting_kws={"ic_scale": False, "trim": 0},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         )  
 
 

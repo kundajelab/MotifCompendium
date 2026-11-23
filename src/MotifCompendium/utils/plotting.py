@@ -19,6 +19,126 @@ import MotifCompendium.utils.config as utils_config
 import MotifCompendium.utils.motif as utils_motif
 
 
+################
+# LOGO OPTIONS #
+################
+_TRIM_FORMS = "None, ('trim', <bool or number in [0, 1]>) or ('length', <int>)"
+
+LOGO_PLOTTING_KWS = ("ic_scale", "trim", "bgcolor")
+"""The keys that logo_plotting_kws (MotifCompendium.add_logos() and others) can have."""
+
+
+def validate_trim(
+    trim: tuple[str, bool | float | int] | None, name: str = "trim"
+) -> tuple[str, bool | float | int] | None:
+    """Validates how a logo is trimmed, and returns it as it is applied.
+
+    A logo trim is one of:
+
+    - None: No trimming.
+    - ("trim", value): The flanks are trimmed with utils_motif.trim_motif(). value is
+      False (no trimming, as None), True (the standard threshold of 1/L) or a number in
+      [0, 1], the threshold itself: at 0, only zero positions are trimmed, and at 1, all
+      positions would be trimmed.
+    - ("length", n): The motif is resized to n positions with utils_motif.resize_motif()
+      (the window of length n with the maximum importance, or zero padding). n is a
+      positive int.
+
+    Args:
+        trim: The logo trim.
+        name: The name of the argument, for the error messages.
+
+    Returns:
+        None if the logo is not trimmed (None or ("trim", False)), ("trim", value) with
+          value True or a number, or ("length", n) with n an int.
+
+    Raises:
+        TypeError: If trim is neither None nor a tuple (e.g. a bare True, 0.1 or 30).
+        ValueError: If trim is a tuple that is not one of the forms above.
+
+    Example:
+        >>> validate_trim(("trim", True))
+        ('trim', True)
+        >>> validate_trim(("trim", False)) is None
+        True
+    """
+    if trim is None:
+        return None
+    if not isinstance(trim, tuple):
+        raise TypeError(
+            f"{name} must be {_TRIM_FORMS}, e.g. ('trim', True) or ('length', 30);"
+            f" got {trim!r}."
+        )
+    if len(trim) == 2 and trim[0] == "trim":
+        value = trim[1]
+        if isinstance(value, (bool, np.bool_)):
+            return ("trim", True) if value else None
+        if (
+            isinstance(value, (int, float, np.integer, np.floating))
+            and 0 <= value <= 1
+        ):
+            return ("trim", value)
+    elif len(trim) == 2 and trim[0] == "length":
+        value = trim[1]
+        if (
+            isinstance(value, (int, np.integer))
+            and not isinstance(value, (bool, np.bool_))
+            and value > 0
+        ):
+            return ("length", int(value))
+    raise ValueError(f"{name} must be {_TRIM_FORMS}; got {trim!r}.")
+
+
+def validate_logo_plotting_kws(logo_plotting_kws: dict) -> dict:
+    """Validates logo_plotting_kws, the logo options of MotifCompendium methods.
+
+    Args:
+        logo_plotting_kws: A dictionary with any of the keys in LOGO_PLOTTING_KWS:
+
+          - "ic_scale": A bool, whether or not the motifs are IC scaled when plotting.
+          - "trim": How the logos are trimmed (see validate_trim()).
+          - "bgcolor": A str, the background color of the logos.
+
+    Returns:
+        A dictionary of the given keys and values, with "trim" as validate_trim()
+          returns it. It can be passed as keyword arguments to plot_motifs() and
+          plot_motif_stacks().
+
+    Raises:
+        TypeError: If logo_plotting_kws is not a dictionary, or a value has the wrong
+          type.
+        ValueError: If a key is not in LOGO_PLOTTING_KWS (such as "length", which is
+          now "trim": ("length", n)), or "trim" is a wrong tuple.
+    """
+    if not isinstance(logo_plotting_kws, dict):
+        raise TypeError("logo_plotting_kws must be a dictionary.")
+    unknown = [k for k in logo_plotting_kws if k not in LOGO_PLOTTING_KWS]
+    if "length" in unknown:
+        raise ValueError(
+            "logo_plotting_kws has no 'length' key: use"
+            f" {{'trim': ('length', {logo_plotting_kws['length']!r})}}."
+        )
+    if unknown:
+        raise ValueError(
+            f"logo_plotting_kws has unknown keys {unknown}; the allowed keys are"
+            f" {list(LOGO_PLOTTING_KWS)}."
+        )
+    logo_plotting_kws = dict(logo_plotting_kws)
+    if "ic_scale" in logo_plotting_kws and not isinstance(
+        logo_plotting_kws["ic_scale"], bool
+    ):
+        raise TypeError("logo_plotting_kws['ic_scale'] must be a boolean.")
+    if "bgcolor" in logo_plotting_kws and not isinstance(
+        logo_plotting_kws["bgcolor"], str
+    ):
+        raise TypeError("logo_plotting_kws['bgcolor'] must be a string.")
+    if "trim" in logo_plotting_kws:
+        logo_plotting_kws["trim"] = validate_trim(
+            logo_plotting_kws["trim"], "logo_plotting_kws['trim']"
+        )
+    return logo_plotting_kws
+
+
 #######################
 # LOGO PLOTTING INPUT #
 #######################
@@ -40,16 +160,13 @@ class LogoPlottingInput:
           complement).
         xmin: An int representing the minimum value of the x-axis in the logo plot.
         xmax: An int representing the maximum value of the x-axis in the logo plot.
-        trim: A bool or float/int indicating how the motif should be trimmed when
-          plotting. If False, the motif will not be trimmed at all. If True, the motif
-          will be trimmed at the flanks with a standard threshold of 1/L. If a number is
-          provided, that number must be in [0, 1], and will define the trimming
-          threshold. At a value of 0, only zero positions are trimmed and at a value of
-          1, all positions would be trimmed. If trim is not False, then the motif is not
-          repositioned or reindexed.
-        length: An int or None. If an int, the motif is resized to this length with
-          utils_motif.resize_motif() (the most important window, or zero padding), and
-          is not repositioned or reindexed. Cannot be combined with trim.
+        trim: How the motif should be trimmed when plotting, as validate_trim() returns
+          it: None (no trimming), ("trim", value) to trim the flanks (value True for the
+          standard threshold of 1/L, or a threshold in [0, 1]: at 0, only zero positions
+          are trimmed and at 1, all positions would be trimmed), or ("length", n) to
+          resize the motif to n positions with utils_motif.resize_motif() (the most
+          important window, or zero padding). If trim is not None, then the motif is
+          not repositioned or reindexed.
         bgcolor: A str representing the background color of the logo.
         encode: A bool representing whether the plot should be encoded as a UTF-8
           string.
@@ -64,12 +181,11 @@ class LogoPlottingInput:
         ic_scale: bool = False,
         revcomp: bool = False,
         pos: int = 0,
-        trim: bool | float | int = False,
+        trim: tuple[str, bool | float | int] | None = None,
         bgcolor: str = "white",
         encode: bool = True,
         ax: matplotlib.axes.Axes | None = None,
         name: str = "motif",
-        length: int | None = None,
     ) -> None:
         """LogoPlottingInput constructor.
 
@@ -80,30 +196,24 @@ class LogoPlottingInput:
             ic_scale: A bool that is assigned to self.ic_scale.
             revcomp: A bool that is assigned to self.revcomp.
             pos: An int that is assigned to self.pos.
-            trim: A bool, float, or int assigned to self.trim.
+            trim: None, ("trim", value) or ("length", n) (see validate_trim()), assigned
+              to self.trim as validate_trim() returns it.
             bgcolor: A str that is assigned to self.bgcolor.
             encode: A bool that is assigned to self.encode.
             ax: A matplotlib.axes.Axes object that is assigned to self.ax.
             name: A str that is assigned to self.name.
-            length: An int or None that is assigned to self.length.
+
+        Raises:
+            TypeError: If an argument has the wrong type (e.g. a bare trim=True instead
+              of trim=("trim", True)).
+            ValueError: If trim is a tuple that validate_trim() does not accept.
         """
         # Validate inputs
         utils_motif.validate_single_motif(motif)
         if not isinstance(ic_scale, bool):
             raise TypeError("ic_scale must be a boolean.")
         # Not adding checks for revcomp and pos
-        if not (
-            isinstance(trim, bool)
-            or (isinstance(trim, (int, float)) and (0 <= trim <= 1))
-        ):
-            raise ValueError("trim must be bool or a float between 0 and 1.")
-        if not (
-            length is None
-            or (isinstance(length, (int, np.integer)) and not isinstance(length, bool) and length > 0)
-        ):
-            raise ValueError("length must be a positive int or None.")
-        if trim is not False and length is not None:
-            raise ValueError("Cannot specify both trim and length.")
+        trim = validate_trim(trim)
         if not isinstance(bgcolor, str):
             raise TypeError("bgcolor must be a string.")
         if not isinstance(encode, bool):
@@ -121,7 +231,6 @@ class LogoPlottingInput:
         self.xmax = motif.shape[0] - 1
         # Display options
         self.trim = trim
-        self.length = None if length is None else int(length)
         self.bgcolor = bgcolor
         # Saving
         self.encode = encode
@@ -145,19 +254,15 @@ class LogoPlottingInput:
         # Transform motif representation
         if self.ic_scale:
             motif_to_plot = utils_motif.ic_scale(motif_to_plot)
-        # Trim motif if needed (in the forward orientation, so that the reverse
-        # complement shows the same positions)
-        if isinstance(self.trim, bool):
-            if self.trim:
-                motif_to_plot = utils_motif.trim_motif(
-                    motif_to_plot, 1 / motif_to_plot.shape[0]
-                )
-            # If False, don't trim
-        elif isinstance(self.trim, (int, float)):
-            motif_to_plot = utils_motif.trim_motif(motif_to_plot, self.trim)
-        # Resize motif if needed
-        if self.length is not None:
-            motif_to_plot = utils_motif.resize_motif(motif_to_plot, self.length)
+        # Trim or resize motif if needed (in the forward orientation, so that the
+        # reverse complement shows the same positions)
+        if self.trim is not None:
+            kind, value = self.trim
+            if kind == "trim":
+                threshold = 1 / motif_to_plot.shape[0] if value is True else value
+                motif_to_plot = utils_motif.trim_motif(motif_to_plot, threshold)
+            else:  # "length"
+                motif_to_plot = utils_motif.resize_motif(motif_to_plot, value)
         # If trimming deletes motif, return None
         if motif_to_plot is None:
             return None
@@ -167,9 +272,7 @@ class LogoPlottingInput:
         # Create df
         motif_df = utils_motif.motif_to_df(motif_to_plot)
         # If any trimming or resizing happened, don't reposition or index
-        if not (isinstance(self.trim, bool) and not self.trim) or (
-            self.length is not None
-        ):
+        if self.trim is not None:
             return motif_df
         # Shift and set bounds
         motif_df.index += self.pos
@@ -181,36 +284,38 @@ class LogoPlottingInput:
 ###########################
 def plot_motif(
     motif: np.ndarray,
-    ic_scale: bool = False,
+    trim: tuple[str, bool | float | int] | None = None,
+    encode: bool = False,
     show: bool = False,
     save_loc: str | None = None,
     *,
-    trim: bool | float | int = False,
-    length: int | None = None,
-    encode: bool = False,
+    ic_scale: bool = False,
+    bgcolor: str = "white",
 ) -> str | None:
     """Plots a single motif.
 
     Args:
         motif: A np.ndarray of shape (L, 4) representing the motif to be plotted.
-        ic_scale: Whether or not the motif should be IC scaled when plotting.
-        show: Whether or not to show the heatmap with plt.show().
-        save_loc: Where to save the motif plot to. If None, the motif plot is not saved.
-        trim: How the motif should be trimmed when plotting (see LogoPlottingInput).
-        length: The length to resize the motif to when plotting, keeping its most
-          important window (see LogoPlottingInput). Cannot be combined with trim.
+        trim: How the motif should be trimmed when plotting: None (no trimming),
+          ("trim", value) or ("length", n) (see validate_trim()).
         encode: Whether to return the figure as a UTF-8 encoded PNG string.
+        show: Whether or not to show the motif plot with plt.show().
+        save_loc: Where to save the motif plot to. If None, the motif plot is not saved.
+        ic_scale: Whether or not the motif should be IC scaled when plotting.
+        bgcolor: The background color of the logo.
 
     Returns:
         The UTF-8 encoded figure if encode is True, else None.
+
+    Example:
+        >>> plot_motif(motif, ("trim", True), show=True)
     """
     # Check inputs
-    utils_motif.validate_single_motif(motif)
-    # Plot
-    fig, ax = plt.subplots(figsize=(6, 2))
     motif_logo = LogoPlottingInput(
-        motif, ic_scale=ic_scale, trim=trim, length=length, ax=ax, encode=False
+        motif, ic_scale=ic_scale, trim=trim, bgcolor=bgcolor, encode=False
     )
+    # Plot
+    fig, motif_logo.ax = plt.subplots(figsize=(6, 2), facecolor=bgcolor)
     _plot_motif_logo(motif_logo)
     # Output
     return _finish_figure(fig, show, save_loc, encode)
@@ -218,12 +323,12 @@ def plot_motif(
 
 def plot_motifs(
     motifs: np.ndarray,
-    trim: bool | float | int = False,
-    length: int | None = None,
+    trim: tuple[str, bool | float | int] | None = None,
     encode: bool = False,
     save_locs: list[str] | None = None,
     *,
     ic_scale: bool = False,
+    bgcolor: str = "white",
 ) -> list[str] | None:
     """Plots the logos of multiple motifs, one figure per motif.
 
@@ -232,13 +337,13 @@ def plot_motifs(
 
     Args:
         motifs: A (N, L, 4) stack of motifs to be plotted.
-        trim: How the motifs should be trimmed when plotting (see LogoPlottingInput).
-        length: The length to resize the motifs to when plotting, keeping their most
-          important window. Cannot be combined with trim.
+        trim: How each motif should be trimmed when plotting: None (no trimming),
+          ("trim", value) or ("length", n) (see validate_trim()).
         encode: Whether to return the figures as UTF-8 encoded PNG strings.
         save_locs: Where to save each motif plot. If None, the plots are not saved. If
           not None, it must have one location per motif.
         ic_scale: Whether or not the motifs should be IC scaled when plotting.
+        bgcolor: The background color of the logos.
 
     Returns:
         A list of UTF-8 encoded figures if encode is True, else None.
@@ -246,9 +351,12 @@ def plot_motifs(
     utils_motif.validate_motif_stack(motifs)
     if save_locs is not None and len(save_locs) != len(motifs):
         raise ValueError("The number of save locations must match the number of motifs.")
+    trim = validate_trim(trim)
     # Prepare plotting
     logo_plotting_inputs = [
-        LogoPlottingInput(m, ic_scale=ic_scale, trim=trim, length=length, encode=encode)
+        LogoPlottingInput(
+            m, ic_scale=ic_scale, trim=trim, bgcolor=bgcolor, encode=encode
+        )
         for m in motifs
     ]
     # Plot (saving needs each figure, so plot those serially on figures kept here)
@@ -276,14 +384,14 @@ def plot_motif_stack(
     motif_stack: np.ndarray,
     alignment_rc: np.ndarray | None = None,
     alignment_h: np.ndarray | None = None,
-    ic_scale: bool = False,
+    trim: tuple[str, bool | float | int] | None = None,
+    encode: bool = False,
     show: bool = False,
     save_loc: str | None = None,
-    *,
-    trim: bool | float | int = False,
-    length: int | None = None,
-    encode: bool = False,
     parallel: bool = True,
+    *,
+    ic_scale: bool = False,
+    bgcolor: str = "white",
 ) -> str | None:
     """Plots a stack of motifs.
 
@@ -297,25 +405,31 @@ def plot_motif_stack(
           alignment is performed.
         alignment_h: A (N, ) horizontal alignment vector. If None, no alignment is
           performed.
-        ic_scale: Whether or not the motifs should be IC scaled when plotting.
-        show: Whether or not to show the heatmap with plt.show().
-        save_loc: Where to save the motif plot to. If None, the motif plot is not saved.
-        trim: How the stack should be trimmed (False, True for a 1/L threshold, or a
-          threshold in [0, 1]). Positions whose importance, summed over all motifs, is at
-          most trim times the total are trimmed from the flanks of the whole stack. If
-          everything would be trimmed, the full bounds are kept.
-        length: The number of positions the stack is shown with: the window with the
-          most importance summed over all motifs, or zero-padded flanks. Cannot be
-          combined with trim.
+        trim: How the whole stack should be trimmed (see validate_trim()), on the
+          per-position importance summed over all motifs: None (no trimming);
+          ("trim", value), value True for a 1/L threshold or a threshold in [0, 1]:
+          positions whose summed importance is at most value times the total are trimmed
+          from the flanks of the stack (if everything would be trimmed, the full bounds
+          are kept); or ("length", n): the stack is shown with n positions, the window
+          with the most summed importance, or zero-padded flanks.
         encode: Whether to return the figure as a UTF-8 encoded PNG string.
+        show: Whether or not to show the motif plot with plt.show().
+        save_loc: Where to save the motif plot to. If None, the motif plot is not saved.
         parallel: Whether to plot the motifs with plot_many_motif_logos() (in parallel if
           utils_config.get_max_cpus() > 1) or serially.
+        ic_scale: Whether or not the motifs should be IC scaled when plotting.
+        bgcolor: The background color of the figure.
 
     Returns:
         The UTF-8 encoded figure if encode is True, else None. None (and nothing saved)
           for an empty or all-zero stack.
     """
     # Check inputs
+    trim = validate_trim(trim)
+    if not isinstance(ic_scale, bool):
+        raise TypeError("ic_scale must be a boolean.")
+    if not isinstance(bgcolor, str):
+        raise TypeError("bgcolor must be a string.")
     if motif_stack is None or len(motif_stack) == 0 or np.all(motif_stack == 0):
         return None
     if isinstance(motif_stack, np.ndarray) and motif_stack.ndim == 2:
@@ -334,26 +448,15 @@ def plot_motif_stack(
         raise TypeError(
             "alignment_h must be a vector whose length matches that of the motif stack."
         )
-    if not (
-        isinstance(trim, bool) or (isinstance(trim, (int, float)) and (0 <= trim <= 1))
-    ):
-        raise ValueError("trim must be bool or a float between 0 and 1.")
-    if not (
-        length is None
-        or (isinstance(length, (int, np.integer)) and not isinstance(length, bool) and length > 0)
-    ):
-        raise ValueError("length must be a positive int or None.")
-    if trim is not False and length is not None:
-        raise ValueError("Cannot specify both trim and length.")
     # Defaults for alignment_rc and alignment_h
     if alignment_rc is None:
         alignment_rc = np.zeros(N).astype(bool)
     if alignment_h is None:
         alignment_h = np.zeros(N)
     # Create figure
-    fig, axs = plt.subplots(N, figsize=(6, 2 * N))
+    fig, axs = plt.subplots(N, figsize=(6, 2 * N), facecolor=bgcolor)
     axs = np.atleast_1d(axs)
-    # Prepare inputs (trim and length apply to the whole stack, not to each motif)
+    # Prepare inputs (trim applies to the whole stack, not to each motif)
     motif_info_list = []
     for i, ax in enumerate(axs):
         motif_info_list.append(
@@ -362,6 +465,7 @@ def plot_motif_stack(
                 revcomp=alignment_rc[i],
                 ic_scale=ic_scale,
                 pos=alignment_h[i],
+                bgcolor=bgcolor,
                 encode=False,
                 ax=ax,
             )
@@ -371,7 +475,8 @@ def plot_motif_stack(
     for motif_info in motif_info_list:
         motif_info.set_bounds(x_min, x_max)
     # Stack trimming / resizing, on the per-position importance summed over motifs
-    if trim is not False or length is not None:
+    if trim is not None:
+        kind, value = trim
         motif_dfs = [motif_info.get_motif_df() for motif_info in motif_info_list]
         motif_dfs = [df for df in motif_dfs if df is not None]  # All-zero motifs
         if len(motif_dfs) > 0:
@@ -382,15 +487,16 @@ def plot_motif_stack(
             position_totals = position_totals.reindex(
                 range(x_min, x_max + 1), fill_value=0
             )
-            if trim is not False:
+            if kind == "trim":
                 # As trim_motif(): position importance vs. the total importance
-                trim_threshold = 1 / L if trim is True else trim
+                trim_threshold = 1 / L if value is True else value
                 keep_idx = position_totals.index[
                     position_totals > trim_threshold * position_totals.sum()
                 ]
                 if len(keep_idx) > 0:  # If everything is trimmed, keep the full bounds
                     x_min, x_max = int(keep_idx.min()), int(keep_idx.max())
-            else:
+            else:  # "length"
+                length = value
                 width = x_max - x_min + 1
                 if length > width:  # Pad both flanks
                     x_min -= (length - width + 1) // 2
@@ -412,7 +518,7 @@ def plot_motif_stack(
     # Determine if plots need to be transferred (ocurrs when parallel plotting)
     if motif_info_list[0].ax.figure != fig:
         # Create new figure
-        new_fig = plt.figure(figsize=(6, 2 * N))
+        new_fig = plt.figure(figsize=(6, 2 * N), facecolor=bgcolor)
         for motif_info in motif_info_list:
             # Get variables
             motif_info_ax = motif_info.ax
@@ -435,12 +541,12 @@ def plot_motif_stacks(
     motifs_stack_list: list[np.ndarray],
     alignment_rc_list: list[np.ndarray] | None = None,
     alignment_h_list: list[np.ndarray] | None = None,
-    trim: bool | float | int = False,
-    length: int | None = None,
+    trim: tuple[str, bool | float | int] | None = None,
     encode: bool = False,
     save_locs: list[str] | None = None,
     *,
     ic_scale: bool = False,
+    bgcolor: str = "white",
 ) -> list[str | None] | None:
     """Plots multiple stacks of motifs, one figure per stack.
 
@@ -451,18 +557,19 @@ def plot_motif_stacks(
         motifs_stack_list: A list of motif stacks, each of shape (N_i, L, 4).
         alignment_rc_list: A list of alignment_rc vectors, one per stack, or None.
         alignment_h_list: A list of alignment_h vectors, one per stack, or None.
-        trim: How each stack should be trimmed (see plot_motif_stack()).
-        length: The number of positions each stack is shown with (see
-          plot_motif_stack()). Cannot be combined with trim.
+        trim: How each stack should be trimmed: None (no trimming), ("trim", value) or
+          ("length", n) (see plot_motif_stack()).
         encode: Whether to return the figures as UTF-8 encoded PNG strings.
         save_locs: Where to save each stack plot. If None, the plots are not saved. If
           not None, it must have one location per stack.
         ic_scale: Whether or not the motifs should be IC scaled when plotting.
+        bgcolor: The background color of the figures.
 
     Returns:
         A list of UTF-8 encoded figures (None for an empty stack) if encode is True, else
           None.
     """
+    trim = validate_trim(trim)
     n = len(motifs_stack_list)
     for name, values in [
         ("alignment_rc_list", alignment_rc_list),
@@ -479,13 +586,13 @@ def plot_motif_stacks(
             motif_stack=motif_stack,
             alignment_rc=alignment_rc,
             alignment_h=alignment_h,
-            ic_scale=ic_scale,
+            trim=trim,
+            encode=encode,
             show=False,
             save_loc=save_loc,
-            trim=trim,
-            length=length,
-            encode=encode,
             parallel=False,
+            ic_scale=ic_scale,
+            bgcolor=bgcolor,
         )
         for motif_stack, alignment_rc, alignment_h, save_loc in zip(
             motifs_stack_list, alignment_rc_list, alignment_h_list, save_locs

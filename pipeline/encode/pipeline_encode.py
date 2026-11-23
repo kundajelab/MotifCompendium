@@ -237,7 +237,7 @@ def assign_direct_composite(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = True,
+    logo_trimming: tuple[str, bool | float | int] | None = ("trim", True),
     save_col_prefix: str = "match",
 ) -> None:
     # Check arguments
@@ -1126,7 +1126,7 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
     mc_allmodelcluster.add_logos(
         motifs=aligned_motifs,
         image_name=CompositeArgs.bellman_logo_col,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
 
@@ -1429,12 +1429,12 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
             stack = np.stack([np.pad(segment, ((0, width - len(segment)), (0, 0))) for segment in segments])
         if has_j.all():  # Every composite (the core, the flank)
             mc_tri = mc_encode_composite
-            mc_tri.add_logos(stack, image_name, logo_plotting_kws={"ic_scale": False, "trim": 0})
+            mc_tri.add_logos(stack, image_name, logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)})
             continue
         images = [None] * len(mc_encode_composite)
         if has_j.any():  # The tri-composites' subflank
             mc_tri = mc_encode_composite[has_j.tolist()]
-            mc_tri.add_logos(stack, image_name, logo_plotting_kws={"ic_scale": False, "trim": 0})
+            mc_tri.add_logos(stack, image_name, logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)})
             for position, image in zip(np.flatnonzero(has_j), mc_tri.get_images(image_name)):
                 images[position] = image
         mc_encode_composite.set_images(image_name=image_name, images=images)
@@ -3430,7 +3430,7 @@ def run_encode_combine(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
                 keep_other_rounds=True,
             )
 
@@ -3457,7 +3457,7 @@ def run_encode_combine(args):
                     max_submotifs=max_submotifs_i,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
     
         ## Update: Metadata, Images
@@ -3512,7 +3512,7 @@ def run_encode_combine(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         keep_other_rounds=True,
     )
 
@@ -3649,7 +3649,7 @@ def run_encode_combine(args):
             max_composite_size=1,
             label_unsigned=False,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
             keep_other_rounds=True,
         )
 
@@ -4177,7 +4177,7 @@ def run_encode_combine(args):
             max_composite_size=1,
             label_unsigned=False,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
             keep_other_rounds=True,
         )
 
@@ -4447,7 +4447,7 @@ def run_encode_combine(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
     
         ## Update: Metadata (applied after the loop), Images
@@ -4528,7 +4528,7 @@ def run_encode_combine(args):
             max_composite_size=1,
             label_unsigned=False,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
             keep_other_rounds=True,
         )
 

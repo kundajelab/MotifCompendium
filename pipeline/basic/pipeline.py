@@ -167,7 +167,7 @@ def label_motifs(
             max_composite_size=max_submotifs,
             label_unsigned=True,
             save_images=save_images,
-            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
         )
 
     elif reference.endswith("pfm.txt") or reference.endswith("pfm") or reference.endswith("meme.txt") or reference.endswith(".meme"):
@@ -179,7 +179,7 @@ def label_motifs(
             max_composite_size=max_submotifs,
             label_unsigned=True,
             save_images=save_images,
-            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
         )
 
     else:
@@ -1642,7 +1642,7 @@ if __name__ == "__main__":
                 aggregations=ClusterArgs.aggregate_metadata,
                 weight_col=ClusterArgs.scaled_weight_col,
                 compute_quality_stats=args.quality,
-                logo_plotting_kws={"ic_scale": False, "trim": False},
+                logo_plotting_kws={"ic_scale": False, "trim": None},
             )
             if args.verbose:
                 logging.info(
@@ -1731,7 +1731,7 @@ if __name__ == "__main__":
             aggregations=aggregate_metadata_meta,
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
-            logo_plotting_kws={"ic_scale": False, "trim": False},
+            logo_plotting_kws={"ic_scale": False, "trim": None},
         )
         if args.verbose:
             logging.info(
@@ -1801,7 +1801,7 @@ if __name__ == "__main__":
             aggregations=aggregate_metadata_sub,
             weight_col=ClusterArgs.scaled_weight_col,
             compute_quality_stats=args.quality,
-            logo_plotting_kws={"ic_scale": False, "trim": False},
+            logo_plotting_kws={"ic_scale": False, "trim": None},
         )
         if args.verbose:
             logging.info(
@@ -2176,7 +2176,7 @@ if __name__ == "__main__":
             html_out=html_motif_table_path,
             columns=VisualizeArgs.html_table_cols_motif,
             editable=VisualizeArgs.editable,
-            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2206,7 +2206,7 @@ if __name__ == "__main__":
             html_out=html_motif_removed_path,
             columns=VisualizeArgs.html_table_cols_motif_removed,
             editable=VisualizeArgs.editable,
-            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2240,7 +2240,7 @@ if __name__ == "__main__":
             html_out=html_cluster_table_path,
             columns=VisualizeArgs.html_table_cols_cluster,
             editable=VisualizeArgs.editable,
-            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2273,7 +2273,7 @@ if __name__ == "__main__":
                 html_out=html_metacluster_table_path,
                 columns=VisualizeArgs.html_table_cols_metacluster,
                 editable=VisualizeArgs.editable,
-                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2306,7 +2306,7 @@ if __name__ == "__main__":
                 html_out=html_subcluster_table_path,
                 columns=VisualizeArgs.html_table_cols_subcluster,
                 editable=VisualizeArgs.editable,
-                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2336,7 +2336,7 @@ if __name__ == "__main__":
             html_out=html_cluster_removed_path,
             columns=VisualizeArgs.html_table_cols_cluster_removed,
             editable=VisualizeArgs.editable,
-            logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
         )
         if args.time:
             logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2366,7 +2366,7 @@ if __name__ == "__main__":
                 html_out=html_metacluster_removed_path,
                 columns=VisualizeArgs.html_table_cols_metacluster_removed,
                 editable=VisualizeArgs.editable,
-                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")
@@ -2396,7 +2396,7 @@ if __name__ == "__main__":
                 html_out=html_subcluster_removed_path,
                 columns=VisualizeArgs.html_table_cols_subcluster_removed,
                 editable=VisualizeArgs.editable,
-                logo_plotting_kws={"ic_scale": False, "trim": args.logo_trimming},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", args.logo_trimming)},
             )
             if args.time:
                 logging.info(f"Time taken: {time.time() - start_time:.2f}s")

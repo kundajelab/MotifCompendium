@@ -1071,28 +1071,42 @@ class MotifCompendium:
     ) -> None:
         """Saves logos of the provided motifs as saved images.
 
+        The logos are plotted with utils_plotting.plot_motifs(), each distinct motif
+        once.
+
         Args:
             motifs: A motif stack of shape (N, L, 4) to save logos for. N should be the
                 same length as the MotifCompendium.
             image_name: The name of the images to save the logos as.
-            logo_plotting_kws: A dictionary of keyword arguments that certain attributes
-              about the logo plots. The allowed keys are:
+            logo_plotting_kws: A dictionary of keyword arguments that specify certain
+              attributes of the logo plots (see
+              utils_plotting.validate_logo_plotting_kws()). The allowed keys are:
 
               - "ic_scale": Whether or not the motifs should be IC scaled when
                 plotting. If not specified, ic_scale is set to False.
-              - "trim": A bool or float/int indicating how the motifs should be
-                trimmed when plotting. If not specified, trim is set to False. If
-                False, the motif will not be trimmed at all. If True, the motif will
-                be trimmed at the flanks with a standard threshold of 1/L. If a
-                number is provided, that number must be in [0, 1], and will define
-                the trimming threshold. At a value of 0, only zero positions are
-                trimmed and at a value of 1, all positions would be trimmed. If trim
-                is not False, then the motif is not repositioned or reindexed.
+              - "trim": How the motifs should be trimmed when plotting: None (no
+                trimming), ("trim", value) to trim the flanks, or ("length", n) (see
+                utils_plotting.validate_trim()). If not specified, trim is set to None.
+                With ("trim", True), the motif is trimmed at the flanks with a
+                standard threshold of 1/L. With ("trim", value) and a number in [0, 1],
+                that number defines the trimming threshold: at a value of 0, only zero
+                positions are trimmed and at a value of 1, all positions would be
+                trimmed. ("trim", False) is the same as None. With ("length", n), the
+                motif is trimmed to the window of length n with the maximum importance
+                (or zero padded to n positions). If the motif is trimmed, then it is
+                not repositioned or reindexed.
               - "bgcolor": The background color of the logo plot. If not specified,
                 the background color will be white.
-              - "length": An int: the motif is trimmed to the window of this length
-                with the maximum importance. If not specified, no such trimming is
-                done. Cannot be combined with "trim".
+
+        Raises:
+            TypeError: If a logo_plotting_kws value has the wrong type, such as a bare
+              "trim": True instead of "trim": ("trim", True).
+            ValueError: If logo_plotting_kws has a key that is not allowed (such as the
+              former "length": use "trim": ("length", n)) or a wrong "trim" tuple.
+
+        Example:
+            >>> kws = {"trim": ("trim", True)}
+            >>> mc.add_logos(mc.motifs, "logo (fwd)", logo_plotting_kws=kws)
         """
         # Check inputs
         utils_motif.validate_motif_stack(motifs)
@@ -1106,28 +1120,12 @@ class MotifCompendium:
             raise ValueError(
                 f"{image_name} is already a metadata column. Names may not overlap."
             )
-        if not isinstance(logo_plotting_kws, dict):
-            raise TypeError("logo_plotting_kws must be a dictionary.")
-        # Only pass allowed kws
-        allowed_kws = ["ic_scale", "trim", "bgcolor", "length"]
-        logo_plotting_kws = {
-            k: v for k, v in logo_plotting_kws.items() if k in allowed_kws
-        }
+        logo_plotting_kws = utils_plotting.validate_logo_plotting_kws(logo_plotting_kws)
         # Plot each distinct motif once (identical motifs give identical logos)
         distinct = {}
         inverse = [distinct.setdefault(m.tobytes(), len(distinct)) for m in motifs]
         first = np.unique(inverse, return_index=True)[1]  # Row of each distinct motif
-        logo_plotting_inputs = [
-            utils_plotting.LogoPlottingInput(motifs[i], encode=True, **logo_plotting_kws)
-            for i in first
-        ]
-        logos = [
-            motif_input.utf8_plot
-            for motif_input in utils_plotting.plot_many_motif_logos(
-                logo_plotting_inputs
-            )
-        ]
-        # Save
+        logos = utils_plotting.plot_motifs(motifs[first], encode=True, **logo_plotting_kws)
         self._images[image_name] = [logos[k] for k in inverse]
 
     def add_logo_stacks(
@@ -1136,12 +1134,12 @@ class MotifCompendium:
         image_name: str,
         alignment_rc_list: list[np.ndarray] | None = None,
         alignment_h_list: list[np.ndarray] | None = None,
-        trim: bool | float | int = False,
-        length: int | None = None,
         *,
-        ic_scale: bool = False,
+        logo_plotting_kws: dict = {},
     ) -> None:
         """Saves logos of a stack of motifs per motif as saved images.
+
+        The logos are plotted with utils_plotting.plot_motif_stacks().
 
         Args:
             motifs_stack_list: A list with one motif stack per motif in the
@@ -1150,15 +1148,16 @@ class MotifCompendium:
             image_name: The name of the images to save the logos as.
             alignment_rc_list: A list of alignment_rc vectors, one per motif stack.
             alignment_h_list: A list of alignment_h vectors, one per motif stack.
-            trim: A bool or float/int indicating how the motifs should be trimmed when
-              plotting. If False, the motifs will not be trimmed at all. If True, the
-              motifs will be trimmed at the flanks with a standard threshold of 1/L. If a
-              number is provided, that number must be in [0, 1], and will define the
-              trimming threshold. At a value of 0, only zero positions are trimmed and
-              at a value of 1, all positions would be trimmed.
-            length: An int indicating the length of the motifs to be trimmed to, with the
-              maximum importance. If None, no such trimming is done.
-            ic_scale: Whether or not the motifs should be IC scaled when plotting.
+            logo_plotting_kws: A dictionary of keyword arguments that specify certain
+              attributes of the logo plots, with the same keys as for .add_logos():
+              "ic_scale", "trim" and "bgcolor" (see
+              utils_plotting.validate_logo_plotting_kws()). "trim" applies to each
+              stack as a whole (see utils_plotting.plot_motif_stack()).
+
+        Raises:
+            TypeError: If a logo_plotting_kws value has the wrong type.
+            ValueError: If logo_plotting_kws has a key that is not allowed or a wrong
+              "trim" tuple, or the lists do not have one entry per motif.
         """
         # Check inputs
         if not len(motifs_stack_list) == len(self):
@@ -1183,15 +1182,14 @@ class MotifCompendium:
             raise ValueError(
                 f"{image_name} is already a metadata column. Names may not overlap."
             )
+        logo_plotting_kws = utils_plotting.validate_logo_plotting_kws(logo_plotting_kws)
         # Plot and save
         self._images[image_name] = utils_plotting.plot_motif_stacks(
             motifs_stack_list=motifs_stack_list,
             alignment_rc_list=alignment_rc_list,
             alignment_h_list=alignment_h_list,
-            trim=trim,
-            length=length,
             encode=True,
-            ic_scale=ic_scale,
+            **logo_plotting_kws,
         )
 
     # SIMILARITY
@@ -2062,6 +2060,8 @@ class MotifCompendium:
             "min_internal_similarity", "max_external_similarity" as these column names
             have reserved usage in this function.
         """
+        if compute_quality_stats:  # Before the statistics, which take a while
+            utils_plotting.validate_logo_plotting_kws(logo_plotting_kws)
         # Set up aggregations
         aggregations_dicts = []
         for x in aggregations:
@@ -2300,7 +2300,7 @@ class MotifCompendium:
         columns: None | list[str] = None,
         editable=False,
         *,
-        logo_plotting_kws: dict = {"trim": True},
+        logo_plotting_kws: dict = {"trim": ("trim", True)},
         column_desc_dict: dict[str, str] | None = None,
     ) -> None:
         """Creates an HTML file summarizing all motifs and metadata about them.
@@ -2320,7 +2320,8 @@ class MotifCompendium:
             logo_plotting_kws: A dictionary of keyword arguments to pass to the
               .add_logos() method that specify how motifs should be plotted. This will
               only be used if `logo (fwd)` and `logo (rev)` are not already in the saved
-              images. Please refer to the .add_logos() method for more details.
+              images. Please refer to the .add_logos() method for more details. The
+              default, {"trim": ("trim", True)}, trims the logos at 1/L.
             column_desc_dict: A dictionary from column name to a description, shown as
               the tooltip of that column's header. Columns without one get no tooltip.
 
@@ -2494,7 +2495,8 @@ class MotifCompendium:
         self,
         xlsx_out: str,
         columns: None | list[str] = None,
-        logo_plotting_kws: dict = {"trim": True},
+        *,
+        logo_plotting_kws: dict = {"trim": ("trim", True)},
     ) -> None:
         """Creates an Excel (.xlsx) file summarizing all motifs and metadata about them.
 
@@ -2512,7 +2514,8 @@ class MotifCompendium:
             logo_plotting_kws: A dictionary of keyword arguments to pass to the
               .add_logos() method that specify how motifs should be plotted. This will
               only be used if `logo (fwd)` and `logo (rev)` are not already in the saved
-              images.  Please refer to the .add_logos() method for more details.
+              images. Please refer to the .add_logos() method for more details. The
+              default, {"trim": ("trim", True)}, trims the logos at 1/L.
 
         Note:
             It is highly suggested that this function just be run on a MotifCompendium

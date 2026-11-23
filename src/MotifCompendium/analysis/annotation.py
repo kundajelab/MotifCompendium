@@ -7,6 +7,7 @@ from MotifCompendium import MotifCompendium as MotifCompendiumClass
 import MotifCompendium.utils.config as utils_config
 import MotifCompendium.utils.loader as utils_loader
 import MotifCompendium.utils.motif as utils_motif
+import MotifCompendium.utils.plotting as utils_plotting
 import MotifCompendium.utils.similarity as utils_similarity
 
 
@@ -33,7 +34,7 @@ def annotate_from_compendium(
     max_composite_size: int | None = None,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"trim": True},
+    logo_plotting_kws: dict = {"trim": ("trim", True)},
     method: AnnotationMethod = "per_round",
     save_all_matches: bool = False,
     use_reference_logos: bool | None = None,
@@ -96,9 +97,9 @@ def annotate_from_compendium(
           labels. If True, the logos of the matches will be a saved image with the name
           "{save_col_prefix}_logo_{i}" for each multimatch i.
         logo_plotting_kws: A dictionary of keyword arguments to pass to the .add_logos()
-          method that specify how motifs should be plotted. This will only be used if
-          save_images is True. Please refer to the MotifCompendium.add_logos() method for
-          more details.
+          method that specify how motifs should be plotted. This will only be used (and
+          is checked before the annotation) if save_images is True. Please refer to the
+          MotifCompendium.add_logos() method for more details.
         method: "per_round" (the default; next_version's per-round labeling; columns "{save_col_prefix}_name{i}",
           "{save_col_prefix}_score{i}", "{save_col_prefix}_alignment_h{i}",
           "{save_col_prefix}_alignment_rc{i}" and the image "{save_col_prefix}_logo{i}"
@@ -170,7 +171,7 @@ def annotate_from_pfm_file(
     max_composite_size: int | None = None,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"trim": 0},
+    logo_plotting_kws: dict = {"trim": ("trim", 0)},
     method: AnnotationMethod = "per_round",
     save_all_matches: bool = False,
     keep_other_rounds: bool = True,
@@ -230,9 +231,9 @@ def annotate_from_pfm_file(
           labels. If True, the logos of the matches will be a saved image with the name
           "{save_col_prefix}_logo_{i}" for each multimatch i.
         logo_plotting_kws: A dictionary of keyword arguments to pass to the .add_logos()
-          method that specify how motifs should be plotted. This will only be used if
-          save_images is True. Please refer to the MotifCompendium.add_logos() method for
-          more details.
+          method that specify how motifs should be plotted. This will only be used (and
+          is checked before the annotation) if save_images is True. Please refer to the
+          MotifCompendium.add_logos() method for more details.
         method: "per_round" (the default; next_version's per-round labeling; columns "{save_col_prefix}_name{i}",
           "{save_col_prefix}_score{i}", "{save_col_prefix}_alignment_h{i}",
           "{save_col_prefix}_alignment_rc{i}" and the image "{save_col_prefix}_logo{i}"
@@ -287,7 +288,7 @@ def annotate_from_labeled_motifs(
     max_composite_size: int | None = None,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"trim": 0},
+    logo_plotting_kws: dict = {"trim": ("trim", 0)},
     method: AnnotationMethod = "per_round",
     save_all_matches: bool = False,
     reference_logos: dict[str, list[str | None]] | None = None,
@@ -351,9 +352,9 @@ def annotate_from_labeled_motifs(
           labels. If True, the logos of the matches will be a saved image with the name
           "{save_col_prefix}_logo_{i}" for each multimatch i.
         logo_plotting_kws: A dictionary of keyword arguments to pass to the .add_logos()
-          method that specify how motifs should be plotted. This will only be used if
-          save_images is True. Please refer to the MotifCompendium.add_logos() method for
-          more details.
+          method that specify how motifs should be plotted. This will only be used (and
+          is checked before the annotation) if save_images is True. Please refer to the
+          MotifCompendium.add_logos() method for more details.
         method: How to annotate. "per_round" (the default) is next_version's per-round
           labeling (its
           MotifCompendium.assign_label_from_motifs()): each round matches every motif to
@@ -393,6 +394,8 @@ def annotate_from_labeled_motifs(
     if not isinstance(mc, MotifCompendiumClass):
         raise ValueError("mc must be a MotifCompendium object")
     utils_motif.validate_motif_stack(reference_motifs)
+    if save_images:  # Before the annotation, which can take a while
+        utils_plotting.validate_logo_plotting_kws(logo_plotting_kws)
     if max_composite_size is None:
         max_composite_size = 1 if method == "per_round" else 2
     if method == "per_round":
@@ -491,7 +494,7 @@ def annotate_with_direct_motifs(
     max_composite_size: int = 2,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_plotting_kws: dict = {"trim": 0},
+    logo_plotting_kws: dict = {"trim": ("trim", 0)},
 ):
     """Annotate motifs using a labeled set of direct motifs in addition to other motifs.
 
@@ -558,15 +561,17 @@ def annotate_with_direct_motifs(
           labels. If True, the logos of the matches will be a saved image with the name
           "{save_col_prefix}_logo_{i}" for each multimatch i.
         logo_plotting_kws: A dictionary of keyword arguments to pass to the .add_logos()
-          method that specify how motifs should be plotted. This will only be used if
-          save_images is True. Please refer to the MotifCompendium.add_logos() method for
-          more details.
+          method that specify how motifs should be plotted. This will only be used (and
+          is checked before the annotation) if save_images is True. Please refer to the
+          MotifCompendium.add_logos() method for more details.
     """
     # Check arguments
     if not isinstance(mc, MotifCompendiumClass):
         raise ValueError("mc must be a MotifCompendium object")
     utils_motif.validate_motif_stack(direct_motifs)
     utils_motif.validate_motif_stack(other_motifs)
+    if save_images:  # Before the annotation, which can take a while
+        utils_plotting.validate_logo_plotting_kws(logo_plotting_kws)
     # Extract motifs
     motifs = mc.motifs
     # Resize motifs
@@ -1666,9 +1671,7 @@ def _annotate_per_round(
                     image_name=image_name,
                     alignment_rc_list=match_alignment_rcs[i],
                     alignment_h_list=match_alignment_hs[i],
-                    trim=logo_plotting_kws.get("trim", False),
-                    length=logo_plotting_kws.get("length", None),
-                    ic_scale=logo_plotting_kws.get("ic_scale", False),
+                    logo_plotting_kws=logo_plotting_kws,
                 )
             else:
                 mc.add_logos(

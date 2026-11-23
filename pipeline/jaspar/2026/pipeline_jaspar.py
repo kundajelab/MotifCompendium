@@ -571,7 +571,7 @@ def average_clusters(mc: MotifCompendium, clustering_col: str) -> MotifCompendiu
         aggregations=aggregations,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted averages: NaN-safe
@@ -598,7 +598,7 @@ def average_ppms(mc_ppm: MotifCompendium, mc_level: MotifCompendium, clustering_
         aggregations=[],
         weight_col=ClusterArgs.ppm_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
     order = pd.Index(mc_level_ppm[ClusterArgs.source_cluster_col]).get_indexer(mc_level[ClusterArgs.source_cluster_col])
     if len(order) != len(mc_level_ppm) or (order < 0).any():
@@ -1296,7 +1296,7 @@ if __name__ == "__main__":
             max_composite_size=MotifMatchArgs.max_submotifs_jasp,
             label_unsigned=True,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": 0},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         )
         mc_qc_slices.append(mc_i)
 
@@ -1320,7 +1320,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Labels: Direct, indirect
@@ -1389,7 +1389,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
     cluster_direct = (mc_cluster[DirectTypeArgs.direct_type_col] == DirectTypeArgs.direct_type).to_numpy()
     set_label_fields(mc_cluster, cluster_direct, ref_readable_map)
@@ -1435,7 +1435,7 @@ if __name__ == "__main__":
                     max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                     label_unsigned=True,
                     save_images=True,
-                    logo_plotting_kws={"ic_scale": False, "trim": 0},
+                    logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
                 )
         mc_cluster_slices.append(mc_cluster_i)
     del mc_cluster_direct
@@ -1456,7 +1456,7 @@ if __name__ == "__main__":
                 max_composite_size=MotifMatchArgs.max_submotifs_jasp,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
         logging.info("Applying cluster filters to indirect clusters...")
         apply_filter_clusters(
@@ -1570,7 +1570,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
     annotation.annotate_from_compendium(
         mc_metacluster,
@@ -1580,7 +1580,7 @@ if __name__ == "__main__":
         max_composite_size=MotifMatchArgs.max_submotifs_jasp,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
     # Centroid labels (indirect); composite is determined by the clusters
     annotate_reference_labels(mc_metacluster, ref_readable_map, rows=~metacluster_direct, set_composite=False)

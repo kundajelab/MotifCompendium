@@ -1537,7 +1537,7 @@ def run_encode_composite(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
         keep_other_rounds=True,
     )
 
@@ -1951,7 +1951,7 @@ def run_encode_composite(args):
         max_submotifs=1,
         label_unsigned=True,
         save_images=True,
-        logo_trimming=True,
+        logo_trimming=("trim", True),
         save_col_prefix="match",
     ):
         """Assign a direct core first, then optional residual submotif matches.
@@ -2128,7 +2128,7 @@ def run_encode_composite(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
     
         ## Update: Metadata, Images (the row's best-label ones)

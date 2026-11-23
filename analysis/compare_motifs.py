@@ -138,7 +138,7 @@ class Annotator:
             min_match_similarity=self.min_score,
             label_unsigned=True,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
         )
         self.done.add((id(to_mc), from_name))
 

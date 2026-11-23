@@ -172,7 +172,7 @@ def write_report(path: str, mc_encode, databases: dict, table: pd.DataFrame, nam
     for key, mc_ref in databases.items():
         annotation.annotate_from_compendium(mc, mc_ref, save_col_prefix=key, max_composite_size=1,
                                             min_match_similarity=0, label_unsigned=True, save_images=True,
-                                            logo_plotting_kws={"ic_scale": False, "trim": True})
+                                            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)})
     for col in TABLE_COLUMNS:
         mc[col] = mc["name"].map(table[col]).to_numpy()
     order = {name: i for i, name in enumerate(names)}

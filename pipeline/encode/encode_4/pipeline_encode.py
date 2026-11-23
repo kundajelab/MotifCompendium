@@ -325,7 +325,7 @@ def assign_direct_composite(
     max_submotifs: int = 1,
     label_unsigned: bool = True,
     save_images: bool = True,
-    logo_trimming: bool | float | int = True,
+    logo_trimming: tuple[str, bool | float | int] | None = ("trim", True),
     save_col_prefix: str = "match",
 ) -> None:
     # Check arguments
@@ -1744,7 +1744,7 @@ def run_tf_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate:
@@ -1814,7 +1814,7 @@ def run_tf_sequential(args):
         max_composite_size=1, # MotifMatchArgs.max_submotifs
         label_unsigned=True,
         save_images=False,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     # Map human-readable name
@@ -1888,7 +1888,7 @@ def run_tf_sequential(args):
     mc_qc.add_logos(
         motifs=aligned_motifs,
         image_name=BellmanFordArgs.mbf_logo_col,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     # #### (1,2,3) Direct motifs: ALPHA, BETA (non-ZNF), BETA (ZNF), GAMMA
@@ -1936,7 +1936,7 @@ def run_tf_sequential(args):
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
                 save_images=False,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
             # Annotate human-readable name: TF family
@@ -1963,7 +1963,7 @@ def run_tf_sequential(args):
                     max_submotifs=MotifMatchArgs.max_submotifs,
                     label_unsigned=True,
                     save_images=False,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
                 # Annotate human-readable name: TF family
                 for submotif_i in range(1, MotifMatchArgs.max_submotifs):  # Keep first as TF
@@ -2074,7 +2074,7 @@ def run_tf_sequential(args):
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
                 save_images=False,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
             # Annotate human-readable name: TF family
@@ -2101,7 +2101,7 @@ def run_tf_sequential(args):
                     max_submotifs=MotifMatchArgs.max_submotifs,
                     label_unsigned=True,
                     save_images=False,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
                 # Annotate human-readable name: TF family
                 for submotif_i in range(1, MotifMatchArgs.max_submotifs):  # Keep first as TF family
@@ -2740,7 +2740,7 @@ def run_tf_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -2826,7 +2826,7 @@ def run_tf_sequential(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         ## [Direct] Reference annotations 
@@ -2858,7 +2858,7 @@ def run_tf_sequential(args):
                     max_submotifs=max_submotifs_i,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
         
         ## Update: Metadata, Images
@@ -2918,7 +2918,7 @@ def run_tf_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate: Centroids (Indirect)
@@ -3051,7 +3051,7 @@ def run_tf_sequential(args):
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
             # (Repeat) Direct: Ensure at least one readable name
@@ -3064,7 +3064,7 @@ def run_tf_sequential(args):
                 max_composite_size=1,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
             # Annotate human-readable name: TF family
@@ -3099,7 +3099,7 @@ def run_tf_sequential(args):
                     max_submotifs=MotifMatchArgs.max_submotifs,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
 
                 # Annotate human-readable name: HR name
@@ -3310,7 +3310,7 @@ def run_tf_sequential(args):
                 max_composite_size=MotifMatchArgs.max_submotifs,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
             # (Repeat) Direct: Ensure readable name
@@ -3323,7 +3323,7 @@ def run_tf_sequential(args):
                 max_composite_size=1,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
             
             # Annotate human-readable name: TF
@@ -3358,7 +3358,7 @@ def run_tf_sequential(args):
                     max_submotifs=MotifMatchArgs.max_submotifs,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
                 # Annotate human-readable name: HR name
                 for submotif_i in range(1, MotifMatchArgs.max_submotifs):  # Keep first as TF family
@@ -3613,7 +3613,7 @@ def run_tf_sequential(args):
     mc_cluster_direct_beta_zf.add_logos(
         motifs=aligned_motifs,
         image_name=BellmanFordArgs.mbf_logo_col,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Direct GAMMA
@@ -3944,7 +3944,7 @@ def run_tf_sequential(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
         
         ## Update: Metadata, Images
@@ -4099,7 +4099,7 @@ def run_tf_sequential(args):
         aggregations=aggregations_metacluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -4187,7 +4187,7 @@ def run_tf_sequential(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         ## [Direct] Reference annotations 
@@ -4213,7 +4213,7 @@ def run_tf_sequential(args):
                     max_submotifs=max_submotifs_i,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
         
         ## Update: Metadata, Images
@@ -4275,7 +4275,7 @@ def run_tf_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate: Centroids (Indirect)
@@ -4840,7 +4840,7 @@ def run_tf_sequential(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
         
         ## Update: Metadata, Images
@@ -5942,7 +5942,7 @@ def run_tf_combine(args):
         aggregations=aggregations_atlascluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted aggregations
@@ -6029,7 +6029,7 @@ def run_tf_combine(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         ## [Direct] Reference annotations 
@@ -6055,7 +6055,7 @@ def run_tf_combine(args):
                     max_submotifs=max_submotifs_i,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
     
         ## Update: Metadata, Images
@@ -6111,7 +6111,7 @@ def run_tf_combine(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate: Centroids (Indirect)
@@ -6656,7 +6656,7 @@ def run_tf_combine(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
     
         ## Update: Metadata, Images
@@ -7663,7 +7663,7 @@ def run_chrom_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=False,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate:
@@ -7862,7 +7862,7 @@ def run_chrom_sequential(args):
         aggregations=aggregations_cluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -7944,7 +7944,7 @@ def run_chrom_sequential(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
         
         ## Update: Metadata, Images
@@ -8001,7 +8001,7 @@ def run_chrom_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate: Centroids
@@ -8174,7 +8174,7 @@ def run_chrom_sequential(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
         
         ## Update: Metadata, Images
@@ -8334,7 +8334,7 @@ def run_chrom_sequential(args):
         aggregations=aggregations_metacluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted ClusterArgs.aggregations
@@ -8417,7 +8417,7 @@ def run_chrom_sequential(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
         
         ## Update: Metadata, Images
@@ -8473,7 +8473,7 @@ def run_chrom_sequential(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate: Centroids
@@ -8894,7 +8894,7 @@ def run_chrom_sequential(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
         
         ## Update: Metadata, Images
@@ -9886,7 +9886,7 @@ def run_chrom_combine(args):
         aggregations=aggregations_atlascluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
     # Weighted aggregations
     weighted_aggregations_atlascluster = []
@@ -9967,7 +9967,7 @@ def run_chrom_combine(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
     
         ## Update: Metadata, Images
@@ -10020,7 +10020,7 @@ def run_chrom_combine(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
     ## Annotate: Centroids
     # Map human-readable name
@@ -10428,7 +10428,7 @@ def run_chrom_combine(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
     
         ## Update: Metadata, Images
@@ -11265,7 +11265,7 @@ def run_encode_combine(args):
         aggregations=aggregations_encodecluster,
         weight_col=ClusterArgs.average_weight_col,
         compute_quality_stats=False,
-        logo_plotting_kws={"ic_scale": False, "trim": False},
+        logo_plotting_kws={"ic_scale": False, "trim": None},
     )
 
     # Weighted aggregations
@@ -11354,7 +11354,7 @@ def run_encode_combine(args):
                 max_composite_size=max_submotifs_i,
                 label_unsigned=True,
                 save_images=True,
-                logo_plotting_kws={"ic_scale": False, "trim": 0},
+                logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
             )
 
         ## [Direct] Reference annotations 
@@ -11380,7 +11380,7 @@ def run_encode_combine(args):
                     max_submotifs=max_submotifs_i,
                     label_unsigned=True,
                     save_images=True,
-                    logo_trimming=0,
+                    logo_trimming=("trim", 0),
                 )
     
         ## Update: Metadata, Images
@@ -11434,7 +11434,7 @@ def run_encode_combine(args):
         max_composite_size=MotifMatchArgs.max_submotifs,
         label_unsigned=True,
         save_images=True,
-        logo_plotting_kws={"ic_scale": False, "trim": 0},
+        logo_plotting_kws={"ic_scale": False, "trim": ("trim", 0)},
     )
 
     ## Annotate: Centroids (Indirect)
@@ -11569,7 +11569,7 @@ def run_encode_combine(args):
             max_composite_size=1,
             label_unsigned=False,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
         )
 
         # Scale: back to the user's choice (--no-ic: off)
@@ -12036,7 +12036,7 @@ def run_encode_combine(args):
             max_composite_size=1,
             label_unsigned=False,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
         )
 
         # Scale: back to the user's choice (--no-ic: off)
@@ -12292,7 +12292,7 @@ def run_encode_combine(args):
                 max_submotifs=max_submotifs_i if len(mc_ref_composite_i) > 0 else 1,
                 label_unsigned=True,
                 save_images=True,
-                logo_trimming=0,
+                logo_trimming=("trim", 0),
             )
     
         ## Update: Metadata (applied after the loop), Images
@@ -12373,7 +12373,7 @@ def run_encode_combine(args):
             max_composite_size=1,
             label_unsigned=False,
             save_images=False,
-            logo_plotting_kws={"ic_scale": False, "trim": True},
+            logo_plotting_kws={"ic_scale": False, "trim": ("trim", True)},
         )
 
         # Scale: back to the user's choice (--no-ic: off)

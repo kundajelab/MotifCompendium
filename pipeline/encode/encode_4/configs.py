@@ -898,7 +898,7 @@ class TF_ClusterArgs:
 ## VISUALIZATION / HTML -----------------------------------------------------------------------------------------
 @dataclass
 class TF_VisualizeArgs:
-    html_logo_trim: float = 1 / 50
+    html_logo_trim: tuple[str, bool | float | int] | None = ("trim", 1 / 50)
     motif_string_col: str = 'motif_string'
     motif_string_importance: float = 1 / 50
     motif_string_specificity: float = 0.6
@@ -1535,7 +1535,7 @@ class Chrom_ClusterArgs:
 ## VISUALIZATION / HTML -----------------------------------------------------------------------------------------
 @dataclass
 class Chrom_VisualizeArgs:
-    html_logo_trim: float = 0
+    html_logo_trim: tuple[str, bool | float | int] | None = ("trim", 0)
     motif_string_col: str = 'motif_string'
     motif_string_importance: float = 1 / 30
     motif_string_specificity: float = 0.6
@@ -2329,7 +2329,7 @@ class Encode_MotifFilterArgs:
 ## VISUALIZATION / HTML / HIERARCHY -------------------------------------------------------------------------------
 @dataclass
 class Encode_VisualizeArgs:
-    html_logo_trim: float = 1 / 100
+    html_logo_trim: tuple[str, bool | float | int] | None = ("trim", 1 / 100)
     motif_string_col: str = 'motif_string'
     motif_string_importance: float = 1 / 50
     motif_string_specificity: float = 0.55

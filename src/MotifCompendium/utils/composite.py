@@ -141,11 +141,11 @@ def run_modified_bellman_ford_composite(
             number of matches is the fewer of the penalized choice and the fewest whose best
             score reaches it (None: no stop) (default: 0.9) - float or None
         return_match_profile: Also return mbf_profile - bool
-        subunit_motif_trim: How to trim each subunit, as the logo "trim" option
-            (logo_plotting_kws): False keeps all M positions; True trims the
-            flanks at the standard threshold of 1/M; a number in [0, 1] is the threshold of
-            utils_motif.trim_motif() (0 trims only all-zero positions) (default: True)
-            - bool, float or int
+        subunit_motif_trim: How to trim each subunit, with the thresholds of the logo option
+            "trim": ("trim", value) (logo_plotting_kws), given as the bare value: False keeps
+            all M positions; True trims the flanks at the standard threshold of 1/M; a number
+            in [0, 1] is the threshold of utils_motif.trim_motif() (0 trims only all-zero
+            positions) (default: True) - bool, float or int
         label_unsigned: Compare the absolute values of the motifs (unsigned); if False, compare
             the signed motifs on 8 channels, so that a negative region only matches a negative
             subunit (default: True) - bool
@@ -543,7 +543,7 @@ def _trim_spans(subunit_motif_stack, threshold, subunit_motif_trim):
 
 def _trim_subunits(subunit_motif_stack, subunit_motif_trim):
     '''
-    Each subunit, trimmed as logo_trimming (see run_modified_bellman_ford_composite()): False
+    Each subunit, trimmed by subunit_motif_trim (see run_modified_bellman_ford_composite()): False
     keeps it whole, True trims at 1/M, and a number in [0, 1] is the threshold of trim_motif().
 
     Returns:

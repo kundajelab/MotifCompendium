@@ -76,7 +76,7 @@ REF_SOURCES = {"JASP": "JASPAR", "HOCO": "HOCOMOCO", "CISBP": "CIS-BP", "CDBK": 
 HEAD_LABEL = {"counts": "counts head", "profile": "profile head"}
 TSS_BINS = np.r_[0.0, np.logspace(0, 8, 801)]  # distance to the TSS (bp): 0, then log bins 1..1e8
 INK, MUTED, BAR, OVERLAP = "#1f1f1f", "#6b6b6b", "#5a5a5a", "#e3e3e3"
-TRIM = 2  # logos trimmed at TRIM / L, L the motif's stored length (MotifCompendium's default trim=True: 1 / L)
+TRIM = 2  # logos trimmed at TRIM / L, L the motif's stored length (MotifCompendium's default trim ("trim", True): 1 / L)
 
 TEXT_SIZE, SMALL_SIZE, HEADER_SIZE = 7.5, 6.0, 7.5
 COLUMNS = [  # (key, header, width in inches)
@@ -229,7 +229,7 @@ def draw_logo(ax, motif: np.ndarray, pos: int, xmin: int, xmax: int, revcomp: bo
               ylim: tuple | None = None) -> None:
     """MotifCompendium's logo (as plot_motif_stack's): the motif placed at position pos on an axis of positions xmin
     to xmax (inclusive)."""
-    logo = utils_plotting.LogoPlottingInput(motif=motif, revcomp=revcomp, pos=int(pos), trim=False, encode=False, ax=ax)
+    logo = utils_plotting.LogoPlottingInput(motif=motif, revcomp=revcomp, pos=int(pos), trim=None, encode=False, ax=ax)
     logo.set_bounds(int(xmin), int(xmax))
     utils_plotting._plot_motif_logo(logo)
     ax.set_xlim(xmin - 0.5, xmax + 0.5)
@@ -249,7 +249,7 @@ def draw_trimmed_logo(ax, motif: np.ndarray, width: int, revcomp: bool = False) 
     """MotifCompendium's logo (as plot_motif's) of the motif trimmed at TRIM / L (L its stored length; logo_trim()),
     centred on an axis width positions wide (letters as wide in every row of a column)."""
     trim = logo_trim(motif)
-    logo = utils_plotting.LogoPlottingInput(motif=motif, revcomp=revcomp, trim=trim, encode=False, ax=ax)
+    logo = utils_plotting.LogoPlottingInput(motif=motif, revcomp=revcomp, trim=("trim", trim), encode=False, ax=ax)
     utils_plotting._plot_motif_logo(logo)
     n = trimmed_length(motif)
     pad = (width - n) / 2

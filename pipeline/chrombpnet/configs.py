@@ -720,7 +720,7 @@ class ClusterArgs:
 ## VISUALIZATION / HTML -----------------------------------------------------------------------------------------
 @dataclass
 class VisualizeArgs:
-    html_logo_trim: float = 0
+    html_logo_trim: tuple[str, bool | float | int] | None = ("trim", 0)
     motif_string_col: str = 'motif_string'
     motif_string_importance: float = 1 / 30
     motif_string_specificity: float = 0.6
