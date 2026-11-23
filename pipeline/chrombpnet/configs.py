@@ -673,7 +673,7 @@ class ClusterArgs:
         (MetadataCols.group_total_contrib_score_col, "sum", MetadataCols.group_total_contrib_score_col),
         (DirectTypeArgs.direct_type_col, "concat", DirectTypeArgs.direct_type_col),
         (LabelCols.label_col, "concat", LabelCols.label_constit_1_col),  # [Dimer-style notation] Combined
-        (LabelCols.label_constit_1_col, "concat", LabelCols.label_constit_all_col),
+        (LabelCols.label_constit_all_col, "concat", LabelCols.label_constit_all_col),
         (LabelCols.label_core_col, "concat", LabelCols.label_core_constit_1_col),  # [Dimer-style notation] Core TF
         (LabelCols.label_core_constit_all_col, "concat", LabelCols.label_core_constit_all_col),
         (LabelCols.label_core_readable_col, "concat", LabelCols.label_core_readable_constit_1_col),  # [Dimer-style notation] Core TF family

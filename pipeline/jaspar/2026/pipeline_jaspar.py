@@ -661,7 +661,7 @@ def annotate_reference_labels(
 
     # Concatenate all unique annotations
     metadata[ReferenceMatchCols.ref_name_col] = metadata[name_cols].agg(
-        lambda x: ",".join(pd.unique(x.dropna().astype(str))),
+        lambda x: ",".join(name for name in pd.unique(x.dropna().astype(str)) if name),  # Matched rounds only (unmatched: "")
         axis=1,
     )
 

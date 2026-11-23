@@ -982,9 +982,9 @@ class Encode_ClusterArgs:
         (Encode_DirectTypeArgs.tf_direct_col, "concat", Encode_DirectTypeArgs.tf_direct_col),
         (Encode_DirectTypeArgs.family_direct_col, "concat", Encode_DirectTypeArgs.family_direct_col),
         (Encode_LabelCols.label_col, "concat", Encode_LabelCols.label_constit_1_col),  # [Dimer-style notation] Combined
-        (Encode_LabelCols.label_constit_1_col, "concat", Encode_LabelCols.label_constit_all_col),
+        (Encode_LabelCols.label_constit_all_col, "concat", Encode_LabelCols.label_constit_all_col),
         (Encode_LabelCols.direct_label_col, "concat", Encode_LabelCols.direct_label_constit_1_col),  # [Dimer-style notation] Combined (Direct)
-        (Encode_LabelCols.direct_label_constit_1_col, "concat", Encode_LabelCols.direct_label_constit_all_col),
+        (Encode_LabelCols.direct_label_constit_all_col, "concat", Encode_LabelCols.direct_label_constit_all_col),
         (Encode_LabelCols.label_core_col, "concat", Encode_LabelCols.label_core_constit_1_col),  # [Dimer-style notation] Core TF
         (Encode_LabelCols.label_core_constit_all_col, "concat", Encode_LabelCols.label_core_constit_all_col),
         (Encode_LabelCols.direct_label_core_col, "concat", Encode_LabelCols.direct_label_core_constit_1_col),  # [Dimer-style notation] Core TF (Direct)
