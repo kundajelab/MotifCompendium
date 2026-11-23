@@ -47,7 +47,6 @@ import MotifCompendium
 import MotifCompendium.analysis.annotation as annotation
 import MotifCompendium.analysis.export as export
 import MotifCompendium.analysis.filtering as filtering
-import MotifCompendium.utils.composite as utils_composite
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
@@ -1855,7 +1854,7 @@ def run_tf_sequential(args):
                 cwm_ij = utils_motif.trim_motif(cwm_i[j] , 0) # (L, 4), trim zeros
                 # logging.info(f"  CWM: {name_cwm}")
 
-                (mbf_score, sim_score, mbf_aligned_b1h, mbf_orient, mbf_align_b1h, mbf_align_cwm, mbf_scale_f, mbf_action, _, _,) = utils_composite.run_modified_bellman_ford_alignment(
+                (mbf_score, sim_score, mbf_aligned_b1h, mbf_orient, mbf_align_b1h, mbf_align_cwm, mbf_scale_f, mbf_action, _, _,) = annotation.run_modified_bellman_ford_alignment(
                     target_motif=cwm_ij,
                     reference_motif=b1h_ppm_ic_i,
                     sim_threshold=BellmanFordArgs.mbf_sim_threshold,
@@ -3572,7 +3571,7 @@ def run_tf_sequential(args):
                 cwm_ij = utils_motif.trim_motif(cwm_i[j] , 0) # (L, 4), trim zeros
                 logging.info(f"  CWM: {name_cwm}")
                 
-                (mbf_score, sim_score, mbf_aligned_b1h, mbf_orient, mbf_align_b1h, mbf_align_cwm, mbf_scale_f, mbf_action, _, _) = utils_composite.run_modified_bellman_ford_alignment(
+                (mbf_score, sim_score, mbf_aligned_b1h, mbf_orient, mbf_align_b1h, mbf_align_cwm, mbf_scale_f, mbf_action, _, _) = annotation.run_modified_bellman_ford_alignment(
                     target_motif=cwm_ij,
                     reference_motif=b1h_ppm_ic_i,
                     sim_threshold=BellmanFordArgs.mbf_sim_threshold,

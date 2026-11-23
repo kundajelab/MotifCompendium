@@ -1,5 +1,6 @@
 """
-Regression + feature checks for MotifCompendium.utils.composite.
+Regression + feature checks for the Bellman-Ford composites and ZNF alignment of
+MotifCompendium.analysis.annotation (until 2026-11, MotifCompendium.utils.composite).
 
 Run:
     python tests/test_composite_mbf.py ORIGINAL_COMPOSITE [SNAPSHOT_COMPOSITE [PREVIOUS_COMPOSITE [BASE_COMPOSITE]]]
@@ -2610,13 +2611,14 @@ def test_candidate_cache(new, seed=61):
 
 def pin_ic_scale_off(new):
     '''The tests below check the alignment against composite.py versions without IC-scaling: pin
-    the composite wrapper to ic_scale=False (test_ic_scale() checks ic_scale).'''
+    the composite wrapper of annotation.py to ic_scale=False (test_ic_scale() checks ic_scale).'''
     for name in ("run_modified_bellman_ford_composite",):
         setattr(new, name, functools.partial(getattr(new, name), ic_scale=False))
 
 if __name__ == "__main__":
     new = load_module(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "MotifCompendium", "utils", "composite.py"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "MotifCompendium", "analysis",
+                     "annotation.py"),
         "composite_new")
     failures = test_ic_scale(new)
     pin_ic_scale_off(new)

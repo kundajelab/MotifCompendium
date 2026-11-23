@@ -216,7 +216,7 @@ class BellmanFordArgs:
     skip_penalty_l2: float = 0.1
     finger_length: int = 3
 
-    min_mbf_score: float = 0.7  # 2026-11-14; utils_composite.ZNF_MIN_MBF_SCORE (0.65) is the benchmark's best F1
+    min_mbf_score: float = 0.7  # 2026-11-14; annotation.ZNF_MIN_MBF_SCORE (0.65) is the benchmark's best F1
     min_topk_mbf_score: float = 0.5  # Select top k
     topk: int = 1
 

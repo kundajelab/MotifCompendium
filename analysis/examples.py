@@ -58,7 +58,7 @@ import matplotlib.font_manager as fm  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 
-import MotifCompendium.utils.composite as utils_composite  # noqa: E402
+import MotifCompendium.analysis.annotation as annotation  # noqa: E402
 import MotifCompendium.utils.motif as utils_motif  # noqa: E402
 import MotifCompendium.utils.plotting as utils_plotting  # noqa: E402
 
@@ -631,7 +631,7 @@ def composite_subunits(row: pd.Series, stored: np.ndarray, ref: pd.DataFrame, re
         names.append(name)
     positions = [int(np.flatnonzero(ref["name"].to_numpy() == name)[0]) for name in names]
     stack = utils_motif.ic_scale(read_motifs(ref_path, positions))  # as the pipeline loads its references
-    spans = utils_composite.subunit_trim_spans(stack, True, ic_scale=True)  # Bellman's trimming
+    spans = annotation.subunit_trim_spans(stack, True, ic_scale=True)  # Bellman's trimming
     M = stack.shape[1]
     subunits = []
     for j, (name, full, (s0, s1)) in enumerate(zip(names, stack, spans)):
@@ -680,7 +680,7 @@ ALIGNMENT_PENALTIES = ("overlap_penalty_f1", "overlap_penalty_f2", "skip_penalty
 
 def alignment_defaults() -> dict:
     """run_modified_bellman_ford_alignment()'s default penalties (the MotifCompendium imported)."""
-    signature = inspect.signature(utils_composite.run_modified_bellman_ford_alignment)
+    signature = inspect.signature(annotation.run_modified_bellman_ford_alignment)
     return {k: signature.parameters[k].default for k in ALIGNMENT_PENALTIES}
 
 
@@ -691,7 +691,7 @@ def _realign_chunk(tasks: list) -> list:
     for key, cwm, isoforms in tasks:
         best = (0.0, None, None, "")
         for name, protein in isoforms:
-            score, _, _, orient, _, _, _, actions, _, _ = utils_composite.run_modified_bellman_ford_alignment(
+            score, _, _, orient, _, _, _, actions, _, _ = annotation.run_modified_bellman_ford_alignment(
                 target_motif=cwm, reference_motif=protein)
             if score > best[0]:
                 best = (float(score), name, orient, ";".join(actions))
@@ -730,7 +730,7 @@ def realign_b1h(c1: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: i
                      f"({processes} processes; {penalties})")
         rows = []
         # spawn, not fork: a forked worker cannot use CUDA once the parent has initialized it, which importing
-        # v1point1's MotifCompendium.utils.composite does (cp.cuda.runtime.getDeviceCount())
+        # v1point1's MotifCompendium.analysis.annotation does (cp.cuda.runtime.getDeviceCount())
         with ProcessPoolExecutor(processes, mp_context=multiprocessing.get_context("spawn")) as pool:
             for i, chunk_out in enumerate(pool.map(_realign_chunk, chunks), start=1):
                 rows += chunk_out
@@ -868,7 +868,7 @@ def main() -> None:
     b1h = read_metadata(args.b1h)
 
     tfs = dict(zip(ref["name"], ref["TF"]))
-    logging.info(f"MotifCompendium: {os.path.dirname(utils_composite.__file__)}")
+    logging.info(f"MotifCompendium: {os.path.dirname(annotation.__file__)}")
 
     # The motifs of the panels; the BPNet motifs' B1H alignments (recomputed, or the v27 run's)
     top = encode.sort_values("n_hits_total", ascending=False).head(args.top_motifs)

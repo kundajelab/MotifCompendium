@@ -37,7 +37,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-import MotifCompendium.utils.composite as utils_composite  # noqa: E402
+import MotifCompendium.analysis.annotation as annotation  # noqa: E402
 import MotifCompendium.utils.motif as utils_motif  # noqa: E402
 
 from examples import (DEFAULT_FONT, INK, LOGO_COLORS, MUTED, SMALL_SIZE, TEXT_SIZE, TRIM, draw_logo,  # noqa: E402
@@ -55,9 +55,9 @@ def align(motif: np.ndarray, fingers: np.ndarray, flipped: bool) -> dict:
     """The alignment of the fingers (F, M, 4) to the motif (L, 4), or to its reverse complement (flipped), as the
     pipeline runs it; each matched finger as drawn on the motif: start, reverse complemented."""
     target = motif[::-1, ::-1] if flipped else motif
-    out = utils_composite.run_modified_bellman_ford_alignment(target_motif=target,
-                                                                reference_motif=fingers.reshape(-1, 4),
-                                                                **ALIGNMENT_ARGS)
+    out = annotation.run_modified_bellman_ford_alignment(target_motif=target,
+                                                           reference_motif=fingers.reshape(-1, 4),
+                                                           **ALIGNMENT_ARGS)
     score, orient, actions = float(out[0]), out[3], out[7]
     L = len(motif)
     placed = []

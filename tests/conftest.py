@@ -3,8 +3,8 @@
 That file is also a script (python tests/test_composite_mbf.py ORIGINAL [SNAPSHOT [PREVIOUS [BASE]]]): each of its
 checks takes the composite module(s) and returns its number of failures. Here the fixtures provide the modules and
 pytest_pyfunc_call() fails a check that returns failures:
-    new: src/MotifCompendium/utils/composite.py, pinned to ic_scale=False except in test_ic_scale (as the script
-        runs it);
+    new: src/MotifCompendium/analysis/annotation.py (MotifCompendium.analysis.annotation, whose Bellman-Ford section
+        was utils/composite.py), pinned to ic_scale=False except in test_ic_scale (as the script runs it);
     orig, snap, prev, base: the reference composite.py files of the script's arguments, from the environment
         variables MBF_ORIGINAL_COMPOSITE, MBF_SNAPSHOT_COMPOSITE, MBF_PREVIOUS_COMPOSITE and MBF_BASE_COMPOSITE
         (next_version commits 4886214, 4af9021, 5c9d388 and b831a8d); a check whose reference is not given is
@@ -15,8 +15,8 @@ import os
 
 import pytest
 
-_COMPOSITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "MotifCompendium", "utils",
-                          "composite.py")
+_ANNOTATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "MotifCompendium", "analysis",
+                          "annotation.py")
 _REFERENCES = {"orig": "MBF_ORIGINAL_COMPOSITE", "snap": "MBF_SNAPSHOT_COMPOSITE",
                "prev": "MBF_PREVIOUS_COMPOSITE", "base": "MBF_BASE_COMPOSITE"}
 
@@ -27,10 +27,10 @@ def _is_mbf(node):
 
 @pytest.fixture(scope="module")
 def _new_modules(request):
-    """composite.py loaded twice: as is (test_ic_scale) and pinned to ic_scale=False (every other check)."""
+    """annotation.py loaded twice: as is (test_ic_scale) and pinned to ic_scale=False (every other check)."""
     t = request.module
-    as_is = t.load_module(_COMPOSITE, "composite_new_ic_scale")
-    pinned = t.load_module(_COMPOSITE, "composite_new")
+    as_is = t.load_module(_ANNOTATION, "composite_new_ic_scale")
+    pinned = t.load_module(_ANNOTATION, "composite_new")
     t.pin_ic_scale_off(pinned)
     return as_is, pinned
 

@@ -13,7 +13,6 @@ API Reference
    analysis.export
    analysis.filtering
    utils.clustering
-   utils.composite
    utils.config
    utils.loader
    utils.motif

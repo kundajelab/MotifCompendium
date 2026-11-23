@@ -66,7 +66,8 @@ def time_end_to_end(mod, workload, legacy):
 
 if __name__ == "__main__":
     new = load_module(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "MotifCompendium", "utils", "composite.py"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "MotifCompendium", "analysis",
+                     "annotation.py"),
         "composite_new")
     workload = make_workload(new)
     n = len(workload)

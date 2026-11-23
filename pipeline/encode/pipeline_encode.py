@@ -46,7 +46,6 @@ import MotifCompendium.analysis.filtering as filtering
 import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
-import MotifCompendium.utils.composite as utils_composite
 
 import importlib.util
 # Configs: this script's own configs.py, imported under a name of its own (not "configs"), so that the
@@ -972,7 +971,7 @@ def _mbf_worker(target):
     import warnings
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=_MBF_SLOW_WARNING)
-        return utils_composite.run_modified_bellman_ford_composite(
+        return annotation.run_modified_bellman_ford_composite(
             target_motif=target, subunit_motif_stack=_MBF_WORKER["stack"], **_MBF_WORKER["kwargs"])
 
 
@@ -1244,7 +1243,7 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
                         ic_scale=True):
     """
     The composites of mc_allmodelcluster (its filtered allmodelclusters), each with its reference subunits placed by
-    the modified Bellman-Ford (utils_composite.run_modified_bellman_ford_composite(), with the combine's Bellman
+    the modified Bellman-Ford (annotation.run_modified_bellman_ford_composite(), with the combine's Bellman
     settings, CompositeArgs.bellman_*, but its similarity threshold CompositeArgs.subunit_sim_min_threshold), exactly
     as many as its labels: a di-composite the best pair of one reference motif of its core label and one of its flank
     label, a tri-composite (a subflank label) the best set of one of each of its core, flank and subflank labels
@@ -1325,7 +1324,7 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
             names_i = [name for names_j in role_names for name in names_j]
             groups_i = np.array([j for j, names_j in enumerate(role_names) for _ in names_j])
             stack_i = ref_motifs[[ref_row_by_name[name] for name in names_i]]  # (F, M, 4)
-            (score_i, sim_score_i, aligned_i, idx_i, rc_i, h_i, _) = utils_composite.run_modified_bellman_ford_composite(
+            (score_i, sim_score_i, aligned_i, idx_i, rc_i, h_i, _) = annotation.run_modified_bellman_ford_composite(
                 target_motif=target_i,
                 subunit_motif_stack=stack_i,
                 sim_threshold=CompositeArgs.subunit_sim_min_threshold,
@@ -1350,7 +1349,7 @@ def identify_composites(mc_allmodelcluster, mc_ref_direct_monomer, mc_ref_qc_clu
                 continue
             raise ValueError(f"Composite {name_i}: no pair of a core ('{labels_i[0][0]}') and a flank ('{labels_i[1][0]}') "
                              f"reference motif aligned (matches: {[names_i[k] for k in idx_i]})")
-        spans_i = utils_composite.subunit_trim_spans(stack_i, trim, ic_scale=ic_scale)  # (F, 2): Bellman's trimming
+        spans_i = annotation.subunit_trim_spans(stack_i, trim, ic_scale=ic_scale)  # (F, 2): Bellman's trimming
 
         # The target as Bellman scores it (IC-scaled, unsigned, M-1 columns past either end): each subunit's window
         target_scored = np.abs(utils_motif.ic_scale(target_i) if ic_scale else target_i)
