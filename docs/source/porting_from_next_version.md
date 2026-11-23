@@ -27,6 +27,7 @@ import MotifCompendium.analysis.annotation as annotation    # assign_label_* -> 
 import MotifCompendium.analysis.export as export            # export_compendium_*
 import MotifCompendium.analysis.filtering as filtering      # calculate_filters
 import MotifCompendium.analysis.evaluation as evaluation    # judge_clustering, plot_*
+import MotifCompendium.analysis.clustering as clustering    # chain, cluster_on, recursive (multi-round recipes)
 ```
 
 `MotifCompendium.utils.composite` (the Bellman-Ford composites and the ZNF alignment) is
@@ -39,6 +40,12 @@ visualization}`. Their contents differ in places (below).
 In v1, many parameters are keyword-only (they come after `*` in the signature). This
 covers `safe=`, every `set_compute_options()` argument, and most options listed below.
 Pass them by name.
+
+ss-NMF (formerly the standalone kundajelab/ss-nmf) is `MotifCompendium.analysis.ss_nmf` in both versions
+(`import ss_nmf` becomes `import MotifCompendium.analysis.ss_nmf`; `python -m ss_nmf.cli` becomes
+`python -m MotifCompendium.analysis.ss_nmf.cli`). Its v1 copy annotates with `annotation.annotate_from_*`
+(`method="per_round"`), and its `.basis.mc` outputs are v1 files (section 10); `greedy_supported()`,
+`MotifReference.loader_path` and `__version__` are gone in v1.
 
 ## 2. Package-level functions (`import MotifCompendium`)
 
@@ -65,7 +72,11 @@ Pass them by name.
 
 | next_version | v1 | notes |
 |---|---|---|
-| `mc.cluster(algorithm=..., similarity_threshold=, save_name=, cluster_within=, cluster_on=, cluster_within_on=, cluster_on_weight=, init_clustering_col=, weight_col=, algorithm_kwargs=, largest_clusters_first=, **algorithm kwargs)` | Same (all except the first three are keyword-only) | Same default algorithm chain (`["cpm_leiden", "k_centroids"]`), algorithm aliases, `algorithm_kwargs`, and `cluster_on` averages (in each cluster's medoid's frame). `cluster_within` with `cluster_on_weight` is allowed, as in next_version (`cluster_on_weight` acts as `weight_col` in each group; same memberships); v1 emits no FutureWarning for `cluster_on_weight` |
+| `mc.cluster(algorithm=..., similarity_threshold=, save_name=, cluster_within=, init_clustering_col=, weight_col=, algorithm_kwargs=, largest_clusters_first=, **algorithm kwargs)` with one algorithm | `mc.cluster(algorithm="cpm_leiden", similarity_threshold=0.9, save_name="cluster", *, cluster_within=, init_clustering_col=, weight_col=, algorithm_kwargs={...}, largest_clusters_first=True, **kwargs)` | One algorithm on the compendium's own matrix (default `"cpm_leiden"`); `algorithm_kwargs` is one dict. Same algorithm aliases. Passing a list, `cluster_on=`, `cluster_within_on=` or `cluster_on_weight=` raises TypeError naming the recipe below |
+| `mc.cluster()` (default chain) or `mc.cluster(algorithm=[a, b], ...)` | `clustering.chain(mc, algorithms=("cpm_leiden", "k_centroids"), similarity_threshold=, save_name=, *, cluster_within=, init_clustering_col=, weight_col=, algorithm_kwargs=[one dict per step], ...)` | next_version's default chain is `chain()`'s default; each step starts from the previous membership; same memberships |
+| `mc.cluster(cluster_on=x, cluster_on_weight=w)`, `mc.cluster(cluster_within_on=(g, x))` | `clustering.cluster_on(mc, x, algorithm=..., *, cluster_within=g, weight_col=w, ...)` | Clusters the averages of the clusters in `x` (each cluster's medoid's frame) and maps back; `algorithm` defaults to next_version's chain; same memberships |
+| `mc.cluster(cluster_within=g, cluster_on_weight=w)` | `clustering.chain(mc, cluster_within=g, weight_col=w)` | `cluster_on_weight` acted as `weight_col` |
+| (the pipelines' force-cluster + reassignment loops) | `clustering.recursive(mc, algorithm="dcc", similarity_threshold=0.92, save_name=, *, cluster_within=, weight_col=, reassign_algorithm="k_centroids", reassign_kwargs=, reassign_within=True, initialize=False, max_iterations=50, convergence="membership", ...)` | v1 only: repeats cluster_on() + reassignment until nothing changes; returns whether it converged |
 | `mc.cluster_averages(clustering=, aggregations=, weight_col=, compute_quality_stats=, reference="medoid")` | `mc.cluster_averages(clustering, aggregations, compute_quality_stats, weight_col=, logo_plotting_kws={}, reference="medoid")` | Same, including `"concat"` (comma-separated items) and the quality statistics (columns and logos). `weight_col`/`reference` are keyword-only; `logo_plotting_kws` is passed to `add_logos()` for the quality-stat logos |
 | `mc.clustering_quality(clustering, mc_avg=None, with_stats=False)` | `mc.clustering_quality(clustering, with_stats=False, mc_avg=None)` | Same; `mc_avg` is keyword-only. With `with_stats=True`, `(quality_df, stats_metadata, stats_motifs)` |
 | `mc.add_logos(motifs, image_name, trim=t, length=n)` | `mc.add_logos(motifs, image_name, logo_plotting_kws={"trim": ("trim", t)})`, or `{"trim": ("length", n)}` | A positional third argument (next_version's `trim`) is an error in v1. `logo_plotting_kws` also takes `ic_scale` (default False) and `bgcolor`; a bare trim value raises TypeError, a `"length"` or other unknown key ValueError. The logos are drawn with `plot_motifs()`, as in next_version |
@@ -146,7 +157,8 @@ setting (`ic_scaled_similarity`) are the same (section 9).
 | `utils_config.get_ic_scale()`, `set_ic_scale(b)` | `utils_config.get_ic_scaled_similarity()`, `set_ic_scaled_similarity(b)` | |
 | `utils_config.get_float32()`, `set_float32()` and the other getters and setters | Same | |
 | `utils_motif.ic_scale(x, invert=)` | `utils_motif.ic_scale(motifs, *, invert=False)` | Same values; `invert` is keyword-only (`ic_scale(x, True)` is a TypeError) |
-| `utils_motif.remove_motif_component(m, r, rc, h)` | Same | The removed component itself is `utils_motif.motif_component(m, r, rc, h)` |
+| `utils_motif.remove_motif_component(m, r, rc, h)` | `residual, removed = utils_motif.remove_motif_component(m, r, rc, h, *, clip=True)` | Returns a tuple (next_version returns the residual only): take the first element, `residual, _ = ...`. `clip=True` (the default) is next_version's clipped residual, bit for bit; `clip=False` is the plain difference `m - removed`. `removed` equals `utils_motif.motif_component(m, r, rc, h)`. `tools/check_client_api.py` reports single-target uses |
+| `utils_motif.calculate_metrics` (decorator) | `analysis.filtering._calculate_metrics` (private) | Used only by the filter metrics, which keep their names and `trim_importance=` |
 | `utils_motif.trim_motif`, `pad_motif`, `reverse_complement`, `motif_posneg_sum`, `motif_posneg_max`, `resize_motif`, `motif_to_string`, `l1_norm_motif`, `l1_norm_position` | Same, for a single motif or a stack | The first parameter of `pad_motif`, `resize_motif` and `ic_scale` is named `motifs` (next_version: `motif`/`x`), which matters only if it is passed by keyword. `motif_to_string`: `specificity`/`importance` are keyword-only, and it takes the absolute value of signed motifs |
 | `utils_motif.motif_4_to_8(x)`, `motif_8_to_4_*` | `utils.similarity._motif_4_to_8(x)`, `_motif_8_to_4_*` (private) | v1 motifs are always 4-channel |
 | `utils_motif.calculate_*` (metrics) | `filtering.calculate_*` | Same values and `trim_importance=`; v1's also accept motifs that are not yet non-negative and normalized (they are prepared as `calculate_filters()` prepares them) |
@@ -160,7 +172,7 @@ setting (`ic_scaled_similarity`) are the same (section 9).
 | `utils_plotting.plot_motifs(...)`, `plot_motif_stacks(...)` | `plot_motifs(motifs, trim, encode, save_locs, *, ic_scale, bgcolor)`, `plot_motif_stacks(list, rc_list, h_list, trim, encode, save_locs, *, ic_scale, bgcolor)` | No `length`; `trim` takes the tuple form |
 | `utils_plotting.plot_motif_stack(stack, rc, h, trim, length, encode, show, save_loc, parallel)` | `plot_motif_stack(stack, rc, h, trim, encode, show, save_loc, parallel, *, ic_scale, bgcolor)` | No `length`; with `trim=("length", n)` v1 always shows exactly n positions of the aligned stack |
 | `utils_plotting.encode_figure_as_utf8`, `utils_visualization.motif_collection_html` | Same | |
-| `utils_clustering.cluster(motifs, sim, rc, h, algorithm, similarity_threshold=0.0, ...)` | `utils_clustering.cluster(sim, similarity_threshold, algorithm, motifs=, alignment_rc_matrix=, alignment_h_matrix=, ...)` | Positional order changed. Prefer `mc.cluster()`. The individual algorithms (`cpm_leiden_clustering`, ...) return arrays, as in next_version |
+| `utils_clustering.cluster(motifs, sim, rc, h, algorithm, similarity_threshold=0.0, ...)` | `utils_clustering.cluster(sim, similarity_threshold, algorithm, motifs=, alignment_rc_matrix=, alignment_h_matrix=, ...)` | Positional order changed. One algorithm (lists go to `clustering.chain()`); `algorithm_kwargs` is one dict. Prefer `mc.cluster()`. The individual algorithms (`cpm_leiden_clustering`, ..., and the `k_*_clustering` family, in `utils.clustering` as in next_version) return arrays, as in next_version |
 | `utils_composite.run_modified_bellman_ford_composite`, `run_modified_bellman_ford_alignment`, `subunit_trim_spans`, `calculate_modified_bellman_ford`, `get_alignment_modified_bellman_ford`, `calculate_modified_smith_waterman_znf`, `ZNF_MIN_MBF_SCORE` | `annotation.<same name>` (`MotifCompendium.analysis.annotation`) | The deprecated `run_modified_smith_waterman_*`/`calculate_modified_smith_waterman`/`get_alignment_modified_smith_waterman` aliases are gone: use the `bellman_ford` names |
 
 ## 7. Column, image and file names to update in client code
@@ -182,10 +194,11 @@ setting (`ic_scaled_similarity`) are the same (section 9).
   - `bpnet`, `chrombpnet`, `procapnet` and `encode` load their `configs.py` by path, relative to `__file__`.
   - `encode/pipeline_encode_{composite,hits}.py` load `encode/pipeline_encode.py` by path. `pipeline_encode_full.py` loads `bpnet`, `chrombpnet` and `procapnet` from `pipeline/` (`PIPELINE_DIR`), all relative to `__file__`.
   - `pipeline_encode_composite_ism.py` loads `utils_composite_ism.py` next to it. It runs in a torch/bpnetlite/tangermeme env and does not import MotifCompendium.
+  - `pipeline/ss_nmf/ss_nmf.sh` runs ss-NMF (`python -m MotifCompendium.analysis.ss_nmf.cli`) with its checkout's `src` first on `PYTHONPATH`; `CONDA_ENV` defaults to motifcompendium-v1.
 - **Data.** No pipeline reads `data/` itself. References and inputs are command-line paths (`-r`/`--reference`, `--ref-*`, `-ip`). The only in-repo references are:
   - the commented-out default in `pipeline/basic/configs.py`;
   - `pipeline/README.md`, which still says `pipeline/data/MotifCompendium-Database-Human.meme.txt`; the file is now at `data/MotifCompendium-Database-Human.meme.txt`.
-  - `MotifCompendium.data` (pooch) downloads the tutorial data (`load_tutorial_data(version="v0" | "v1")`; "v1" raises FileNotFoundError until reference_compendium.mc, h13_motifs.pfm and tutorial_compendium.mc are on the record) and HDMA (`HDMA_compendium()`), so it does not replace `data/`; there is no ENCODE loader yet.
+  - `MotifCompendium.data` (pooch) downloads the tutorial data (`load_tutorial_data(version="v0" | "v1")`; "v1" raises FileNotFoundError until reference_compendium.mc, h13_motifs.pfm and tutorial_compendium.mc are on the record) and HDMA (`HDMA_compendium()`), so it does not replace `data/`. `load_ENCODE_data()` and `ENCODE_compendium()` give the ENCODE final layer (Stage 4, filtered, 3,384 motifs), built from the MEME and metadata TSV of the ENCODE record's V5 (the record has no .mc).
 - **Absolute paths.** The `analysis/` scripts hard-code `/oak/...` defaults (font, bigWig and annotation files), which can be overridden on the command line.
 - **Other dependencies.** The pipelines need packages that the MotifCompendium package does not depend on: `pysam` (encode_hits, encode_4), `pyBigWig` (analysis/hits_metrics), `scipy`, optionally `cupy`, and for the composite ISM, `torch`, `bpnetlite`, `tangermeme`, `pyfaidx` and `plotnine`.
 
@@ -195,7 +208,7 @@ next_version (with the 2026-11-10 fixes) and this package were run on the same i
 (TITAN V), and their outputs compared by value (.mc files through v1's `load()`):
 
 - **A default-argument workflow** on the tutorial modisco files and H13CORE PFMs: building,
-  filters, motif strings, `cluster()` (default chain, `cluster_on`, spectral, dense_cc),
+  filters, motif strings, clustering (`chain()`'s default chain, `cluster_on()`, spectral, dense_cc),
   `clustering_quality(with_stats=True)`, `cluster_averages(compute_quality_stats=True)`, PFM and
   compendium labeling, logos, the summary table's rows and metadata, the motif collection, the
   MEME and clustered modisco exports, `combine()`, and the motif utilities. The results are

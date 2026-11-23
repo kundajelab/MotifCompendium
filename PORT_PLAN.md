@@ -247,15 +247,23 @@ The user's checklist of what v1point1 should have, checked against v1point1 dae4
 - Logo trimming is one tuple everywhere: `trim` is None, `("trim", t)` or `("length", n)`; no separate `length`
   (a deliberate API difference from next_version). `calculate_filters(trim_importance=, trim_length=)` is unchanged.
 - `utils_motif.ic_scale(motifs, *, invert=False)` (next_version's values); `l1_norm_position` / `l1_norm_motif` in
-  MOTIF MANIPULATIONS.
+  MOTIF MANIPULATIONS, which also holds the aligned-motif operations now (as next_version groups them).
+- `remove_motif_component(..., *, clip=True)` returns (residual, removed component); clip=True is the clipped residual
+  as before, clip=False the plain difference; the 12 callers take the first element (`tools/check_client_api.py`
+  reports single-target uses). `calculate_metrics` is `analysis/filtering.py`'s private `_calculate_metrics`.
 - `utils/composite.py` (Bellman-Ford composites, ZNF alignment) is now a section of `analysis/annotation.py`
   (same names, `annotation.X`); its array backend is chosen on first use, so importing annotation does not touch CUDA.
   The composite annotation's debug prints are gone.
-- `cluster()`: `cluster_within` with `cluster_on_weight` allowed, as next_version since af2c29c (it acts as
-  `weight_col`); no FutureWarning.
+- Clustering split by role: `utils/clustering.py` holds every single-matrix algorithm (the k-means family back from
+  analysis/), `MotifCompendium.cluster()` runs one algorithm on the compendium's own matrix (default "cpm_leiden"), and
+  `analysis/clustering.py` holds the multi-round recipes built from it: `chain()` (default cpm_leiden -> k_centroids,
+  the old default chain), `cluster_on()` (old cluster_on / cluster_within_on; cluster_on_weight -> weight_col) and
+  `recursive()` (the pipelines' force-cluster + reassignment loops, which all pipelines now call). Memberships
+  identical to the old code (93 recipe cases, 39 pipeline blocks, the basic pipeline's 64 option combinations).
 - `data.py`: one Pooch per Zenodo record; `load_tutorial_data(version="v0" | "v1")` ("v1": the dataV1 set, whose
-  three new files are not yet on the record) and `HDMA_compendium()`. No ENCODE loader until its final-layer .mc is on
-  the ENCODE record.
-- Not changed, waiting on the user: `remove_motif_component()`'s return value and a clip flag, the
-  multi-clustering split (`analysis/clustering.py` as recipes), the formatting of `analysis/clustering.py` and of the
-  moved composite code, `calculate_metrics` in `utils/motif.py`.
+  three new files are not yet on the record) and `HDMA_compendium()`; `load_ENCODE_data(*, large_files=False)` and
+  `ENCODE_compendium()` (the final layer, Stage 4, filtered, 3,384 motifs, built from the MEME and metadata TSV of the
+  ENCODE record pinned to V5, doi:10.5281/zenodo.21843080; the record has no .mc, which is in the Portal tarball).
+- ss-NMF folded into the package as `MotifCompendium.analysis.ss_nmf` (from kundajelab/ss-nmf 9f18582; also in
+  next_version): no separate package or environment; its annotation on the v1 API; tests/ss_nmf (235 tests); launcher
+  pipeline/ss_nmf/ss_nmf.sh; outputs identical to the original on 5 cCREs (run and annotate).
