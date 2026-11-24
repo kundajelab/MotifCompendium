@@ -1020,7 +1020,8 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
     is not high or medium confidence always takes the decomposition's call (user, 2026-11-19): a composite when it finds
     more than one subunit at a similarity of at least min_single_score, its core and flank labels (and with a third
     subunit its subflank label: a tri-composite) the matched reference clusters'; else a single of the first matched
-    reference cluster's label (one subunit). Its readable label follows (C6 renames the singles it relabels:
+    reference cluster's label (one subunit) when it fits at a similarity of at least min_single_score, else unvalidated
+    (also with no decomposition; user, 2026-11-24: set_unvalidated()). Its readable label follows (C6 renames the singles it relabels:
     pipeline_encode_composite.rename_relabeled_singles()). A high or medium confidence composite stops being one when
     the decomposition does not find that, but keeps its own core label (demote_to_own_core()); a high or medium
     confidence single never becomes a composite. The decompositions run in processes worker processes (_run_mbf_composites(); 3 subunits take seconds
@@ -1099,7 +1100,10 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
             mc_allmodelcluster.metadata.loc[org_idx, CompositeArgs.bellman_label_col] = ref_cluster_labels_combined
 
             # Update metadata: Composite
-            if label_conf_i not in LabelCols.label_confs[0:2]:  # Low confidence (not high, medium): the decomposition decides
+            if label_conf_i not in LabelCols.label_confs[0:2] and not bellman_composite and bellman_sim_score < MotifMatchArgs.min_single_score:
+                # Low confidence, a single that fits below min_single_score: unvalidated (user, 2026-11-24)
+                set_unvalidated(mc_allmodelcluster.metadata, org_idx)
+            elif label_conf_i not in LabelCols.label_confs[0:2]:  # Low confidence (not high, medium): the decomposition decides
                 # Composite or single, and its labels, whatever the motif was (user, 2026-11-19; before, only a flip of
                 # the composite flag relabeled a motif)
                 label_i = "::".join(ref_cluster_labels[:3]) if bellman_composite else ref_cluster_labels[0]
@@ -1118,6 +1122,8 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
                 demote_to_own_core(mc_allmodelcluster.metadata, org_idx)
 
             aligned_motifs[org_idx] = bellman_aligned_ref_collapse # Save aligned motif
+        elif label_conf_i not in LabelCols.label_confs[0:2]:  # No decomposition (score <= 0): a low-confidence motif is unvalidated
+            set_unvalidated(mc_allmodelcluster.metadata, org_idx)
 
     # Visualize aligned motifs, in original MotifCompendium
     mc_allmodelcluster.add_logos(
@@ -1125,6 +1131,23 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
         image_name=CompositeArgs.bellman_logo_col,
         trim=0,
     )
+
+
+def set_unvalidated(metadata_df, idx):
+    """
+    A low-confidence motif the decomposition does not validate (assign_mbf_composites(): a single fitting below
+    min_single_score, or no decomposition): unvalidated, as the combine's labels leave a motif without a reference match
+    (label and core labels none, readable label MetadataCols.name_unknown, a single of one subunit). In place, row idx
+    (label).
+    """
+    for col in (LabelCols.label_col, LabelCols.label_core_col, LabelCols.label_core_readable_col, LabelCols.label_flank_col,
+                LabelCols.label_subflank_col):
+        if col in metadata_df.columns:
+            metadata_df[col] = metadata_df[col].astype(object)
+            metadata_df.loc[idx, col] = None
+    metadata_df.loc[idx, MetadataCols.composite_col] = False
+    metadata_df.loc[idx, MetadataCols.num_subunit_col] = 1
+    metadata_df.loc[idx, LabelCols.label_readable_col] = MetadataCols.name_unknown
 
 
 def demote_to_own_core(metadata_df, idx):
