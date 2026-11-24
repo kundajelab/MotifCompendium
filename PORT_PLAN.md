@@ -264,6 +264,6 @@ The user's checklist of what v1point1 should have, checked against v1point1 dae4
   three new files are not yet on the record) and `HDMA_compendium()`; `load_ENCODE_data(*, large_files=False)` and
   `ENCODE_compendium()` (the final layer, Stage 4, filtered, 3,384 motifs, built from the MEME and metadata TSV of the
   ENCODE record pinned to V5, doi:10.5281/zenodo.21843080; the record has no .mc, which is in the Portal tarball).
-- ss-NMF folded into the package as `MotifCompendium.analysis.ss_nmf` (from kundajelab/ss-nmf 9f18582; also in
-  next_version): no separate package or environment; its annotation on the v1 API; tests/ss_nmf (235 tests); launcher
-  pipeline/ss_nmf/ss_nmf.sh; outputs identical to the original on 5 cCREs (run and annotate).
+- ss-NMF folded into the package as `MotifCompendium.analysis.factorization` (from kundajelab/ss-nmf 9f18582; also in
+  next_version): no separate package or environment; its annotation on the v1 API; tests/factorization (235 tests); its
+  launcher is outside the repository (cmyun/motifcompendium/pleiotropy/ss_nmf.sh); outputs identical to the original on 5 cCREs (run and annotate).

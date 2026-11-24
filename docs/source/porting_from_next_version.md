@@ -41,9 +41,9 @@ In v1, many parameters are keyword-only (they come after `*` in the signature). 
 covers `safe=`, every `set_compute_options()` argument, and most options listed below.
 Pass them by name.
 
-ss-NMF (formerly the standalone kundajelab/ss-nmf) is `MotifCompendium.analysis.ss_nmf` in both versions
-(`import ss_nmf` becomes `import MotifCompendium.analysis.ss_nmf`; `python -m ss_nmf.cli` becomes
-`python -m MotifCompendium.analysis.ss_nmf.cli`). Its v1 copy annotates with `annotation.annotate_from_*`
+ss-NMF (formerly the standalone kundajelab/ss-nmf) is `MotifCompendium.analysis.factorization` in both versions
+(`import ss_nmf` becomes `import MotifCompendium.analysis.factorization`; `python -m ss_nmf.cli` becomes
+`python -m MotifCompendium.analysis.factorization.cli`). Its v1 copy annotates with `annotation.annotate_from_*`
 (`method="per_round"`), and its `.basis.mc` outputs are v1 files (section 10); `greedy_supported()`,
 `MotifReference.loader_path` and `__version__` are gone in v1.
 
@@ -194,7 +194,6 @@ setting (`ic_scaled_similarity`) are the same (section 9).
   - `bpnet`, `chrombpnet`, `procapnet` and `encode` load their `configs.py` by path, relative to `__file__`.
   - `encode/pipeline_encode_{composite,hits}.py` load `encode/pipeline_encode.py` by path. `pipeline_encode_full.py` loads `bpnet`, `chrombpnet` and `procapnet` from `pipeline/` (`PIPELINE_DIR`), all relative to `__file__`.
   - `pipeline_encode_composite_ism.py` loads `utils_composite_ism.py` next to it. It runs in a torch/bpnetlite/tangermeme env and does not import MotifCompendium.
-  - `pipeline/ss_nmf/ss_nmf.sh` runs ss-NMF (`python -m MotifCompendium.analysis.ss_nmf.cli`) with its checkout's `src` first on `PYTHONPATH`; `CONDA_ENV` defaults to motifcompendium-v1.
 - **Data.** No pipeline reads `data/` itself. References and inputs are command-line paths (`-r`/`--reference`, `--ref-*`, `-ip`). The only in-repo references are:
   - the commented-out default in `pipeline/basic/configs.py`;
   - `pipeline/README.md`, which still says `pipeline/data/MotifCompendium-Database-Human.meme.txt`; the file is now at `data/MotifCompendium-Database-Human.meme.txt`.

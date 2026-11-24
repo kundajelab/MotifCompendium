@@ -16,6 +16,6 @@ the API reference.
    :caption: Contents:
 
    tutorials/index
-   ss_nmf/index
+   factorization/index
    porting_from_next_version
    api/index
