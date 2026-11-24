@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from conftest import assert_non_increasing, make_planted
-from MotifCompendium.analysis.ss_nmf.model_selection import (
+from MotifCompendium.analysis.factorization.model_selection import (
     choose_by_penalty,
     alpha_path,
     max_pairwise_cosine,
@@ -98,8 +98,8 @@ def test_bcv_block_basis_matches_the_model_constraint(rng):
     """The held-out-column B-step must use the same constraint as the fit,
     otherwise bi-cross-validation grants the held-out block more freedom than
     the model has and reads optimistic."""
-    from MotifCompendium.analysis.ss_nmf.alpha_selection import _block_basis
-    from MotifCompendium.analysis.ss_nmf.factorization import solve_basis
+    from MotifCompendium.analysis.factorization.alpha_selection import _block_basis
+    from MotifCompendium.analysis.factorization.factorization import solve_basis
 
     A = rng.dirichlet(np.ones(3), size=30)
     X = np.maximum(rng.standard_normal((30, 14)), 0.0)
@@ -114,7 +114,7 @@ def test_bcv_block_basis_matches_the_model_constraint(rng):
 
 def test_bcv_defaults_to_the_non_negative_block_basis(rng, monkeypatch):
     """bi_cross_validate_components picks the constrained solver by default."""
-    import MotifCompendium.analysis.ss_nmf.alpha_selection as alpha_mod
+    import MotifCompendium.analysis.factorization.alpha_selection as alpha_mod
 
     seen: list[bool] = []
     real = alpha_mod._block_basis
@@ -138,7 +138,7 @@ def test_bcv_defaults_to_the_non_negative_block_basis(rng, monkeypatch):
 
 
 def test_position_folds_keep_every_channel_of_a_position_together():
-    from MotifCompendium.analysis.ss_nmf.alpha_selection import _position_blocks
+    from MotifCompendium.analysis.factorization.alpha_selection import _position_blocks
 
     L, C = 13, 8
     folds = _position_blocks(C * L, C, 4, np.random.default_rng(0))
@@ -156,8 +156,8 @@ def test_cli_alpha_folds_on_the_models_channels(synth_h5, monkeypatch):
     """The alpha command bi-cross-validates the 8-channel matrix, so it must
     split positions into 8 channels -- not the input file's 4 (the bug fixed
     on 2026-10-14 cut every position in half)."""
-    import MotifCompendium.analysis.ss_nmf.alpha_selection as alpha_mod
-    from MotifCompendium.analysis.ss_nmf.cli import main
+    import MotifCompendium.analysis.factorization.alpha_selection as alpha_mod
+    from MotifCompendium.analysis.factorization.cli import main
 
     seen = {}
     real = alpha_mod.recommend_alpha
@@ -176,7 +176,7 @@ def test_cli_alpha_skips_a_ccre_too_small_to_fold(tmp_path, capsys):
     """With 2 experiments every row fold leaves 1 training row, so bi-CV has
     nothing to hold out at any M; the command skips it instead of aborting."""
     from conftest import write_synth_h5
-    from MotifCompendium.analysis.ss_nmf.cli import main
+    from MotifCompendium.analysis.factorization.cli import main
 
     tiny = write_synth_h5(str(tmp_path / "EHTINY.h5"), ccre="EHTINY", N=2)
     assert main(["alpha", "-i", tiny, "-H", "counts", "--max-components", "2",
@@ -187,7 +187,7 @@ def test_cli_alpha_skips_a_ccre_too_small_to_fold(tmp_path, capsys):
 def test_bcv_reports_nan_where_no_block_is_held_out():
     """With N = 6 and 4 row folds, every fold leaves <= 5 training rows, so at
     M = 5 nothing is held out: that M must read as unknown, not as R^2 = 1."""
-    from MotifCompendium.analysis.ss_nmf.alpha_selection import bi_cross_validate_components
+    from MotifCompendium.analysis.factorization.alpha_selection import bi_cross_validate_components
 
     X, _, _ = make_planted(N=6, M=2, D=16, seed=0)
     rows = {r["n_components"]: r for r in bi_cross_validate_components(

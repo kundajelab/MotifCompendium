@@ -156,7 +156,7 @@ matrices at each α:
 | 0.029 (bi-CV median, `M ≤ 8`) | 3.5 (2–5) | 4 (2–13) | 0.928 |
 | 0.01 | 6 (2–8; 7 runs at the cap) | 6.5 (2–17) | 0.976 |
 
-Derive it for a new dataset with `pipeline/ss_nmf/ss_nmf.sh alpha`. The outputs for
+Derive it for a new dataset with `python -m MotifCompendium.analysis.factorization.cli alpha`. The outputs for
 these numbers are under `results/alpha/`.
 
 **How these numbers were made.**

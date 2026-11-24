@@ -5,7 +5,7 @@ rows of ``A`` summing to one, then heads examples by snapping their weight
 vectors to uniform-mixture reference points on the simplex.
 
 The method is described in README.md, ALGORITHM.md and QnA.md next to this file;
-the command line is ``python -m MotifCompendium.analysis.ss_nmf.cli``.
+the command line is ``python -m MotifCompendium.analysis.factorization.cli``.
 
 Provenance: from kundajelab/ss-nmf (https://github.com/kundajelab/ss-nmf) at
 commit 9f18582, its version 0.1.0, under the MIT License, Copyright (c) 2026

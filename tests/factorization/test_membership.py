@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from MotifCompendium.analysis.ss_nmf.membership import assign_membership, reference_set
-from MotifCompendium.analysis.ss_nmf.simplex import simplex_subset_references
+from MotifCompendium.analysis.factorization.membership import assign_membership, reference_set
+from MotifCompendium.analysis.factorization.simplex import simplex_subset_references
 
 
 def test_examples_sitting_on_a_reference_get_that_label():
@@ -124,8 +124,8 @@ def test_errors_on_bad_arguments(rng):
 # --------------------------------------------------------------------------- #
 # subset memberships (chosen per example like M) and their clean-ups
 # --------------------------------------------------------------------------- #
-from MotifCompendium.analysis.ss_nmf.factorization import solve_weights  # noqa: E402
-from MotifCompendium.analysis.ss_nmf.membership import (  # noqa: E402
+from MotifCompendium.analysis.factorization.factorization import solve_weights  # noqa: E402
+from MotifCompendium.analysis.factorization.membership import (  # noqa: E402
     _penalised_choice,
     cleanup_membership,
     face_losses,
@@ -256,7 +256,7 @@ def test_subset_choice_takes_cupy_arrays(rng):
             pytest.skip("no GPU")
     except Exception:
         pytest.skip("CuPy not available")
-    from MotifCompendium.analysis.ss_nmf.backend import get_backend
+    from MotifCompendium.analysis.factorization.backend import get_backend
 
     get_backend("cuda:0")                                # CuPy set up as the solver uses it
     X, A, B = _sparse_mixtures(rng)

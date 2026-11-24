@@ -14,9 +14,9 @@ import pytest
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from MotifCompendium.analysis.ss_nmf.io import read_shap  # noqa: E402
-from MotifCompendium.analysis.ss_nmf.pipeline import RunConfig, run_one  # noqa: E402
-from MotifCompendium.analysis.ss_nmf.plots import (  # noqa: E402
+from MotifCompendium.analysis.factorization.io import read_shap  # noqa: E402
+from MotifCompendium.analysis.factorization.pipeline import RunConfig, run_one  # noqa: E402
+from MotifCompendium.analysis.factorization.plots import (  # noqa: E402
     plot_basis,
     plot_basis_heatmap,
     plot_memberships,
