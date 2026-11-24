@@ -288,11 +288,12 @@ def rename_relabeled_singles(mc_single):
     """
     C6 singles relabeled by the combine's Bellman step after the combine had named them (pipeline_encode.py,
     assign_mbf_composites(): a low-confidence motif takes the decomposition's label, its readable label too; a demoted
-    high or medium confidence composite its own core label, its readable label kept, a composite's "::"): those whose
-    readable label is a composite's ("::"), or whose prename does not follow their readable label by the combine's
-    naming rule ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself). Each takes its label as its readable
-    label and that rule's prename, so its C6 name follows its final label. In place (mc_single's metadata); returns how
-    many.
+    high or medium confidence composite its own core label, its readable label kept, a composite's "::"; an
+    unvalidated one no label, its readable label MetadataCols.name_unknown): those whose readable label is a
+    composite's ("::", with a label), or whose prename does not follow their readable label by the combine's naming rule
+    ("{label_readable}_{pos|neg}_{confidence}"; a flag type: itself). Each takes its label (none: its readable label,
+    e.g. unvalidated) as its readable label and that rule's prename, so its C6 name follows its final label. In place
+    (mc_single's metadata); returns how many.
     """
     metadata = mc_single.metadata
     sign_all = np.where(metadata[MetadataCols.posneg_col].to_numpy() == "pos", "pos", "neg")
@@ -303,13 +304,13 @@ def rename_relabeled_singles(mc_single):
         [l if l in FilterArgs.filter_flag_types else f"{l}_{s}_{c}" for l, s, c in zip(labels, signs, confs)], dtype=object)
     readable_all = metadata[LabelCols.label_readable_col].astype(str).to_numpy()
     has_label = metadata[LabelCols.label_col].notna().to_numpy() & (metadata[LabelCols.label_col].astype(str) != "").to_numpy()
-    stale = ~_is_true(metadata[MetadataCols.composite_col]) & has_label & (
-        (np.char.find(readable_all.astype(str), "::") >= 0)
+    stale = ~_is_true(metadata[MetadataCols.composite_col]) & (
+        (has_label & (np.char.find(readable_all.astype(str), "::") >= 0))
         | (metadata[MetadataCols.prename_col].astype(str).to_numpy() != rule(readable_all, sign_all, conf_all)))
     if not stale.any():
         return 0
     rows = np.flatnonzero(stale)  # positions
-    label = metadata[LabelCols.label_col].astype(str).to_numpy()[rows]
+    label = np.where(has_label, metadata[LabelCols.label_col].astype(str).to_numpy(), readable_all)[rows]
     prename = rule(label, sign_all[rows], conf_all[rows])
     for col, values in ((LabelCols.label_readable_col, label), (MetadataCols.prename_col, prename)):
         metadata[col] = metadata[col].astype(object)
