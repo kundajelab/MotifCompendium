@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from MotifCompendium.analysis.ss_nmf.channels import (
+from MotifCompendium.analysis.factorization.channels import (
     BASES_4,
     CHANNELS_8,
     motif_4_to_8,

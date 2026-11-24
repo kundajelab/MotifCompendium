@@ -1,1 +1,1 @@
-"""Analyses built on MotifCompendium (``ss_nmf``: simplex-structured NMF)."""
+"""Analyses built on MotifCompendium (``factorization``: ss-NMF, simplex-structured NMF)."""

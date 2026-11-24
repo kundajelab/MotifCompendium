@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from MotifCompendium.analysis.ss_nmf.membership import reference_set
-from MotifCompendium.analysis.ss_nmf.naming import (
+from MotifCompendium.analysis.factorization.membership import reference_set
+from MotifCompendium.analysis.factorization.naming import (
     basis_name,
     basis_names,
     display_map,
@@ -58,7 +58,7 @@ def test_c_index_follows_a_truncated_reference_set():
 
 
 def test_wrap_membership_name():
-    from MotifCompendium.analysis.ss_nmf.naming import wrap_membership_name
+    from MotifCompendium.analysis.factorization.naming import wrap_membership_name
 
     full = "C3 (CTCF+GATA) = B0 (CTCF) + B1 (GATA)"
     assert wrap_membership_name(full) == "C3 (CTCF+GATA)\n= B0 (CTCF) + B1 (GATA)"

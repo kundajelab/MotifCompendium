@@ -1,4 +1,4 @@
-"""Fixtures and pytest settings for the ss_nmf tests (pytest tests/ss_nmf).
+"""Fixtures and pytest settings for the ss-NMF tests (pytest tests/factorization).
 
 The settings apply to the tests in this directory only, not to the other tests
 of the repository: the ``slow`` marker (deselect with ``-m "not slow"``) and
@@ -15,7 +15,7 @@ import pytest
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", ".."))  # this checkout's MotifCompendium
 
-TEST_DATA_DIR = "/oak/stanford/groups/akundaje/cmyun/pleiotropy/data/test"
+TEST_DATA_DIR = "/oak/stanford/groups/akundaje/cmyun/motifcompendium/pleiotropy/data/test"
 
 
 def pytest_configure(config):

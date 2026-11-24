@@ -121,7 +121,7 @@ The command-line pipeline is built for the use case. For each cCRE and head
 
 ## Install
 
-ss-NMF is part of MotifCompendium (`MotifCompendium.analysis.ss_nmf`): install
+ss-NMF is part of MotifCompendium (`MotifCompendium.analysis.factorization`): install
 MotifCompendium as in the repository's `README.md`, in the
 `motifcompendium-gpu` environment (`environment_gpu.yml`).
 
@@ -134,7 +134,7 @@ MotifCompendium as in the repository's `README.md`, in the
 
 ```python
 import numpy as np
-from MotifCompendium.analysis.ss_nmf import select_n_components, assign_membership
+from MotifCompendium.analysis.factorization import select_n_components, assign_membership
 
 X = np.abs(np.random.default_rng(0).standard_normal((50, 200)))  # any non-negative (N, D) matrix
 sel = select_n_components(X, max_components=8, alpha=0.05, min_similarity=0.95)
@@ -148,31 +148,33 @@ same if the rows of your `X` differ a lot in size.
 
 ### The use-case pipeline
 
+The command line is `python -m MotifCompendium.analysis.factorization.cli`:
+
 ```bash
-pipeline/ss_nmf/ss_nmf.sh all        # fit + memberships + figures + DynSeq
-pipeline/ss_nmf/ss_nmf.sh test       # 235 tests (GPU ones skip without CuPy)
-MOTIFS=/path/to/MotifCompendium-Database-Human.meme.txt pipeline/ss_nmf/ss_nmf.sh all
-                                     # ... with the basis vectors labelled
-MOTIFS=/path/to/compendium.mc pipeline/ss_nmf/ss_nmf.sh annotate   # label existing results
-pipeline/ss_nmf/ss_nmf.sh alpha      # derive α by bi-cross-validation (slow)
-pipeline/ss_nmf/ss_nmf.sh help
+CLI=MotifCompendium.analysis.factorization.cli
+python -m $CLI run -i DATA_DIR -o OUT --plots              # fit + memberships + figures
+python -m $CLI run -i DATA_DIR -o OUT --plots \
+    --annotate MotifCompendium-Database-Human.meme.txt --fasta hg38.fa
+                                                           # ... with the basis vectors labelled
+python -m $CLI annotate -m OUT -r compendium.mc -f hg38.fa # label existing results
+python -m $CLI dynseq -m OUT -f hg38.fa -i DATA_DIR -o OUT/dynseq   # DynSeq tracks
+python -m $CLI alpha -i DATA_DIR                           # derive α by bi-cross-validation (slow)
+python -m pytest tests/factorization                       # 235 tests (GPU ones skip without CuPy)
 ```
 
-Configure the driver by environment variable, or pass any flag straight
-through to the CLI:
-- the environment variables include `DATA_DIR`, `OUT_DIR`, `FASTA`, `MOTIFS`,
-  `ALPHA`, `MIN_SIMILARITY`, `MEMBERSHIP_CLEANUP`, `DEVICE` and `N_JOBS`;
-- `pipeline/ss_nmf/ss_nmf.sh help` lists them all.
+`-i` takes hypothetical SHAP; `--projected-shap` takes SHAP already projected
+onto the sequence, which needs no FASTA. `python -m $CLI <command> --help` lists
+every flag, for example:
 
 ```bash
-OUT_DIR=/tmp/run1 ALPHA=0.1 pipeline/ss_nmf/ss_nmf.sh fit
-pipeline/ss_nmf/ss_nmf.sh fit --max-components 12 --membership-cleanup kmeans+merge
+python -m $CLI run -i DATA_DIR -o OUT --alpha 0.1
+python -m $CLI run -i DATA_DIR -o OUT --max-components 12 --membership-cleanup kmeans+merge
 ```
 
 Many matrices, CPUs and GPUs:
 
 ```bash
-CLI=MotifCompendium.analysis.ss_nmf.cli
+CLI=MotifCompendium.analysis.factorization.cli
 python -m $CLI run -i DIR -o OUT --device cuda              # one GPU
 python -m $CLI run -i DIR -o OUT --device cuda:0,cuda:1     # one worker per GPU
 python -m $CLI run -i DIR -o OUT --n-jobs 16                # 16 CPU processes
@@ -188,7 +190,7 @@ CPU, with the same `M`. See `ALGORITHM.md` §12 for the benchmark details.
 From Python:
 
 ```python
-from MotifCompendium.analysis.ss_nmf import read_shap, RunConfig, run_one
+from MotifCompendium.analysis.factorization import read_shap, RunConfig, run_one
 
 data = read_shap("EH38D3482920.h5", "counts")      # one cCRE and head: (N, 4, L) scores
 out = run_one(data, RunConfig())                   # the defaults above

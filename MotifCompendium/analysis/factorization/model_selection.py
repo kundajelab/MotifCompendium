@@ -37,7 +37,7 @@ from .factorization import FactorizationResult, SimplexFactorization
 #: experiments, whose held-out error barely stops improving with more components
 #: (see QnA.md, "What is the mathematically optimal alpha?").  Lower it towards
 #: ~0.01-0.03 to chase reconstruction accuracy, and re-derive it for a new
-#: dataset with `pipeline/ss_nmf/ss_nmf.sh alpha`.
+#: dataset with `python -m MotifCompendium.analysis.factorization.cli alpha`.
 DEFAULT_ALPHA = 0.05
 
 #: Default similarity threshold (cosine) of the pipeline: step ``M`` down while

@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 
 from conftest import make_planted
-from MotifCompendium.analysis.ss_nmf.backend import effective_tolerances, get_backend
-from MotifCompendium.analysis.ss_nmf.batched import (
+from MotifCompendium.analysis.factorization.backend import effective_tolerances, get_backend
+from MotifCompendium.analysis.factorization.batched import (
     _pad,
     a_step,
     b_step_nonneg,
@@ -22,12 +22,12 @@ from MotifCompendium.analysis.ss_nmf.batched import (
     plan_batches,
     sweep_many,
 )
-from MotifCompendium.analysis.ss_nmf.factorization import (
+from MotifCompendium.analysis.factorization.factorization import (
     SimplexFactorization,
     solve_basis_nonneg,
     solve_weights,
 )
-from MotifCompendium.analysis.ss_nmf.model_selection import (
+from MotifCompendium.analysis.factorization.model_selection import (
     select_many,
     select_n_components,
     sweep_components,
@@ -237,13 +237,13 @@ def _same_summaries(a, b):
 
 @pytest.fixture
 def cfg():
-    from MotifCompendium.analysis.ss_nmf.pipeline import RunConfig
+    from MotifCompendium.analysis.factorization.pipeline import RunConfig
 
     return RunConfig(max_components=3, n_restarts=1)
 
 
 def test_run_many_batched_equals_one_at_a_time(synth_dir, cfg, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     run_many([synth_dir], config=cfg, outdir=str(tmp_path / "a"), progress=False, batch_size=1)
     run_many([synth_dir], config=cfg, outdir=str(tmp_path / "b"), progress=False)
@@ -252,7 +252,7 @@ def test_run_many_batched_equals_one_at_a_time(synth_dir, cfg, tmp_path):
 
 @pytest.mark.slow
 def test_n_jobs_gives_the_same_results_in_the_same_order(synth_dir, cfg, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     run_many([synth_dir], config=cfg, outdir=str(tmp_path / "a"), progress=False)
     run_many([synth_dir], config=cfg, outdir=str(tmp_path / "b"), progress=False, n_jobs=2)
@@ -263,8 +263,8 @@ def test_n_jobs_gives_the_same_results_in_the_same_order(synth_dir, cfg, tmp_pat
 
 
 def test_shards_cover_everything_and_merge(synth_dir, cfg, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.cli import main
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.cli import main
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     out = tmp_path / "sh"
     for k in range(2):
@@ -280,9 +280,9 @@ def test_shards_cover_everything_and_merge(synth_dir, cfg, tmp_path):
 
 
 def test_combined_output_round_trip(synth_dir, synth_fasta, cfg, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.dynseq import dynseq_from_model
-    from MotifCompendium.analysis.ss_nmf.io import model_addresses, read_model_h5
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.dynseq import dynseq_from_model
+    from MotifCompendium.analysis.factorization.io import model_addresses, read_model_h5
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     out = tmp_path / "comb"
     run_many([synth_dir], config=cfg, outdir=str(out), progress=False, combined_output=True)
@@ -299,10 +299,10 @@ def test_combined_output_round_trip(synth_dir, synth_fasta, cfg, tmp_path):
 
 
 def test_stacked_input_equals_per_file_input(synth_dir, synth_fasta, cfg, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.cli import main
-    from MotifCompendium.analysis.ss_nmf.dynseq import dynseq_from_model
-    from MotifCompendium.analysis.ss_nmf.io import is_stacked, read_shap
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.cli import main
+    from MotifCompendium.analysis.factorization.dynseq import dynseq_from_model
+    from MotifCompendium.analysis.factorization.io import is_stacked, read_shap
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     stacked = str(tmp_path / "stacked.h5")
     assert main(["stack", "-i", synth_dir, "-o", stacked]) == 0
@@ -327,7 +327,7 @@ def test_stacked_input_equals_per_file_input(synth_dir, synth_fasta, cfg, tmp_pa
 
 
 def test_cli_batching_flags(synth_dir, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.cli import main
+    from MotifCompendium.analysis.factorization.cli import main
 
     out = str(tmp_path / "cli")
     assert main(["run", "-i", synth_dir, "-o", out, "--max-components", "2", "--n-restarts", "1",

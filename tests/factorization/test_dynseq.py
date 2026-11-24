@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from conftest import write_fasta
-from MotifCompendium.analysis.ss_nmf.dynseq import (
+from MotifCompendium.analysis.factorization.dynseq import (
     BASE_COLORS,
     pearson_r2,
     projection_scale,
@@ -17,15 +17,15 @@ from MotifCompendium.analysis.ss_nmf.dynseq import (
     region_from_attrs,
     select_tracks,
 )
-from MotifCompendium.analysis.ss_nmf.genome import (
+from MotifCompendium.analysis.factorization.genome import (
     IndexedFasta,
     check_reference_offsets,
     one_hot,
     sequence_to_indices,
     summarize_offset_check,
 )
-from MotifCompendium.analysis.ss_nmf.io import read_shap
-from MotifCompendium.analysis.ss_nmf.pipeline import RunConfig, run_one, save_run
+from MotifCompendium.analysis.factorization.io import read_shap
+from MotifCompendium.analysis.factorization.pipeline import RunConfig, run_one, save_run
 
 
 # --------------------------------------------------------------------------- #
@@ -363,7 +363,7 @@ def test_basis_rows_are_on_by_default(synth_h5, synth_fasta, tmp_path):
 
 
 def test_basis_shape_is_validated(rng, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.dynseq import plot_dynseq_tracks
+    from MotifCompendium.analysis.factorization.dynseq import plot_dynseq_tracks
 
     X = rng.standard_normal((2, 4, 12))
     kw = dict(out_path=str(tmp_path / "b.png"), names=["a", "b"],
@@ -386,7 +386,7 @@ def test_default_filenames(synth_h5, synth_fasta, tmp_path):
 
 
 def test_plot_dynseq_tracks_rejects_mismatched_reconstruction(rng, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.dynseq import plot_dynseq_tracks
+    from MotifCompendium.analysis.factorization.dynseq import plot_dynseq_tracks
 
     X = rng.standard_normal((2, 4, 12))
     with pytest.raises(ValueError, match="reconstruction"):
@@ -401,7 +401,7 @@ def test_r2_labels_are_drawn(synth_h5, synth_fasta, tmp_path):
     """The membership/r^2 column is rendered as figure text."""
     import matplotlib.pyplot as plt
 
-    from MotifCompendium.analysis.ss_nmf.dynseq import plot_dynseq_tracks
+    from MotifCompendium.analysis.factorization.dynseq import plot_dynseq_tracks
 
     rg = np.random.default_rng(0)
     X = rg.standard_normal((2, 4, 12))
@@ -449,12 +449,12 @@ def test_projection_scale_is_the_least_squares_optimum(rng):
 
 def test_projection_scale_beats_row_norm_scaling(synth_h5, tmp_path):
     """On real fitted output, the LS factor fits better than ||x|| ever does."""
-    from MotifCompendium.analysis.ss_nmf.io import read_model_h5
+    from MotifCompendium.analysis.factorization.io import read_model_h5
 
     paths = _fit_and_save(synth_h5, tmp_path)
     bundle = read_model_h5(paths["h5"])
     d = read_shap(synth_h5, "counts")
-    from MotifCompendium.analysis.ss_nmf.channels import shap_8_to_4_signed
+    from MotifCompendium.analysis.factorization.channels import shap_8_to_4_signed
 
     # the fit may have dropped low-peak experiments; line the source up by name
     idx = {str(e): i for i, e in enumerate(d.experiments)}

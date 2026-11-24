@@ -444,7 +444,7 @@ Writing the factorization in the convention used by the unmixing literature —
 `Xᵀ ≈ WH` with `W = Bᵀ ∈ R^{D×M}` (patterns as columns) and `H = Aᵀ ∈ R^{M×N}`
 (columns on the simplex) — this is **simplex-structured matrix factorization
 (SSMF)**, specialised by the extra requirement `W ≥ 0` — SSMF ∩ NMF, which is
-what the package is named for (**ss-NMF**, import name `MotifCompendium.analysis.ss_nmf`).
+what the package is named for (**ss-NMF**, import name `MotifCompendium.analysis.factorization`).
 
 | model class | weights | basis | this model |
 |---|---|---|---|
@@ -649,5 +649,4 @@ Matrices are read and finished `--chunk-size` at a time.
 | `dynseq.py` | DynSeq tracks coloured by membership |
 | `plots.py` | diagnostic figures |
 | `cli.py` | `run \| inspect \| annotate \| dynseq \| alpha \| stack \| merge` |
-| `pipeline/ss_nmf/ss_nmf.sh` | one driver for every stage |
 

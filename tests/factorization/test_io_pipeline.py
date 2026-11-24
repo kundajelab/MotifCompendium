@@ -5,15 +5,15 @@ import h5py
 import numpy as np
 import pytest
 
-from MotifCompendium.analysis.ss_nmf.io import (
+from MotifCompendium.analysis.factorization.io import (
     HEADS,
     apply_row_scaling,
     discover_h5,
     read_shap,
     resolve_head,
 )
-from MotifCompendium.analysis.ss_nmf.channels import shap_4_to_8
-from MotifCompendium.analysis.ss_nmf.pipeline import (
+from MotifCompendium.analysis.factorization.channels import shap_4_to_8
+from MotifCompendium.analysis.factorization.pipeline import (
     RunConfig,
     membership_rows,
     run_many,
@@ -219,7 +219,7 @@ def test_bad_membership_space_is_rejected(synth_h5):
 
 
 def test_alpha_path_output_is_monotone(synth_h5):
-    from MotifCompendium.analysis.ss_nmf.pipeline import alpha_path_rows
+    from MotifCompendium.analysis.factorization.pipeline import alpha_path_rows
 
     d = read_shap(synth_h5, "counts")
     out = run_one(d, RunConfig(max_components=4, n_restarts=1))
@@ -249,7 +249,7 @@ def test_run_many_callback_and_light_mode(synth_h5, tmp_path):
 
 
 def test_alpha_path_grid_values_are_exact(synth_h5):
-    from MotifCompendium.analysis.ss_nmf.pipeline import ALPHA_GRID, alpha_path_rows
+    from MotifCompendium.analysis.factorization.pipeline import ALPHA_GRID, alpha_path_rows
 
     d = read_shap(synth_h5, "counts")
     out = run_one(d, RunConfig(max_components=3, n_restarts=1))
@@ -280,7 +280,7 @@ def test_alpha_attributes_are_written(synth_h5, tmp_path):
 # noise masking (min_score) and low-peak exclusion (min_peak_score)
 # --------------------------------------------------------------------------- #
 def test_prepare_matrix_masks_below_min_score(synth_h5):
-    from MotifCompendium.analysis.ss_nmf.pipeline import prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     prep = prepare_matrix(d, row_scaling="none", min_score=0.01, min_peak_score=0.0)
@@ -296,7 +296,7 @@ def test_prepare_matrix_masks_below_min_score(synth_h5):
 
 def test_prepare_matrix_keeps_values_at_the_threshold(rng, tmp_path, synth_h5):
     """The cut is strict: exactly min_score survives."""
-    from MotifCompendium.analysis.ss_nmf.pipeline import prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     d.X[:] = 0.0
@@ -309,7 +309,7 @@ def test_prepare_matrix_keeps_values_at_the_threshold(rng, tmp_path, synth_h5):
 
 def test_min_score_is_applied_before_normalisation(synth_h5):
     """Masking on raw values, then scaling -- not the other way round."""
-    from MotifCompendium.analysis.ss_nmf.pipeline import prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     prep = prepare_matrix(d, row_scaling="l2", min_score=0.01, min_peak_score=0.0)
@@ -319,7 +319,7 @@ def test_min_score_is_applied_before_normalisation(synth_h5):
 
 
 def test_min_peak_score_excludes_whole_experiments(synth_h5):
-    from MotifCompendium.analysis.ss_nmf.pipeline import prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     raw8 = shap_4_to_8(d.X).reshape(d.n_examples, -1)
@@ -336,7 +336,7 @@ def test_min_peak_score_excludes_whole_experiments(synth_h5):
 def test_min_peak_score_uses_raw_peaks_not_masked_ones(synth_h5):
     """Exclusion is decided on the unmasked values, so the two knobs are
     independent whenever min_score <= min_peak_score."""
-    from MotifCompendium.analysis.ss_nmf.pipeline import prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     peaks = shap_4_to_8(d.X).reshape(d.n_examples, -1).max(axis=1)
@@ -347,7 +347,7 @@ def test_min_peak_score_uses_raw_peaks_not_masked_ones(synth_h5):
 
 
 def test_all_experiments_excluded_raises(synth_h5):
-    from MotifCompendium.analysis.ss_nmf.pipeline import AllExperimentsExcluded, prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import AllExperimentsExcluded, prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     with pytest.raises(AllExperimentsExcluded, match="min_peak_score"):
@@ -355,7 +355,7 @@ def test_all_experiments_excluded_raises(synth_h5):
 
 
 def test_thresholds_disabled_by_zero(synth_h5):
-    from MotifCompendium.analysis.ss_nmf.pipeline import prepare_matrix
+    from MotifCompendium.analysis.factorization.pipeline import prepare_matrix
 
     d = read_shap(synth_h5, "counts")
     prep = prepare_matrix(d, row_scaling="none", min_score=0.0, min_peak_score=0.0)
@@ -416,8 +416,8 @@ def test_run_many_skips_heads_with_no_surviving_experiments(synth_h5, tmp_path):
 def test_csv_tables_keep_columns_only_later_rows_have(tmp_path):
     """Greedy annotation gives cCREs different numbers of match columns; no
     table may drop the extra ones (combined CSVs widen their header)."""
-    from MotifCompendium.analysis.ss_nmf.io import write_csv
-    from MotifCompendium.analysis.ss_nmf.pipeline import CombinedWriter
+    from MotifCompendium.analysis.factorization.io import write_csv
+    from MotifCompendium.analysis.factorization.pipeline import CombinedWriter
 
     rows = [{"basis": "B0", "match_name0": "CTCF"},
             {"basis": "B1", "match_name0": "GATA", "match_name1": "SP"}]
@@ -439,7 +439,7 @@ def test_csv_tables_keep_columns_only_later_rows_have(tmp_path):
 
 
 def test_min_similarity_in_the_pipeline(synth_h5, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.cli import build_parser
+    from MotifCompendium.analysis.factorization.cli import build_parser
 
     d = read_shap(synth_h5, "counts")
     plain = run_one(d, RunConfig(max_components=3, n_restarts=1, min_similarity=None))
@@ -465,7 +465,7 @@ def test_min_similarity_in_the_pipeline(synth_h5, tmp_path):
 
 
 def test_subset_memberships_and_cleanups_in_the_pipeline(synth_h5, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.cli import build_parser
+    from MotifCompendium.analysis.factorization.cli import build_parser
 
     d = read_shap(synth_h5, "counts")
     out = run_one(d, RunConfig(max_components=3, n_restarts=1))

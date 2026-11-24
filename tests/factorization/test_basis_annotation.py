@@ -16,7 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from MotifCompendium.analysis.ss_nmf.annotation import (  # noqa: E402
+from MotifCompendium.analysis.factorization.annotation import (  # noqa: E402
     DEFAULT_MAX_SUBMOTIFS,
     annotate_basis,
     annotate_many,
@@ -29,9 +29,9 @@ from MotifCompendium.analysis.ss_nmf.annotation import (  # noqa: E402
     projection_from_sequence,
     save_basis_compendium,
 )
-from MotifCompendium.analysis.ss_nmf.channels import shap_4_to_8, shap_8_to_4_signed  # noqa: E402
-from MotifCompendium.analysis.ss_nmf.io import read_model_h5, read_shap  # noqa: E402
-from MotifCompendium.analysis.ss_nmf.pipeline import (  # noqa: E402
+from MotifCompendium.analysis.factorization.channels import shap_4_to_8, shap_8_to_4_signed  # noqa: E402
+from MotifCompendium.analysis.factorization.io import read_model_h5, read_shap  # noqa: E402
+from MotifCompendium.analysis.factorization.pipeline import (  # noqa: E402
     RunConfig,
     annotate_saved_run,
     run_one,
@@ -402,7 +402,7 @@ def meme_ref(tmp_path, pwms):
 @pytest.fixture
 def projected_h5(synth_h5, synth_fasta, tmp_path):
     """`synth_h5` with every head's scores projected onto its reference bases."""
-    from MotifCompendium.analysis.ss_nmf.genome import IndexedFasta, one_hot
+    from MotifCompendium.analysis.factorization.genome import IndexedFasta, one_hot
 
     out = str(tmp_path / "projected" / "EHTEST000001.h5")
     os.makedirs(os.path.dirname(out))
@@ -447,7 +447,7 @@ def test_run_one_annotates_and_names(annotated):
 
 
 def test_hypothetical_annotation_needs_a_fasta(synth_h5, meme_ref, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     cfg = RunConfig(max_components=2, n_restarts=1, annotate=meme_ref)
     with pytest.raises(ValueError, match="--fasta"):
@@ -457,7 +457,7 @@ def test_hypothetical_annotation_needs_a_fasta(synth_h5, meme_ref, tmp_path):
 
 
 def test_projected_input_needs_no_fasta(projected_h5, synth_fasta, meme_ref, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.genome import IndexedFasta, one_hot
+    from MotifCompendium.analysis.factorization.genome import IndexedFasta, one_hot
 
     d = read_shap(projected_h5, "counts")
     cfg = RunConfig(shap_type="projected", max_components=3, n_restarts=1,
@@ -471,7 +471,7 @@ def test_projected_input_needs_no_fasta(projected_h5, synth_fasta, meme_ref, tmp
     np.testing.assert_array_equal(projection_from_scores(d.X), oh)
     # a basis fitted on projected scores is projected already: matching it with
     # or without the FASTA gives the same labels
-    from MotifCompendium.analysis.ss_nmf.annotation import annotate_basis as ab
+    from MotifCompendium.analysis.factorization.annotation import annotate_basis as ab
 
     B = out.components.reshape(out.weights.shape[1], 8, -1)
     again = ab(B, load_reference(meme_ref), projection=oh, min_score=0.0)
@@ -540,7 +540,7 @@ def test_annotate_saved_projected_run_reads_its_scores(projected_h5, meme_ref, t
 
 
 def test_figures_render_with_annotation(annotated, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.plots import plot_run
+    from MotifCompendium.analysis.factorization.plots import plot_run
 
     figs = plot_run(annotated, str(tmp_path / "figs"))
     assert all(os.path.getsize(p) > 3000 for p in figs.values())
@@ -548,7 +548,7 @@ def test_figures_render_with_annotation(annotated, tmp_path):
 
 
 def test_dynseq_uses_annotated_names(annotated, tmp_path, synth_fasta, monkeypatch):
-    import MotifCompendium.analysis.ss_nmf.dynseq as dyn
+    import MotifCompendium.analysis.factorization.dynseq as dyn
 
     paths = save_run(annotated, str(tmp_path / "res"))
     seen = {}
@@ -572,7 +572,7 @@ def test_dynseq_uses_annotated_names(annotated, tmp_path, synth_fasta, monkeypat
 
 
 def test_run_many_with_annotation(synth_h5, synth_fasta, meme_ref, tmp_path):
-    from MotifCompendium.analysis.ss_nmf.pipeline import run_many
+    from MotifCompendium.analysis.factorization.pipeline import run_many
 
     cfg = RunConfig(max_components=2, n_restarts=1, annotate=meme_ref,
                     annotate_min_score=0.0, fasta=synth_fasta)
@@ -588,7 +588,7 @@ def test_run_many_with_annotation(synth_h5, synth_fasta, meme_ref, tmp_path):
 
 
 def test_cli_inputs_and_annotate(synth_h5, projected_h5, synth_fasta, meme_ref, tmp_path, capsys):
-    from MotifCompendium.analysis.ss_nmf.cli import build_parser, main
+    from MotifCompendium.analysis.factorization.cli import build_parser, main
 
     p = build_parser()
     with pytest.raises(SystemExit):           # exactly one kind of input

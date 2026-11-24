@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from conftest import assert_non_increasing, make_planted
-from MotifCompendium.analysis.ss_nmf.factorization import (
+from MotifCompendium.analysis.factorization.factorization import (
     SimplexFactorization,
     init_basis,
     reconstruction_error,
@@ -174,7 +174,7 @@ def test_scale_cannot_be_absorbed_without_row_scaling():
 
 def test_cheap_error_identity_matches_direct(rng):
     """The O(MD) objective shortcut used in the outer loop must be exact."""
-    from MotifCompendium.analysis.ss_nmf.factorization import _error_from_atx
+    from MotifCompendium.analysis.factorization.factorization import _error_from_atx
 
     A = rng.dirichlet(np.ones(3), size=25)
     X = rng.standard_normal((25, 14))

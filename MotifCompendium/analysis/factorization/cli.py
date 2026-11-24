@@ -4,9 +4,9 @@ Examples
 --------
 Fit both heads for every test cCRE and write results::
 
-    python -m MotifCompendium.analysis.ss_nmf.cli run \
-        --hypothetical-shap /oak/stanford/groups/akundaje/cmyun/pleiotropy/data/test \
-        --outdir /oak/stanford/groups/akundaje/cmyun/pleiotropy/results/test \
+    python -m MotifCompendium.analysis.factorization.cli run \
+        --hypothetical-shap /oak/stanford/groups/akundaje/cmyun/motifcompendium/pleiotropy/data/test \
+        --outdir /oak/stanford/groups/akundaje/cmyun/motifcompendium/pleiotropy/results/test \
         --head profile counts --max-components 8 --alpha 0.05 --plots
 
 Label the basis vectors with known motifs while fitting (a PFM / MEME file,
@@ -14,20 +14,20 @@ a TF-MoDISco HDF5 or a MotifCompendium .mc).  The basis is always matched
 projected onto the reference sequence, so hypothetical SHAP needs the FASTA;
 already-projected SHAP (``--projected-shap``) does not::
 
-    python -m MotifCompendium.analysis.ss_nmf.cli run \
+    python -m MotifCompendium.analysis.factorization.cli run \
         --hypothetical-shap .../data/test --outdir .../results/test \
         --plots --annotate .../MotifCompendium-Database-Human.meme.txt \
         --fasta .../hg38.fa
 
 or afterwards, on bundles that are already written::
 
-    python -m MotifCompendium.analysis.ss_nmf.cli annotate \
+    python -m MotifCompendium.analysis.factorization.cli annotate \
         --model .../results/test --fasta .../hg38.fa \
         --reference .../motifcompendium_cluster_hr.mc --label-col readable_name
 
 Just look at what is in the files::
 
-    python -m MotifCompendium.analysis.ss_nmf.cli inspect --input .../data/test
+    python -m MotifCompendium.analysis.factorization.cli inspect --input .../data/test
 """
 
 from __future__ import annotations
@@ -638,7 +638,7 @@ def cmd_alpha(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="python -m MotifCompendium.analysis.ss_nmf.cli",
+        prog="python -m MotifCompendium.analysis.factorization.cli",
         description="ss-NMF: simplex-structured non-negative matrix factorization "
                     "of per-cCRE SHAP attributions, with simplex-reference "
                     "clustering of the resulting weights.",

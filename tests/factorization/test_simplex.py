@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from MotifCompendium.analysis.ss_nmf.simplex import (
+from MotifCompendium.analysis.factorization.simplex import (
     project_to_simplex,
     simplex_subset_references,
     subset_labels,
