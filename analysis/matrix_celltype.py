@@ -257,8 +257,8 @@ def plot_matrix(codes: pd.DataFrame, colors: list, rows: pd.DataFrame, column_la
 
 
 def simplest_names(metadata: pd.DataFrame) -> dict:
-    """name -> simple_name without posneg, confidence."""
-    return dict(zip(metadata[NAME_COL], metadata[SIMPLE_NAME_COL].astype(str).str.split("_").str[0]))
+    """name -> simple_name without posneg, confidence (its trailing _{pos|neg}_{confidence}: a label may hold "_")."""
+    return dict(zip(metadata[NAME_COL], metadata[SIMPLE_NAME_COL].astype(str).str.replace(r"_(pos|neg)(_(high|med|low|flag))?$", "", regex=True)))
 
 
 #### MATRICES -----------------------------------------------------------------------------------------------------
