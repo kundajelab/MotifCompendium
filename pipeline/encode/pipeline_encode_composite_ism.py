@@ -105,7 +105,7 @@ def setup_parser():
     parser.add_argument("--model-idx", type=int, nargs="*", default=None, help="Index(es) of the model(s) to process (for all relevant motifs), rows of --run-metadata. Default: every model.")
 
     parser.add_argument("--n-spaces", type=int, default=201, help="Number of spacings swept per orientation (default: 201), consecutive from minus the largest overlap (--max-overlap-fraction): e.g. -5 to 195 bp for two 10 bp motifs.")
-    parser.add_argument("--max-overlap-fraction", type=float, default=MAX_OVERLAP_FRACTION, help=f"Largest overlap of the two motifs swept (negative spacings, the front of the second motif shaved off), as a fraction of the shorter motif's length: floor(fraction x min(len A, len B)) bp, and less than the second motif's length (default: {MAX_OVERLAP_FRACTION}; 0: no overlaps; a large value, e.g. 1000, sweeps down to one base of the second motif, as runs before this option).")
+    parser.add_argument("--max-overlap-fraction", type=float, default=MAX_OVERLAP_FRACTION, help=f"Largest overlap of the two motifs swept (negative spacings, the front of the second motif shaved off), as a fraction of the shorter motif's length: floor(fraction x min(len A, len B)) bp, and less than the second motif's length (default: {MAX_OVERLAP_FRACTION}: no overlaps, both motifs always whole, the sweep from 0 bp; 0.5: overlaps of up to half the shorter motif, as runs of 2026-11-18 to 11-25; a large value, e.g. 1000, sweeps down to one base of the second motif, as runs before 2026-11-18).")
     parser.add_argument("--n-background-seqs", type=int, default=100, help="Number of background sequences to sample for ISM (default: 100).")
     parser.add_argument("--n-flips", type=int, default=N_FLIPS, help=f"Sign flips of the cooperativity test's null distribution (default: {N_FLIPS}; p-values down to 1 / (n_flips + 1)).")
 
@@ -194,15 +194,15 @@ def load_background_seqs(negatives_bed_path, genome_fa, n_seqs, seed):
 
     return X.float()
 
-MAX_OVERLAP_FRACTION = 0.5  # --max-overlap-fraction
+MAX_OVERLAP_FRACTION = 0.0  # --max-overlap-fraction: 0, both motifs whole in every arrangement (user, 2026-11-25)
 
 
 def spacing_offset_for(motifs, max_overlap_fraction=MAX_OVERLAP_FRACTION):
     """
     The spacing value at position 0 of test_spacing_per_fold's swept spacing
     axis for this motif pair: minus the largest overlap swept,
-    floor(max_overlap_fraction x the shorter motif's length) bp (default half
-    of it), and less than len(motifs[1]): tangermeme's multisubstitute() shaves
+    floor(max_overlap_fraction x the shorter motif's length) bp (default 0: no
+    overlap, the motifs end to end at the first spacing), and less than len(motifs[1]): tangermeme's multisubstitute() shaves
     the overlap off the front of motifs[1] for negative spacing, so a deeper
     overlap would compare the joint effect of A and a fragment of B with the
     independent effects of A and all of B.
