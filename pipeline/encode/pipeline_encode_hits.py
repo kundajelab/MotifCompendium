@@ -473,7 +473,7 @@ def run_encode_hits(args):
     hits_bed_name[mask] = simple_name[mask]
     hits_bed_cluster[mask] = level_name[mask]
 
-    # Flagged: Simple name = filter flag type (CpG, tandem-repeats, high-GC/AT, low-complexity, unvalidated); their
+    # Flagged: Simple name = filter flag type (CpG, tandem-repeats, high-GC_AT, low-complexity, unvalidated); their
     # cluster: the level's removed one (e.g. unvalidated_352: the allmodelclusters' removed compendium, summarized below),
     # else (the encodecluster level: none) the flag type
     hits_bed_name[flagged] = simple_name[flagged]

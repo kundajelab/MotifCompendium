@@ -173,7 +173,7 @@ class FilterArgs:
     filter_trim_length: Union[int, None] = None
     filter_ic_scale: bool = False
     filter_flag_types: List[str] = field(default_factory=lambda: [
-        'CpG', 'tandem-repeats', 'high-GC/AT', 'low-complexity', MetadataCols.name_unknown,
+        'CpG', 'tandem-repeats', 'high-GC_AT', 'low-complexity', MetadataCols.name_unknown,
     ])
 
 
@@ -325,7 +325,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC/AT",
+            flag_type="high-GC_AT",
         ),
         _FilterArgs(
             name="7_gcbias_2",
@@ -336,7 +336,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC/AT",
+            flag_type="high-GC_AT",
         ),
         _FilterArgs(
             name="8_broadsingle_1",
@@ -493,7 +493,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC/AT",
+            flag_type="high-GC_AT",
         ),
         _FilterArgs(
             name="7_gcbias_2",
@@ -504,7 +504,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC/AT",
+            flag_type="high-GC_AT",
         ),
         _FilterArgs(
             name="8_broadsingle_1",
@@ -613,9 +613,9 @@ class MotifFilterArgs:
 # and every other threshold) is identical to MotifFilterArgs, so the groups below are derived
 # from it and only the thresholds listed above are overridden.
 #
-# flag_type is "high-GC/AT" (as the notebook; user, 2026-11-25: one spelling with the ENCODE removal
-# reference). The "/" reaches the cluster name / label columns: the MoDISco HDF5 export writes "." in its
-# place (export_modisco_named(); h5py treats "/" as a path separator, CHANGELOG 2026-08-31).
+# flag_type is "high-GC_AT" (user, 2026-11-25: one spelling with the ENCODE removal reference, and no "/",
+# which reaches the cluster name / label columns; the notebook's "high-GC_AT" broke the MoDISco HDF5
+# export, CHANGELOG 2026-08-31).
 _ATLAS_FILTER_THRESHOLD_OVERRIDES = {
     "soft_filters": {"7_gcbias_2": 0.45},   # MotifFilterArgs: 0.4
     "hard_filters": {"7_gcbias_2": 0.5},    # MotifFilterArgs: 0.45

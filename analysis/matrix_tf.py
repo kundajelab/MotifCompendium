@@ -176,8 +176,8 @@ def main() -> None:
     (binary + binary_direct).to_csv(tsv_path, sep="\t")
     logging.info(f"Saved {tsv_path}")
 
-    # Motif labels: simple_name without posneg, confidence
-    simplest = dict(zip(c4[NAME_COL], c4[SIMPLE_NAME_COL].astype(str).str.split("_").str[0]))
+    # Motif labels: simple_name without posneg, confidence (its trailing _{pos|neg}_{confidence}: a label may hold "_")
+    simplest = dict(zip(c4[NAME_COL], c4[SIMPLE_NAME_COL].astype(str).str.replace(r"_(pos|neg)(_(high|med|low|flag))?$", "", regex=True)))
 
     # Plot: one heatmap per half (widths as their columns, a gap between), grey layer, red overlay where direct
     set_plot_style(args.font_path)

@@ -185,8 +185,8 @@ def stage_args(args, **overrides):
 
 def export_modisco_named(mc_export, save_loc):
     """
-    utils_analysis.export_compendium_modisco of mc_export by name, with "/" in a name as "." (h5py treats "/" as a path separator; a flag
-    type such as high-GC/AT reaches the names of the removed clusters), as the ENCODE combine exports its levels.
+    utils_analysis.export_compendium_modisco of mc_export by name, with "/" in a name as "." (h5py treats "/" as a path separator; e.g. a
+    reference label with one, or the flag type high-GC/AT of runs before 2026-11-25), as the ENCODE combine exports its levels.
     """
     modisco_name_col = "_modisco_name"
     mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
@@ -1916,8 +1916,8 @@ def export_allmodelcluster_level(args, mc_allmodelcluster, mc_modelcluster_combi
     if getattr(args, "save_all", False):
         mc_allmodelcluster_removed.metadata.drop(columns=EncodeCombineArgs.remove_cols, errors='ignore').to_csv(paths.metadata_allmodelcluster_removed_path, sep="\t", index=False)
 
-    # MoDISco HDF5 (--export-modisco), as the atlas pipelines' levels: pattern names may hold no "/" (e.g. the removed
-    # high-GC/AT_0), "." in its place
+    # MoDISco HDF5 (--export-modisco), as the atlas pipelines' levels: pattern names may hold no "/" (e.g. a removed
+    # high-GC/AT_0 of runs before 2026-11-25), "." in its place
     if getattr(args, "export_modisco", False):
         modisco_name_col = "_modisco_name"
         modisco_exports = [(mc_allmodelcluster, paths.modisco_allmodelcluster_path),
@@ -4334,8 +4334,8 @@ def run_encode_combine(args):
 
     # #### Manual: Rules
     ## Manage: Prename, simple name, label readable
-    # Swap "high-GC/AT", "ETV-NFAT"
-    mc_allmodelcluster_filtered[LabelCols.label_readable_col] = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.replace("GC/AT-bias", "high-GC/AT", regex=True)
+    # Swap "high-GC_AT" (the GC/AT-bias spellings of older references: GC/AT-bias, high-GC/AT, high-GC-AT), "ETV-NFAT"
+    mc_allmodelcluster_filtered[LabelCols.label_readable_col] = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.replace("GC/AT-bias|high-GC/AT|high-GC-AT", "high-GC_AT", regex=True)
     mc_allmodelcluster_filtered[LabelCols.label_readable_col] = mc_allmodelcluster_filtered[LabelCols.label_readable_col].str.replace("ETV-NFAT", "ETV-ETS", regex=True)
 
     ## Label: TF names only

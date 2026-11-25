@@ -166,8 +166,8 @@ def stage_dirs(root):
 
 def export_modisco_named(mc_export, save_loc):
     """
-    utils_analysis.export_compendium_modisco of mc_export by name, with "/" in a name as "." (h5py treats "/" as a path separator; a flag
-    type such as high-GC/AT reaches the names of the removed clusters), as the ENCODE combine exports its levels.
+    utils_analysis.export_compendium_modisco of mc_export by name, with "/" in a name as "." (h5py treats "/" as a path separator; e.g. a
+    reference label with one, or the flag type high-GC/AT of runs before 2026-11-25), as the ENCODE combine exports its levels.
     """
     modisco_name_col = "_modisco_name"
     mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
