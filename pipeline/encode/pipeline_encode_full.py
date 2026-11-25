@@ -284,7 +284,7 @@ def setup_parser():
                         help="ENCODE composite ISM stage: recompute (motif, model) runs already done.")
     parser.add_argument("--ism-max-overlap-fraction", type=float, default=None,
                         help="ENCODE composite ISM stage: the deepest overlap of the two motifs tested, as a fraction of "
-                             "the shorter one (default: the ISM script's, 0.5).")
+                             "the shorter one (default: the ISM script's, 0: both motifs whole, no overlaps).")
 
     # Compute
     parser.add_argument("-g", "--use-gpu", action="store_true", help="Use GPU for processing.")
