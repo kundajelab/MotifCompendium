@@ -183,6 +183,19 @@ def stage_args(args, **overrides):
     return Namespace(**d)
 
 
+def export_modisco_named(mc_export, save_loc):
+    """
+    utils_analysis.export_compendium_modisco of mc_export by name, with "/" in a name as "." (h5py treats "/" as a path separator; a flag
+    type such as high-GC/AT reaches the names of the removed clusters), as the ENCODE combine exports its levels.
+    """
+    modisco_name_col = "_modisco_name"
+    mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
+    try:
+        utils_analysis.export_compendium_modisco(mc=mc_export, name_col=modisco_name_col, save_loc=save_loc)
+    finally:
+        mc_export.delete_columns(modisco_name_col)
+
+
 def collect_configs_snapshot():
     """Snapshot every dataclass in configs.py, exactly as instantiated for this run.
 
@@ -1952,11 +1965,7 @@ def export_level_flag(args, mc_level_flag, mc_level_dir, mc_level_suffix, suffix
     # MoDISco HDF5
     if args.export_modisco:
         path = out_path('export', '', '.h5')
-        utils_analysis.export_compendium_modisco(
-            mc=mc_level_flag,
-            name_col=MetadataCols.name_col,
-            save_loc=path,
-        )
+        export_modisco_named(mc_level_flag, path)
         if args.verbose:
             logging.info(f'Saved at: {path}')
 

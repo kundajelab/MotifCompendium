@@ -164,6 +164,19 @@ def stage_dirs(root):
     }
 
 
+def export_modisco_named(mc_export, save_loc):
+    """
+    utils_analysis.export_compendium_modisco of mc_export by name, with "/" in a name as "." (h5py treats "/" as a path separator; a flag
+    type such as high-GC/AT reaches the names of the removed clusters), as the ENCODE combine exports its levels.
+    """
+    modisco_name_col = "_modisco_name"
+    mc_export[modisco_name_col] = mc_export[MetadataCols.name_col].astype(str).str.replace("/", ".", regex=False).to_numpy()
+    try:
+        utils_analysis.export_compendium_modisco(mc=mc_export, name_col=modisco_name_col, save_loc=save_loc)
+    finally:
+        mc_export.delete_columns(modisco_name_col)
+
+
 def stage_args(args, **overrides):
     """A per-stage args namespace: the shared CLI args plus stage-specific wiring."""
     d = vars(args).copy()
@@ -2944,58 +2957,22 @@ def run_procap_sequential(args):
         os.makedirs(export_dir, exist_ok=True)
 
         # (1) Motifs
-        utils_analysis.export_compendium_modisco(
-            mc=mc,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_motif_path,
-        )
-        utils_analysis.export_compendium_modisco(
-            mc=mc_filtered,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_motif_filtered_path,
-        )
+        export_modisco_named(mc, modisco_motif_path)
+        export_modisco_named(mc_filtered, modisco_motif_filtered_path)
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
-                mc=mc_removed,
-                name_col=MetadataCols.name_col,
-                save_loc=modisco_motif_removed_path,
-            )
+            export_modisco_named(mc_removed, modisco_motif_removed_path)
 
         # (2) Clusters
-        utils_analysis.export_compendium_modisco(
-            mc=mc_cluster,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_cluster_path,
-        )
-        utils_analysis.export_compendium_modisco(
-            mc=mc_cluster_filtered,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_cluster_filtered_path,
-        )
+        export_modisco_named(mc_cluster, modisco_cluster_path)
+        export_modisco_named(mc_cluster_filtered, modisco_cluster_filtered_path)
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
-                mc=mc_cluster_removed,
-                name_col=MetadataCols.name_col,
-                save_loc=modisco_cluster_removed_path,
-            )
+            export_modisco_named(mc_cluster_removed, modisco_cluster_removed_path)
 
         # (3) Contribclusters
-        utils_analysis.export_compendium_modisco(
-            mc=mc_contribcluster,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_contribcluster_path,
-        )
-        utils_analysis.export_compendium_modisco(
-            mc=mc_contribcluster_filtered,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_contribcluster_filtered_path,
-        )
+        export_modisco_named(mc_contribcluster, modisco_contribcluster_path)
+        export_modisco_named(mc_contribcluster_filtered, modisco_contribcluster_filtered_path)
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
-                mc=mc_contribcluster_removed,
-                name_col=MetadataCols.name_col,
-                save_loc=modisco_contribcluster_removed_path,
-            )
+            export_modisco_named(mc_contribcluster_removed, modisco_contribcluster_removed_path)
 
 
     ## EXPORT: MEME txt
@@ -4527,22 +4504,10 @@ def run_procap_combine(args):
     if args.export_modisco:
         logging.info("Saving MoDISco HDF5 files...")
         os.makedirs(os.path.dirname(modisco_modelcluster_path), exist_ok=True)
-        utils_analysis.export_compendium_modisco(
-            mc=mc_procapatlas,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_modelcluster_path,
-        )
-        utils_analysis.export_compendium_modisco(
-            mc=mc_procapatlas_filtered,
-            name_col=MetadataCols.name_col,
-            save_loc=modisco_modelcluster_filtered_path,
-        )
+        export_modisco_named(mc_procapatlas, modisco_modelcluster_path)
+        export_modisco_named(mc_procapatlas_filtered, modisco_modelcluster_filtered_path)
         if args.save_all:
-            utils_analysis.export_compendium_modisco(
-                mc=mc_procapatlas_removed,
-                name_col=MetadataCols.name_col,
-                save_loc=modisco_modelcluster_removed_path,
-            )
+            export_modisco_named(mc_procapatlas_removed, modisco_modelcluster_removed_path)
     # Metadata TSV
     os.makedirs(metadata_dir, exist_ok=True)
     mc_procapatlas.metadata.to_csv(metadata_modelcluster_path, sep="\t", index=False)
