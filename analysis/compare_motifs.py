@@ -9,10 +9,10 @@ the BPNet, ChromBPNet and ProCapNet atlases (their modelclusters, C4); motifs fl
 out. The databases: JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20, CAP-SELEX (Taipale 2025),
 IC-scaled, padded to one length, and in one compendium (--ref-all; built from them and saved there if it does not
 exist, or with --rebuild-ref-all). After them, when given, the AlphaGenome Atlas's motifs (v1, their CWMs; the
-MotifCompendium objects of next_version's analysis/alphagenome_reference.py, reference/AlphaGenome): its compendium
-(--ag-compendium: AlphaGenome_MotifCompendium.mc, 2,601 clusters) and every per-track TF-MoDISco motif (--ag-all:
-AlphaGenome_all.mc, 443,253; saved without the similarities among its own motifs), compared as the ENCODE sets (no IC
-scaling).
+MotifCompendium objects of next_version's analysis/alphagenome_reference.py, reference/AlphaGenome): every
+per-track TF-MoDISco motif (--ag-all: AlphaGenome_all.mc, 443,253; saved without the similarities among its own
+motifs), then its compendium (--ag-compendium: AlphaGenome_MotifCompendium.mc, 2,601 clusters), compared as the
+ENCODE sets (no IC scaling).
 
 Outputs (--output-dir):
   mc_figure_<set>.{svg,png}  per ENCODE set (ENCODEMotifCompendium, ENCODEBPNet, ENCODEChromBPNet, ENCODEProCapNet),
@@ -71,8 +71,8 @@ REFERENCES = [  # (name, argument)
     ("CAP-SELEX\nTaipale-2025", "ref_capselex"),
 ]
 ALPHAGENOME = [  # (name, argument): after the databases
-    ("AlphaGenome\n(MotifCompendium)", "ag_compendium"),
     ("AlphaGenome\n(all)", "ag_all"),
+    ("AlphaGenome\n(MotifCompendium)", "ag_compendium"),
 ]
 ALL_NAME = "ALL"
 VENN_SOURCES = [("TF", "BPNet"), ("Chrom", "ChromBPNet"), ("ProCap", "ProCapNet")]  # the final compendium's atlas
