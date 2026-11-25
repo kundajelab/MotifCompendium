@@ -168,7 +168,7 @@ class FilterArgs:
     filter_trim_length: Union[int, None] = None
     filter_ic_scale: bool = False
     filter_flag_types: List[str] = field(default_factory=lambda: [
-        'CpG', 'tandem-repeats', 'high-GC-AT', 'low-complexity', MetadataCols.name_unknown,
+        'CpG', 'tandem-repeats', 'high-GC/AT', 'low-complexity', MetadataCols.name_unknown,
     ])
 
 
@@ -320,7 +320,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC-AT",
+            flag_type="high-GC/AT",
         ),
         _FilterArgs(
             name="7_gcbias_2",
@@ -331,7 +331,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC-AT",
+            flag_type="high-GC/AT",
         ),
         _FilterArgs(
             name="8_broadsingle_1",
@@ -488,7 +488,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC-AT",
+            flag_type="high-GC/AT",
         ),
         _FilterArgs(
             name="7_gcbias_2",
@@ -499,7 +499,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="high-GC-AT",
+            flag_type="high-GC/AT",
         ),
         _FilterArgs(
             name="8_broadsingle_1",
