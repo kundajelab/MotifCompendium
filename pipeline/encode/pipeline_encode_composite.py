@@ -9,9 +9,9 @@ composite/validate_composite_motifs.ipynb (after the ISM runs):
 
   1. ISM: each composite's ISM contributions and results, per model, compared with the composite (similarity,
      spacing); each (composite, model) classified as hard, soft, hard & soft or no synergy, and each composite by its
-     strongest evidence across models. <composite-dir>/html/motifcompendium_encode_composite_ism*.html; with
-     --save-all also the ISM evidence (mc/motifcompendium_encode_composite_ism_motifs{_init,}.mc, its metadata TSVs in
-     export/) and the classified composites (mc/motifcompendium_encode_composite_ism.mc)
+     strongest evidence across models. <composite-dir>/html/motifcompendium_encodecluster_composite_ism*.html; with
+     --save-all also the ISM evidence (mc/motifcompendium_encodecluster_composite_ism_motifs{_init,}.mc, its metadata TSVs in
+     export/) and the classified composites (mc/motifcompendium_encodecluster_composite_ism.mc)
   2. Merge: duplicate composites (centroids, until no pair is similar enough), then the soft and no-synergy composites
      of the same reference clusters; the merged ones reannotated; the no-synergy composites removed.
   3. The encodecluster level (C6): the singles and the merged composites. The allmodelclusters of pipeline_encode.py
@@ -84,8 +84,8 @@ def setup_parser():
     parser.add_argument("--update-constituents", choices=["now", "defer", "only"], default="now",
                         help="This stage's update of the levels below its own (the allmodelclusters, every atlas level and the motif indexes: their encodecluster; the level's motif index). now: by this stage; defer: not (they stay as they were, e.g. until the last level is made: run_pipeline_encode_propagate.sh); only: that update alone, from this stage's saved outputs (nothing else is run).")
     parser.add_argument("--save-all", action="store_true",
-                        help="Also save the ISM evidence (motifcompendium_encode_composite_ism_motifs{_init,}.mc, its "
-                             "metadata TSVs) and the classified composites (motifcompendium_encode_composite_ism.mc).")
+                        help="Also save the ISM evidence (motifcompendium_encodecluster_composite_ism_motifs{_init,}.mc, its "
+                             "metadata TSVs) and the classified composites (motifcompendium_encodecluster_composite_ism.mc).")
     parser.add_argument("--tfatlas-dir", type=str, required=True,
                         help="Output root of the TF atlas pipeline (pipeline/bpnet/pipeline_bpnet.py).")
     parser.add_argument("--chromatlas-dir", type=str, required=True,
