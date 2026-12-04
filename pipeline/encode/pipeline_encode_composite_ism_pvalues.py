@@ -15,7 +15,7 @@ run directory (reused ISM runs) is split and only this --ism-dir's copy changes.
 Runs already recomputed (joint_vs_sum_p_value_method present) are skipped unless --overwrite. A tri-composite's tri
 test (<motif>/<ID>/tri/, pipeline_encode_composite_ism.py run_tri_ism) is never read: it is written with its final
 p-value (joint_vs_sum_p_value_method signflip_fixed_iut) and has no sweep to recompute it from. --summary (default
-<ism-dir>/../export/motifcompendium_encode_composite_ism_pvalues.tsv): per run the earlier and the adjusted
+<ism-dir>/../export/motifcompendium_encodecluster_composite_ism_pvalues.tsv): per run the earlier and the adjusted
 p-value, and checks (the stored best arrangement is the largest mean saved effect; the earlier p-value recomputed).
 """
 import argparse
@@ -127,7 +127,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="Compute and summarize, write no results.tsv")
     parser.add_argument("--limit", type=int, default=None, help="Only the first N runs (a test)")
     parser.add_argument("--summary", default=None, help="Per-run summary TSV (default: <ism-dir>/../export/"
-                        "motifcompendium_encode_composite_ism_pvalues.tsv)")
+                        "motifcompendium_encodecluster_composite_ism_pvalues.tsv)")
     args = parser.parse_args()
 
     ism_dir = os.path.abspath(args.ism_dir)
@@ -143,7 +143,7 @@ def main():
             if i % 1000 == 0 or i == len(runs):
                 print(f"  {i}/{len(runs)} ({time.time() - start:.0f} s)", flush=True)
     summary = pd.DataFrame(rows)
-    summary_path = args.summary or os.path.join(os.path.dirname(ism_dir), "export", "motifcompendium_encode_composite_ism_pvalues.tsv")
+    summary_path = args.summary or os.path.join(os.path.dirname(ism_dir), "export", "motifcompendium_encodecluster_composite_ism_pvalues.tsv")
     os.makedirs(os.path.dirname(summary_path), exist_ok=True)
     summary.to_csv(summary_path, sep="\t", index=False)
 

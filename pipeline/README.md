@@ -310,9 +310,12 @@ per head), and C4 joins them per atlas, C5 every atlas, C6 makes the final compe
 | C3 | contribcluster | `contribcluster_name` | `MCID_V1_C3_TF_counts_00000001` | `mc_contribcluster` | `<atlas>/{counts,profile}/` | `motifcompendium_contribcluster_*` |
 | C4 | modelcluster | `modelcluster_name` | `MCID_V1_C4_TF_counts-profile_00000001` | `mc_modelcluster` | `<atlas>/all-heads/` | `motifcompendium_modelcluster_*` |
 | C5 | allmodelcluster | `allmodelcluster_name` | `MCID_V1_C5_all-models_TF-Chrom-ProCap_counts-profile_00000001` | `mc_allmodelcluster` | `all-models/` | `motifcompendium_allmodelcluster_*` |
-| C6 | encodecluster | `encodecluster_name` | `MCID_V1_C6_encode_TF-Chrom-ProCap_counts-profile_00000001` | `mc_encode`, `mc_encode_composite` | `encode/` | `motifcompendium_encodecluster_*` (the composites: `motifcompendium_encode_composite*`) |
+| C6 | encodecluster | `encodecluster_name` | `MCID_V1_C6_encode_TF-Chrom-ProCap_counts-profile_00000001` | `mc_encode`, `mc_encode_composite` | `encode/` | `motifcompendium_encodecluster_*` (the composites: `motifcompendium_encodecluster_composite*`) |
 
 MCIDs: `_` between the fields; inside a field, `_`, `.` and spaces become `-` (`configs.mcid_level()`).
+
+The composites' files (the combine's ISM inputs and C6's ISM outputs) are `motifcompendium_encodecluster_composite*`
+since 2026-12-04; runs before it (to v32) have them as `motifcompendium_encode_composite*`.
 
 The ENCODE entry point (`encode/pipeline_encode_full.py`) constructs three
 atlases, each from counts and profile TF-MoDISco heads, then combines them and
@@ -514,8 +517,8 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     Bellman-Ford trims and places them
     (`composite_reference_{name,start,end,motif_string,...}{0,1,2}`: 0 core, 1
     flank, 2 subflank; `num_subunit`). The composites and their subunits are written to
-    `encode/` (`export/motifcompendium_encode_composite_metadata{,_model}.tsv`,
-    `mc/motifcompendium_encode_composite.mc`). `--all-paths-tsv` (optional)
+    `encode/` (`export/motifcompendium_encodecluster_composite_metadata{,_model}.tsv`,
+    `mc/motifcompendium_encodecluster_composite.mc`). `--all-paths-tsv` (optional)
     adds each model's model, assay and atlas to the per-model table. Its
     update of every level below writes, over the atlas pipelines' files, each
     level's compendia (all, filtered, removed: `.mc`, metadata TSV, MEME, HTML)
@@ -555,10 +558,10 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     they are named as `encode-combine` names its own (`{prename}_{counter}`).
     As at the other levels, a column about another level is named after it
     (`modelcluster_name`, `allmodelcluster_name`, `encodecluster_*`).
-    Its HTML reports (`encode/html/motifcompendium_encode_composite_ism*.html`)
+    Its HTML reports (`encode/html/motifcompendium_encodecluster_composite_ism*.html`)
     are always written; the ISM evidence
-    (`mc/motifcompendium_encode_composite_ism_motifs{_init,}.mc`, its metadata
-    TSVs) and the classified composites (`mc/motifcompendium_encode_composite_ism.mc`)
+    (`mc/motifcompendium_encodecluster_composite_ism_motifs{_init,}.mc`, its metadata
+    TSVs) and the classified composites (`mc/motifcompendium_encodecluster_composite_ism.mc`)
     only with `--save-all`.
     Its update of the levels below keeps their names, MCIDs and flags and adds
     columns: the allmodelclusters `encodecluster_cluster`,
