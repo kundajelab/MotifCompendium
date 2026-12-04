@@ -1224,13 +1224,21 @@ class Encode_CompositeArgs:
     ism_identity_col: str = 'ism_identity'
     ism_class_col: str = 'ism_class'  # "hard & soft", "hard", "soft", "no synergy"
     ism_class_rank_col: str = 'ism_class_rank'
+    # C6 (encodecluster level): a composite's type, its final ism_class (of its mode's runs, the strongest over its
+    # models; a merge keeps the strongest), none for a single. The C6 HTML shows it with the composite flag
+    # (MetadataCols.composite_col), after direct_type
+    composite_type_col: str = 'composite_type'
     # Tri-composites: besides the di run of their core + flank pair (<ism dir>/<name>/<ID>/, the 804-arrangement sweep),
     # a tri run at their discovered arrangement (<ism dir>/<name>/<ID>/<ism_tri_dir>/: ABC against the best pair plus
     # the remaining single, every split; its p-value the largest of the splits', its effect the smallest excess)
-    ism_mode_col: str = 'ism_mode'  # ism_mode_di, ism_mode_tri: the run a composite's ISM columns come from
-    ism_mode_di: str = 'di'
-    ism_mode_tri: str = 'tri'
+    # ism_mode: the run a composite's ISM columns come from, by its number of subunits: ism_mode_di (2: the core + flank
+    # sweep) or ism_mode_tri (3: the tri run); "di", "tri" before 2026-12-04
+    ism_mode_col: str = 'ism_mode'
+    ism_mode_di: int = 2
+    ism_mode_tri: int = 3
     ism_tri_dir: str = 'tri'
+    # A tri run's mode in its config.tsv, as the ISM stage writes it (a di run's: "di"), and the suffix of its name_id
+    ism_tri_run_mode: str = 'tri'
 
     ism_similarity_threshold: float = 0.95
     ism_spacing_threshold: int = 1

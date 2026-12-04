@@ -234,7 +234,7 @@ def ism_tri_config_mismatch(config_path, composite_row, name, encid):
     if not os.path.exists(config_path):
         return "no config.tsv"
     config = pd.read_csv(config_path, sep="\t", keep_default_na=False, na_values=[""]).iloc[0]
-    expected = {"motif_name": name, "ENCID": encid, "mode": CompositeArgs.ism_mode_tri}
+    expected = {"motif_name": name, "ENCID": encid, "mode": CompositeArgs.ism_tri_run_mode}
     for j, letter in enumerate("ABC"):
         expected[f"seq{letter}"] = composite_row[f"{CompositeArgs.composite_ref_col}_{VisualizeArgs.motif_string_col}{j}"]
         expected[f"start{letter}"] = composite_row[f"{CompositeArgs.composite_ref_col}_start{j}"]
@@ -364,6 +364,17 @@ def final_encode_compendium(mc_encode, mc_allmodelcluster_filtered, mc_allmodelc
     # Order: the singles (already the combine's order), then the composites, each by posneg, then num_seqlets
     # (none: v1's MotifCompendium refuses an empty list of positions)
     is_composite = mc_encode[MetadataCols.composite_col].astype(str).str.lower().isin(["true", "1", "1.0"]).to_numpy()
+    # The composite flag (bool) and type: a composite's final ism_class (of its mode's runs, the strongest over its
+    # models; a merge keeps the strongest), none for a single
+    ism_class = (mc_encode[CompositeArgs.ism_class_col] if CompositeArgs.ism_class_col in mc_encode.columns()
+                 else pd.Series([None] * len(mc_encode), dtype=object))
+    mc_encode[MetadataCols.composite_col] = is_composite
+    mc_encode[CompositeArgs.composite_type_col] = [
+        ism_class_i if composite_i and pd.notna(ism_class_i) else None for composite_i, ism_class_i in zip(is_composite, ism_class)]
+    # ism_mode: the composite's number of subunits, an integer (2, not 2.0 beside the singles' none)
+    if CompositeArgs.ism_mode_col in mc_encode.columns():
+        mc_encode[CompositeArgs.ism_mode_col] = pd.Series(
+            [int(mode_i) if pd.notna(mode_i) else None for mode_i in mc_encode[CompositeArgs.ism_mode_col]], dtype=object).to_numpy()
     if len(mc_encode):
         mc_encode = mc_encode[_combine_order(mc_encode.metadata, is_composite.astype(int))]
 
@@ -864,7 +875,7 @@ def run_encode_composite(args):
     for row, mode_i in run_rows:
         name_i = row[MetadataCols.name_col]
         id_i = row[MetadataCols.id_col]
-        name_id_i = f"{name_i}_{id_i}" if mode_i == mode_di else f"{name_i}_{id_i}_{mode_tri}"
+        name_id_i = f"{name_i}_{id_i}" if mode_i == mode_di else f"{name_i}_{id_i}_{CompositeArgs.ism_tri_run_mode}"
         contrib_path_i = row[CompositeArgs.ism_contrib_path_col]
         results_path_i = row[CompositeArgs.ism_results_path_col]
         if mode_i == mode_tri:

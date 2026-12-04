@@ -536,7 +536,8 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
 12. `encode-composite` (`pipeline_encode_composite.py`): classifies the
     composites by cooperativity (hard, soft, no synergy; a tri run hard or no
     synergy; a tri-composite without a hard tri run is the di-composite of its
-    core and flank, classed by its sweep: `ism_mode`), merges the duplicate
+    core and flank, classed by its sweep: `ism_mode` 2; with a hard tri run,
+    3: the number of subunits), merges the duplicate
     ones and the soft and no-synergy ones of the same reference clusters,
     removes the no-synergy ones, and combines the rest with the singles: the
     encodecluster level (C6), written like an allmodelcluster level to
@@ -558,6 +559,8 @@ level's as `--composite-dir` (default: `encode/`, next to `--output-dir`):
     they are named as `encode-combine` names its own (`{prename}_{counter}`).
     As at the other levels, a column about another level is named after it
     (`modelcluster_name`, `allmodelcluster_name`, `encodecluster_*`).
+    A C6 composite's `composite_type` is its final `ism_class` (none for a
+    single); the C6 HTML shows it and `composite` after `direct_type`.
     Its HTML reports (`encode/html/motifcompendium_encodecluster_composite_ism*.html`)
     are always written; the ISM evidence
     (`mc/motifcompendium_encodecluster_composite_ism_motifs{_init,}.mc`, its metadata

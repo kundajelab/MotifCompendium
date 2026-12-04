@@ -2495,7 +2495,13 @@ def export_encodecluster_level(args, cpaths, mc_encodecluster, membership, html_
 
     #### The encodecluster level --------------------------------------------------------------------
     logging.info(f"Encodecluster level: {len(mc_encodecluster)} encodeclusters -> {cpaths.composite_dir}")
-    html_columns_level = [col for col in VisualizeArgs.html_columns if col in (mc_encodecluster.columns() + mc_encodecluster.images())]
+    # The levels' HTML columns, with the composite type and flag after direct_type
+    html_columns_encodecluster = []
+    for col in VisualizeArgs.html_columns:
+        html_columns_encodecluster.append(col)
+        if col == DirectTypeArgs.direct_type_col:
+            html_columns_encodecluster += [CompositeArgs.composite_type_col, MetadataCols.composite_col]
+    html_columns_level = [col for col in html_columns_encodecluster if col in (mc_encodecluster.columns() + mc_encodecluster.images())]
     html_column_desc_dict_level = {col: html_column_desc_dict.get(col, col) for col in html_columns_level}
     for path in (cpaths.mc_encodecluster_filtered_path, cpaths.html_encodecluster_filtered_path,
                  cpaths.metadata_encodecluster_filtered_path, cpaths.meme_encodecluster_filtered_path):
