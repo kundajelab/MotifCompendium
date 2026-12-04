@@ -762,21 +762,21 @@ def composite_paths(composite_dir):
         composite_dir=composite_dir,
         ism_dir=os.path.join(composite_dir, "ism"),
         # Composites (pipeline_encode.py); the per-motif and per-model tables are the ISM stage's inputs
-        mc_composite_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_composite.mc"),
-        metadata_composite_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_metadata.tsv"),
-        metadata_composite_model_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_metadata_model.tsv"),
+        mc_composite_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_composite.mc"),
+        metadata_composite_path=os.path.join(composite_dir, "export", "motifcompendium_encodecluster_composite_metadata.tsv"),
+        metadata_composite_model_path=os.path.join(composite_dir, "export", "motifcompendium_encodecluster_composite_metadata_model.tsv"),
         html_mbf_path=os.path.join(composite_dir, "html", "motifcompendium_allmodelcluster_mbf.html"),
-        html_composite_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite.html"),
+        html_composite_path=os.path.join(composite_dir, "html", "motifcompendium_encodecluster_composite.html"),
         # ISM cooperativity (the ISM evidence and the classified composites: --save-all) and the merged composites
         # (pipeline_encode_composite.py)
-        mc_composite_ism_motifs_init_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_composite_ism_motifs_init.mc"),
-        mc_composite_ism_motifs_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_composite_ism_motifs.mc"),
-        mc_composite_ism_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_composite_ism.mc"),
-        mc_composite_ism_dedup_path=os.path.join(composite_dir, "mc", "motifcompendium_encode_composite_ism_deduplicated.mc"),
-        metadata_composite_ism_motifs_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_ism_motifs_metadata.tsv"),
-        metadata_composite_ism_motifs_agg_path=os.path.join(composite_dir, "export", "motifcompendium_encode_composite_ism_motifs_metadata_agg.tsv"),
-        html_composite_ism_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite_ism.html"),
-        html_composite_ism_dedup_path=os.path.join(composite_dir, "html", "motifcompendium_encode_composite_ism_deduplicated.html"),
+        mc_composite_ism_motifs_init_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_composite_ism_motifs_init.mc"),
+        mc_composite_ism_motifs_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_composite_ism_motifs.mc"),
+        mc_composite_ism_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_composite_ism.mc"),
+        mc_composite_ism_dedup_path=os.path.join(composite_dir, "mc", "motifcompendium_encodecluster_composite_ism_deduplicated.mc"),
+        metadata_composite_ism_motifs_path=os.path.join(composite_dir, "export", "motifcompendium_encodecluster_composite_ism_motifs_metadata.tsv"),
+        metadata_composite_ism_motifs_agg_path=os.path.join(composite_dir, "export", "motifcompendium_encodecluster_composite_ism_motifs_metadata_agg.tsv"),
+        html_composite_ism_path=os.path.join(composite_dir, "html", "motifcompendium_encodecluster_composite_ism.html"),
+        html_composite_ism_dedup_path=os.path.join(composite_dir, "html", "motifcompendium_encodecluster_composite_ism_deduplicated.html"),
         # The encodecluster level (C6; pipeline_encode_composite.py): the encodeclusters (motifcompendium_encodecluster_filtered,
         # as every level's _filtered), the removed ones (the allmodelclusters (C5) it leaves out: --save-all), the membership
         # of the allmodelclusters, the motif index, the hits annotation (pipeline_encode_hits.py)
