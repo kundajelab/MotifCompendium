@@ -5,9 +5,11 @@ import pandas as pd
 import igraph as ig
 import leidenalg as la
 import scipy.sparse
+import scipy.sparse.csgraph
 import sklearn.cluster
 
 import MotifCompendium.utils.config as utils_config
+import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 
 
@@ -32,6 +34,7 @@ _CLUSTERING_ALGORITHM_ALIASES = {
     "dcc": "dense_cc",
     "dense_cc": "dense_cc",
     "densely_connected_components": "dense_cc",
+    "greedy_clique": "dense_cc",
     "spectral": "spectral",
     "k_centroids": "k_centroids",
     "kmeans_centroids": "k_centroids",
@@ -122,7 +125,8 @@ def cluster(
                 and a configuration model as a null.
             - "cpm" or "cpm_leiden": Leiden clustering with the constant Potts model.
             - "cc": Connected-component clustering.
-            - "dense_cc": Densely connected-component clustering.
+            - "dense_cc" or "greedy_clique": Densely connected-component clustering (greedy clique
+                partitioning with density 1).
             - "spectral": Spectral clustering.
             - "k_centroids": K-means-style clustering, by taking the mean of the cluster ("centroid").
             - "k_medoids": K-means-style clustering, by taking the medoid of the cluster ("medoid").
@@ -186,8 +190,8 @@ def cluster(
         match alg.lower():
             # Leiden
             case "mod_leiden" | "leiden_mod" | "modularity_leiden" | "leiden_modularity" | "rb_leiden":
-                weighted_adjacency_matrix = similarity_matrix * (
-                    similarity_matrix >= step_similarity_threshold
+                weighted_adjacency_matrix = np.where(  # NaN similarities fall below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
                 )
                 # if utils_config.get_use_gpu():
                 #     return modularity_leiden_clustering_gpu(weighted_adjacency_matrix, **kwargs)
@@ -197,8 +201,8 @@ def cluster(
                     **step_kwargs
                 )
             case "cpm" | "cpm_leiden" | "leiden_cpm" |"constant_potts_leiden" | "leiden_constant_potts":
-                weighted_adjacency_matrix = similarity_matrix * (
-                    similarity_matrix >= step_similarity_threshold
+                weighted_adjacency_matrix = np.where(  # NaN similarities fall below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
                 )
                 membership = cpm_leiden_clustering(
                     weighted_adjacency_matrix=weighted_adjacency_matrix,
@@ -209,8 +213,8 @@ def cluster(
                 warnings.warn(
                     "Defaulting Leiden algorithm: Constant Potts model", UserWarning
                 )
-                weighted_adjacency_matrix = similarity_matrix * (
-                    similarity_matrix >= step_similarity_threshold
+                weighted_adjacency_matrix = np.where(  # NaN similarities fall below any threshold
+                    similarity_matrix >= step_similarity_threshold, similarity_matrix, 0
                 )
                 membership = cpm_leiden_clustering(
                     weighted_adjacency_matrix=weighted_adjacency_matrix, 
@@ -225,7 +229,7 @@ def cluster(
                 membership =  cc_clustering(
                     adjacency_matrix=binary_adjacency_matrix,
                 )
-            case "dcc" | "dense_cc" | "densely_connected_components":
+            case "dcc" | "dense_cc" | "densely_connected_components" | "greedy_clique":
                 binary_adjacency_matrix = similarity_matrix >= step_similarity_threshold
                 membership =  densely_cc_clustering(
                     adjacency_matrix=binary_adjacency_matrix,
@@ -321,17 +325,19 @@ def rb_leiden_clustering_cpu(
         init_membership.shape[0] == weighted_adjacency_matrix.shape[0]
     ):
         _, init_membership = np.unique(init_membership, return_inverse=True) # Remap to contiguous 0-based indices
-        seeds = [None]  # No random seed
+        seeds = seeds[:1]  # One run, still seeded for reproducibility
         init_membership = init_membership.tolist()  # Convert to list for leidenalg
     elif init_membership is not None:
         raise ValueError(f"init_membership must be a numpy array of integers of length equal to the number of vertices.")
 
     # Create igraph object
     # g = ig.Graph.Weighted_Adjacency(weighted_adjacency_matrix, mode="undirected")
+    # Each pair once (upper triangle), off-diagonal weights doubled: the same graph as one
+    #   edge per direction (i, j) and (j, i), which the resolution parameter is calibrated to.
     n_vertices = weighted_adjacency_matrix.shape[0]
-    rows, cols = np.nonzero(weighted_adjacency_matrix)
-    edges = list(zip(rows, cols))
-    weights = weighted_adjacency_matrix[rows, cols]
+    rows, cols = np.nonzero(np.triu(weighted_adjacency_matrix))
+    edges = np.column_stack([rows, cols])
+    weights = weighted_adjacency_matrix[rows, cols].astype(np.float64) * np.where(rows == cols, 1.0, 2.0)
 
     g = ig.Graph(n_vertices, edges=edges)
     g.es["weight"] = weights
@@ -392,16 +398,18 @@ def cpm_leiden_clustering(
         init_membership.shape[0] == weighted_adjacency_matrix.shape[0]
     ):
         _, init_membership = np.unique(init_membership, return_inverse=True) # Remap to contiguous 0-based indices
-        seeds = [None]  # No random seed
+        seeds = seeds[:1]  # One run, still seeded for reproducibility
         init_membership = init_membership.tolist()  # Convert to list for leidenalg
     elif init_membership is not None:
         raise ValueError(f"init_membership must be a numpy array of integers of length equal to the number of vertices.")
 
     # Create igraph object
+    # Each pair once (upper triangle), off-diagonal weights doubled: the same graph as one
+    #   edge per direction (i, j) and (j, i), which the resolution parameter is calibrated to.
     n_vertices = weighted_adjacency_matrix.shape[0]
-    rows, cols = np.nonzero(weighted_adjacency_matrix)
-    edges = list(zip(rows, cols))
-    weights = weighted_adjacency_matrix[rows, cols]
+    rows, cols = np.nonzero(np.triu(weighted_adjacency_matrix))
+    edges = np.column_stack([rows, cols])
+    weights = weighted_adjacency_matrix[rows, cols].astype(np.float64) * np.where(rows == cols, 1.0, 2.0)
 
     g = ig.Graph(n_vertices, edges=edges)
     g.es["weight"] = weights
@@ -513,30 +521,12 @@ def cc_clustering(
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
     """
-    N = adjacency_matrix.shape[0]
-    clustering = np.zeros((N,), dtype=int)
-    current_cluster = 1
-    # Iterate through all nodes
-    for current_node in range(N):
-        # If already clustered, continue
-        if clustering[current_node] != 0:
-            continue
-        # Otherwise, create new cluster
-        considering = np.zeros((N,))
-        considering[current_node] = 1
-        found_cc = False
-        # Keep expanding component until it no longer changes
-        while not found_cc:
-            new_considering = (adjacency_matrix @ considering) > 0
-            found_cc = (new_considering == considering).all()
-            considering = new_considering
-        # Assign cluster values
-        clustering += current_cluster * considering
-        # Move to next cluster
-        current_cluster += 1
-    # Return
-    assert (clustering > 0).all()
-    return (clustering - 1)
+    _, components = scipy.sparse.csgraph.connected_components(
+        scipy.sparse.csr_matrix(adjacency_matrix), directed=False
+    )
+    # Number components in order of their lowest-indexed node
+    _, first_idx, inverse = np.unique(components, return_index=True, return_inverse=True)
+    return np.argsort(np.argsort(first_idx))[inverse].astype(int)
 
 
 def densely_cc_clustering(
@@ -565,12 +555,14 @@ def densely_cc_clustering(
     #   If init_membership is provided, order based on membership. 
     #   If seed is 0, do not shuffle.
     N = adjacency_matrix.shape[0]
-    if (isinstance(init_membership, np.ndarray) 
-        and init_membership.ndim == 1 
-        and init_membership.shape[0] == N
-    ):
-        _, node_order = np.unique(init_membership, return_index=True)
-        node_order = np.argsort(node_order)  # Order nodes by first occurrence of their membership
+    if init_membership is not None:
+        init_membership = np.asarray(init_membership)
+        if init_membership.ndim != 1 or init_membership.shape[0] != N:
+            raise ValueError("init_membership must be a vector with one entry per node.")
+    if init_membership is not None:
+        _, first_idx, inverse = np.unique(init_membership, return_index=True, return_inverse=True)
+        cluster_rank = np.argsort(np.argsort(first_idx))  # Rank clusters by first occurrence
+        node_order = np.argsort(cluster_rank[inverse], kind="stable")  # Order nodes by first occurrence of their membership
     elif seed == 0:
         warnings.warn("Seed set as zero. Existing node order used without shuffling", UserWarning)
         node_order = np.arange(N)
@@ -579,20 +571,29 @@ def densely_cc_clustering(
     # Cluster
     clustering = np.zeros((N,), dtype=int)
     current_cluster = 1
+    count_dtype = np.result_type(adjacency_matrix.dtype, np.int64)
     for i, current_node in enumerate(node_order):
         # If already clustered, continue
         if clustering[current_node] != 0:
             continue
         # Otherwise, create new cluster
         clustering[current_node] = current_cluster
-        new_cluster_idxs = [current_node]
-        # Check all remaining nodes in a single pass for clustering
-        for consider_node in node_order[i + 1 :]:
-            num_edges = np.sum(adjacency_matrix[consider_node, new_cluster_idxs])
-            # If sufficient edge density, add to cluster
-            if num_edges / len(new_cluster_idxs) >= density:
-                clustering[consider_node] = current_cluster
-                new_cluster_idxs.append(consider_node)
+        cluster_size = 1
+        num_edges = adjacency_matrix[:, current_node].astype(count_dtype)  # Edges of each node into the cluster
+        # Check all remaining nodes in a single pass for clustering: edge counts only change
+        #   when a node joins, so jump straight to the next node with sufficient edge density
+        remaining = node_order[i + 1 :]
+        start = 0
+        while True:
+            sufficient = np.flatnonzero(num_edges[remaining[start:]] / cluster_size >= density)
+            if sufficient.size == 0:
+                break
+            consider_node = remaining[start + sufficient[0]]
+            # Sufficient edge density, add to cluster
+            clustering[consider_node] = current_cluster
+            num_edges += adjacency_matrix[:, consider_node]
+            cluster_size += 1
+            start += sufficient[0] + 1
         # Move to next cluster
         current_cluster += 1
     # Return
@@ -606,7 +607,8 @@ def densely_cc_clustering(
 def spectral_clustering_k(
     similarity_matrix: np.ndarray,
     k: int = 40,
-    cluster_qr: bool = False
+    cluster_qr: bool = False,
+    seed: int | None = 100,
 ) -> np.ndarray:
     """Spectral clustering on a similarity matrix for a fixed number of clusters.
     
@@ -614,6 +616,7 @@ def spectral_clustering_k(
         similarity_matrix: A square numpy array representing similarities between N points.
         k: The number of clusters to find.
         cluster_qr: Whether to use the QR method for cluster assignment.
+        seed: The random seed for the eigensolver and label assignment. None is unseeded.
 
     Returns:
         A numpy array of integers where each element represents the cluster that index
@@ -623,14 +626,14 @@ def spectral_clustering_k(
     if cluster_qr:
         clustering = (
             sklearn.cluster.SpectralClustering(
-                k, affinity="precomputed", assign_labels="cluster_qr"
+                k, affinity="precomputed", assign_labels="cluster_qr", random_state=seed
             )
             .fit(similarity_matrix)
             .labels_
         )
     else:
         clustering = (
-            sklearn.cluster.SpectralClustering(k, affinity="precomputed")
+            sklearn.cluster.SpectralClustering(k, affinity="precomputed", random_state=seed)
             .fit(similarity_matrix)
             .labels_
         )
@@ -676,8 +679,9 @@ def _initialize_anchors(
     # Pick at random, then use maximin or kmeans++ to pick subsequent anchors
     first = rng.integers(0, N)
     chosen = [first]
+    closest = similarity_matrix[:, first].copy()  # Similarity to the closest chosen anchor
     while len(chosen) < k:
-        dist = 1 - similarity_matrix[:, chosen].max(axis=1)
+        dist = 1 - closest
         dist = np.clip(dist, 0, None)
         dist[np.array(chosen)] = 0
         # If no remaining points: Pick random remaining point
@@ -689,8 +693,9 @@ def _initialize_anchors(
             chosen.append(int(np.argmax(dist)))
         # Kmeans++: Pick point with probability proportional to the square of distance to closest chosen anchor
         else:  # kmeans++
-            probs = dist / dist.sum()
+            probs = dist**2 / (dist**2).sum()
             chosen.append(int(rng.choice(np.arange(N), p=probs)))
+        np.maximum(closest, similarity_matrix[:, chosen[-1]], out=closest)
     
     # Return: k anchor points
     return np.array(chosen, dtype=int)  # (k,)
@@ -722,6 +727,8 @@ def _initialize_membership(
           representing the cluster that index corresponds to. All elements with the same
           value have been assigned to the same cluster.
         """
+    if k is None:
+        raise ValueError("k (the number of clusters) is required when no init_membership is given.")
     anchors = _initialize_anchors(
         similarity_matrix=similarity_matrix,
         method=method,
@@ -735,7 +742,7 @@ def _update_assignment_threshold(
     membership: np.ndarray,
     similarity_matrix_motif_cluster: np.ndarray,
     assignment_threshold: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """Assign points to clusters, if new assignment improvement in similarity is greater than the threshold."""
     membership_hyp = similarity_matrix_motif_cluster.argmax(axis=1)  # (N,)
     similarity_motif_cluster_hyp = similarity_matrix_motif_cluster.max(axis=1)  # (N,)
@@ -763,6 +770,101 @@ def _remap_membership(membership: np.ndarray) -> np.ndarray:
     return membership_remapped
 
 
+def _require_membership(membership: np.ndarray, algorithm: str) -> np.ndarray:
+    """Raise if no run recorded a membership, as happens when every objective is NaN."""
+    if len(membership) == 0:
+        raise ValueError(
+            f"{algorithm}: no iteration produced a finite objective (NaN similarities, "
+            "or a cluster whose weights sum to zero)."
+        )
+    return membership
+
+
+def _cluster_idxs(membership: np.ndarray) -> list[np.ndarray]:
+    """Group motif indices by cluster label, ordered by label.
+
+    Group j holds the members of label j, so that a stack of per-cluster representations
+      lines up column-for-column with the labels in membership. _remap_membership() must
+      have been applied first, so that labels are contiguous and 0-based.
+    """
+    order = np.argsort(membership, kind="stable")
+    boundaries = np.flatnonzero(np.diff(membership[order])) + 1
+    return np.split(order, boundaries)
+
+
+class _ConvergenceTracker:
+    """Tracks a clustering objective across iterations, to stop on a stall or a cycle.
+
+    Tracks membership convergence until one of the following occurs:
+      - Membership repeats 
+      - Objective stops improving
+      - Iteration cap is reached
+      Retains the best-scoring iteration so a stopped run still returns its best state.
+
+    Args:
+        n_iterations: The number of iterations to run. -1 iterates until convergence.
+        max_iterations: A hard cap on iterations, applied even when n_iterations is -1.
+        tol: The minimum objective improvement that counts as progress.
+        algorithm: The algorithm name, used in warning messages.
+    """
+
+    def __init__(
+        self, n_iterations: int, max_iterations: int, tol: float, algorithm: str
+    ) -> None:
+        if not (
+            isinstance(n_iterations, (int, np.integer))
+            and ((n_iterations == -1) or (n_iterations >= 1))
+        ):
+            raise ValueError(
+                "n_iterations must be -1 (iterate until convergence) or a positive integer."
+            )
+        if not (
+            isinstance(max_iterations, (int, np.integer)) and (max_iterations >= 1)
+        ):
+            raise ValueError("max_iterations must be a positive integer.")
+        self.cap = (
+            max_iterations if n_iterations == -1 else min(n_iterations, max_iterations)
+        )
+        self.tol = tol
+        self.algorithm = algorithm
+        self.best_score = -np.inf
+        self.best_membership = None
+        self._previous_score = -np.inf
+        self._seen = set()
+
+    def record(self, membership: np.ndarray, score: float) -> None:
+        """Retain membership if it is the best-scoring iteration seen so far."""
+        if score > self.best_score:
+            self.best_score = score
+            self.best_membership = membership
+
+    def should_stop(self, membership: np.ndarray, score: float) -> bool:
+        """Whether to stop because membership is cycling or the objective has stalled."""
+        key = membership.tobytes()
+        if key in self._seen:
+            warnings.warn(
+                f"{self.algorithm}: membership is cycling; "
+                "returning the best-scoring iteration."
+            )
+            return True
+        if score <= self._previous_score + self.tol:
+            warnings.warn(
+                f"{self.algorithm}: objective stopped improving; "
+                "returning the best-scoring iteration."
+            )
+            return True
+        self._seen.add(key)
+        self._previous_score = score
+        return False
+
+    def exhausted(self) -> None:
+        """Warn that the run hit its iteration cap without converging."""
+        warnings.warn(
+            f"{self.algorithm}: did not converge within {self.cap} iterations; "
+            "returning the best-scoring iteration."
+        )
+
+
 ## K-CENTROIDS CLUSTERING ##
 def k_centroids_clustering(
     motifs: np.ndarray,
@@ -773,8 +875,11 @@ def k_centroids_clustering(
     weights: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
+    max_iterations: int = 100,
+    tol: float = 1e-9,
+    reference: str = "medoid",
     seeds: list[int] = [100, 200],
 ) -> np.ndarray:
     """K-means clustering, by taking the mean of the cluster ("centroid") as the cluster representation, 
@@ -801,9 +906,19 @@ def k_centroids_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
-          If -1, run until convergence.
+          If -1, run until convergence, bounded by max_iterations.
+        max_iterations: A hard cap on the iterations run per seed, applied even when
+          n_iterations is -1. Averaging motifs is lossy, so the objective is not guaranteed
+          to improve monotonically and membership may cycle rather than reach a fixed
+          point; this cap guarantees termination.
+        tol: The minimum increase in the weighted objective that counts as progress. Once an
+          iteration fails to improve on the previous one by more than tol, the run stops and
+          the best-scoring iteration is returned.
+        reference: Which member of a cluster provides the alignment frame used to bootstrap
+          the first set of centroids, before any centroid exists to align against. See
+          select_alignments().
         seeds: Seeds with which to run clustering. Each seed will correspond to an
           independent run of clustering. The clustering from the run with the highest
           quality will be returned. The length of seeds is equal to the number of
@@ -813,9 +928,14 @@ def k_centroids_clustering(
         A numpy array of integers where each element represents the cluster that index
           corresponds to. All elements with the same value have been assigned to the
           same cluster.
+
+    Notes:
+        After the first iteration each motif is aligned to the centroid it is assigned to,
+          rather than to one of its fellow cluster members, so that a centroid depends only
+          on which motifs are in its cluster and not on their ordering, and so that the
+          averaging step optimizes the same objective the assignment step evaluates.
+        Clusters left empty are dropped, so a run may return fewer than k clusters.
     """
-    # Import libraries (avoid circular imports)
-    from MotifCompendium.MotifCompendium import MotifCompendium
     N = similarity_matrix.shape[0]
 
     # Initialization: Similarity, Motif, Membership
@@ -838,7 +958,7 @@ def k_centroids_clustering(
 
     # Run K-centroids clustering:
     global_membership = []
-    global_score = 0
+    global_score = -np.inf
     for seed in seeds:
         # Initialize
         if init_method is not None:
@@ -848,59 +968,75 @@ def k_centroids_clustering(
                 seed=seed,
                 method=init_method,
             )
-        # Build MotifCompendium object
-        mc = MotifCompendium(
-            motifs,
-            similarity_matrix,
-            alignment_rc_matrix,
-            alignment_h_matrix,
-            pd.DataFrame({
-                "membership": init_membership,
-                "weights": weights,
-            }),
-            pd.DataFrame(),
-            safe=False,
-        )
         # Run clustering
-        membership_old = init_membership
-        score_old = 0
-        iteration = 0
-        while iteration != n_iterations:
-            membership_old = _remap_membership(membership_old)
-            mc["membership"] = membership_old
+        membership = _remap_membership(init_membership)
+        tracker = _ConvergenceTracker(n_iterations, max_iterations, tol, "k_centroids")
+        # Alignment of every motif into the frame of the centroid it is assigned to. No
+        #   centroid exists yet on the first iteration, so that one is bootstrapped from a
+        #   member of each cluster instead.
+        alignment_rc, alignment_h = None, None
+        for _ in range(tracker.cap):
+            cluster_idxs = _cluster_idxs(membership)
+            if alignment_rc is None:
+                alignment_rc, alignment_h = utils_motif.select_alignments(
+                    alignment_rc_matrix,
+                    alignment_h_matrix,
+                    cluster_idxs,
+                    similarity_matrix=similarity_matrix,
+                    weights=weights,
+                    reference=reference,
+                )
             # Compute cluster representations: Centroids
-            mc_average = mc.cluster_averages(
-                clustering="membership",
-                weight_col="weights",
-                aggregations=[],
+            centroids = utils_motif.average_motifs(
+                motifs,
+                alignment_rc,
+                alignment_h,
+                weights=weights,
+                cluster_idxs=cluster_idxs,
             )
-            # Calculate distance matrix: Motif to clusters
-            similarity_matrix_motif_cluster, _, _ = utils_similarity.compute_similarities(
-                [mc.motifs, mc_average.motifs], [(0, 1)]
-            )[0]  # (N, k)
+            # Calculate distance matrices: Motif to centroid, and centroid to motif. Both
+            #   blocks come from a single computation, as each is the other transposed.
+            (
+                (similarity_matrix_motif_cluster, _, _),
+                (_, centroid_motif_rc, centroid_motif_h),
+            ) = utils_similarity.compute_similarities(
+                [motifs, centroids], [(0, 1), (1, 0)]
+            )  # (N, k) and (k, N)
             # Update membership, distance, and score, with threshold
             membership_new, similarity_motif_cluster = _update_assignment_threshold(
-                membership=membership_old,
+                membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            mc["membership"] = membership_new
-            score_new = similarity_motif_cluster.sum()
+            # Score the objective the assignment step just evaluated. Weighted, to match
+            #   the weighted averaging that produces the centroids.
+            score = float(np.sum(weights * similarity_motif_cluster))
+            tracker.record(membership_new, score)
             # Check for convergence: Across steps
-            if np.array_equal(membership_old, membership_new):
+            if np.array_equal(membership, membership_new):
                 break
-            # Update best score and membership
-            else:
-                membership_old = membership_new
-                score_old = score_new
-                iteration += 1
+            membership_next = _remap_membership(membership_new)
+            if tracker.should_stop(membership_next, score):
+                break
+            # Re-frame every motif against the centroid it has just been assigned to, so
+            #   the next averaging step optimizes the objective scored above. Indexed with
+            #   membership_new, whose labels still address the centroids computed above.
+            alignment_rc = centroid_motif_rc[membership_new, np.arange(N)]
+            alignment_h = centroid_motif_h[membership_new, np.arange(N)]
+            membership = membership_next
+        else:
+            tracker.exhausted()
         # Check for convergence: Across seeds
-        if score_new >= global_score:
-            global_membership = membership_new
-            global_score = score_new
-    # Remove temp columns
-    mc.delete_columns(["membership", "weights"])
-
+        if tracker.best_score > global_score:
+            global_membership = tracker.best_membership
+            global_score = tracker.best_score
+    global_membership = _remap_membership(_require_membership(global_membership, "k_centroids"))
+    n_clusters = len(np.unique(global_membership))
+    if (k is not None) and (n_clusters < k):
+        warnings.warn(
+            f"k_centroids: returning {n_clusters} clusters rather than the requested {k}, "
+            "as clusters left empty are dropped."
+        )
     return global_membership
 
 
@@ -928,8 +1064,10 @@ def k_medoids_clustering(
     init_membership: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
+    max_iterations: int = 100,
+    tol: float = 1e-9,
     seeds: list[int] = [100, 200],
 ) -> np.ndarray:
     """K-medoids clustering, by taking the motif with the closest similarity to all other motifs 
@@ -951,9 +1089,15 @@ def k_medoids_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
-          If -1, run until convergence.
+          If -1, run until convergence, bounded by max_iterations.
+        max_iterations: A hard cap on the iterations run per seed, applied even when
+          n_iterations is -1, which guarantees termination if the objective stops
+          improving or membership begins to cycle.
+        tol: The minimum increase in the objective that counts as progress. Once an
+          iteration fails to improve on the previous one by more than tol, the run
+          stops and the best-scoring iteration is returned.
         seeds: Seeds with which to run clustering. Each seed will correspond to an
           independent run of clustering. The clustering from the run with the highest
           quality will be returned. The length of seeds is equal to the number of
@@ -979,7 +1123,7 @@ def k_medoids_clustering(
 
     # Run K-medoids clustering:
     global_membership = []
-    global_score = 0
+    global_score = -np.inf
     for seed in seeds:
         # Initialize: 
         if init_method is not None:
@@ -991,39 +1135,39 @@ def k_medoids_clustering(
             )
 
         # Run clustering
-        membership_old = init_membership
-        score_old = 0
-        iteration = 0
-        while iteration != n_iterations:
-            membership_old = _remap_membership(membership_old)
+        membership = _remap_membership(init_membership)
+        tracker = _ConvergenceTracker(n_iterations, max_iterations, tol, "k_medoids")
+        for _ in range(tracker.cap):
             # Compute cluster representations: Medoids
             medoids = _find_k_medoids(
-                memberships=membership_old,
+                memberships=membership,
                 similarity_matrix=similarity_matrix,
             )
             # Calculate distance matrix: Motif to clusters
             similarity_matrix_motif_cluster = similarity_matrix[:, medoids]  # (N, k)
             # Update membership, distance, and score, with threshold
             membership_new, similarity_motif_cluster = _update_assignment_threshold(
-                membership=membership_old,
+                membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            score_new = similarity_motif_cluster.sum()
+            score = float(similarity_motif_cluster.sum())
+            tracker.record(membership_new, score)
             # Check for convergence: Across steps
-            if np.array_equal(membership_old, membership_new):
+            if np.array_equal(membership, membership_new):
                 break
-            # Update best score and membership
-            else:
-                membership_old = membership_new
-                score_old = score_new
-                iteration += 1
+            membership_next = _remap_membership(membership_new)
+            if tracker.should_stop(membership_next, score):
+                break
+            membership = membership_next
+        else:
+            tracker.exhausted()
         # Check for convergence: Across seeds
-        if score_new >= global_score:
-            global_membership = membership_new
-            global_score = score_new
+        if tracker.best_score > global_score:
+            global_membership = tracker.best_membership
+            global_score = tracker.best_score
 
-    return global_membership
+    return _remap_membership(_require_membership(global_membership, "k_medoids"))
 
 
 ## K-MEAN DISTANCE CLUSTERING ##
@@ -1052,8 +1196,10 @@ def k_mean_distance_clustering(
     weights: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
+    max_iterations: int = 100,
+    tol: float = 1e-9,
     seeds: list[int] = [100, 200],
 ) -> np.ndarray:
     """K-means clustering, by taking the mean distance across all motifs in the cluster as the 
@@ -1078,9 +1224,15 @@ def k_mean_distance_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
-          If -1, run until convergence.
+          If -1, run until convergence, bounded by max_iterations.
+        max_iterations: A hard cap on the iterations run per seed, applied even when
+          n_iterations is -1, which guarantees termination if the objective stops
+          improving or membership begins to cycle.
+        tol: The minimum increase in the objective that counts as progress. Once an
+          iteration fails to improve on the previous one by more than tol, the run
+          stops and the best-scoring iteration is returned.
         seeds: Seeds with which to run clustering. Each seed will correspond to an
           independent run of clustering. The clustering from the run with the highest
           quality will be returned. The length of seeds is equal to the number of
@@ -1112,7 +1264,7 @@ def k_mean_distance_clustering(
 
     # Run K-mean distance clustering:
     global_membership = []
-    global_score = 0
+    global_score = -np.inf
     for seed in seeds:
         # Initialize
         if init_method is not None:
@@ -1124,38 +1276,38 @@ def k_mean_distance_clustering(
             )
 
         # Run clustering
-        membership_old = init_membership
-        score_old = 0
-        iteration = 0
-        while iteration != n_iterations:
-            membership_old = _remap_membership(membership_old)
+        membership = _remap_membership(init_membership)
+        tracker = _ConvergenceTracker(n_iterations, max_iterations, tol, "k_mean_distance")
+        for _ in range(tracker.cap):
             # Calculate distance matrix: Motif to clusters
             similarity_matrix_motif_cluster = _calculate_k_mean_distance(
-                memberships=membership_old,
+                memberships=membership,
                 similarity_matrix=similarity_matrix,
                 weights=weights,
             )  # (N, k)
             # Update membership, distance, and score, with threshold
             membership_new, similarity_motif_cluster = _update_assignment_threshold(
-                membership=membership_old,
+                membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            score_new = similarity_motif_cluster.sum()
+            score = float(np.sum(weights * similarity_motif_cluster))
+            tracker.record(membership_new, score)
             # Check for convergence: Across steps
-            if np.array_equal(membership_old, membership_new):
+            if np.array_equal(membership, membership_new):
                 break
-            # Update best score and membership
-            else:
-                membership_old = membership_new
-                score_old = score_new
-                iteration += 1
+            membership_next = _remap_membership(membership_new)
+            if tracker.should_stop(membership_next, score):
+                break
+            membership = membership_next
+        else:
+            tracker.exhausted()
         # Check for convergence: Across seeds
-        if score_new >= global_score:
-            global_membership = membership_new
-            global_score = score_new
+        if tracker.best_score > global_score:
+            global_membership = tracker.best_membership
+            global_score = tracker.best_score
 
-    return global_membership
+    return _remap_membership(_require_membership(global_membership, "k_mean_distance"))
 
 
 ## K-MEDIAN DISTANCE CLUSTERING ##
@@ -1181,8 +1333,10 @@ def k_median_distance_clustering(
     init_membership: np.ndarray | None = None,
     k: int = None,
     init_method: str = "kmeans++",
-    assignment_threshold: float = 0.0,
+    assignment_threshold: float = 0.1,
     n_iterations: int = -1,
+    max_iterations: int = 100,
+    tol: float = 1e-9,
     seeds: list[int] = [100, 200],
 ) -> np.ndarray:
     """K-medoid clustering, by taking the median distance across all motifs in the cluster as the 
@@ -1204,9 +1358,15 @@ def k_median_distance_clustering(
             chosen centroid.
         assignment_threshold: The minimum increase in similarity required for a motif to switch to
           a new cluster. If the closest centroid is not at least this much more similar, 
-          then the motif will not switch clusters.
+          then the motif will not switch clusters. Default 0.1, as in the ENCODE pipeline.
         n_iterations: The max number of iterations to run k-means, per run/seed. 
-          If -1, run until convergence.
+          If -1, run until convergence, bounded by max_iterations.
+        max_iterations: A hard cap on the iterations run per seed, applied even when
+          n_iterations is -1, which guarantees termination if the objective stops
+          improving or membership begins to cycle.
+        tol: The minimum increase in the objective that counts as progress. Once an
+          iteration fails to improve on the previous one by more than tol, the run
+          stops and the best-scoring iteration is returned.
         seeds: Seeds with which to run clustering. Each seed will correspond to an
           independent run of clustering. The clustering from the run with the highest
           quality will be returned. The length of seeds is equal to the number of
@@ -1232,7 +1392,7 @@ def k_median_distance_clustering(
 
     # Run K-median distance clustering:
     global_membership = []
-    global_score = 0
+    global_score = -np.inf
     for seed in seeds:
         # Initialize
         if init_method is not None:
@@ -1244,34 +1404,34 @@ def k_median_distance_clustering(
             )
         
         # Run clustering
-        membership_old = init_membership
-        score_old = 0
-        iteration = 0
-        while iteration != n_iterations:
-            membership_old = _remap_membership(membership_old)
+        membership = _remap_membership(init_membership)
+        tracker = _ConvergenceTracker(n_iterations, max_iterations, tol, "k_median_distance")
+        for _ in range(tracker.cap):
             # Calculate distance matrix: Motif to clusters
             similarity_matrix_motif_cluster = _calculate_k_median_distance(
-                memberships=membership_old,
+                memberships=membership,
                 similarity_matrix=similarity_matrix,
             )  # (N, k)
             # Update membership, distance, and score, with threshold
             membership_new, similarity_motif_cluster = _update_assignment_threshold(
-                membership=membership_old,
+                membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            score_new = similarity_motif_cluster.sum()
+            score = float(similarity_motif_cluster.sum())
+            tracker.record(membership_new, score)
             # Check for convergence: Across steps
-            if np.array_equal(membership_old, membership_new):
+            if np.array_equal(membership, membership_new):
                 break
-            # Update best score and membership
-            else:
-                membership_old = membership_new
-                score_old = score_new
-                iteration += 1
+            membership_next = _remap_membership(membership_new)
+            if tracker.should_stop(membership_next, score):
+                break
+            membership = membership_next
+        else:
+            tracker.exhausted()
         # Check for convergence: Across seeds
-        if score_new >= global_score:
-            global_membership = membership_new
-            global_score = score_new
+        if tracker.best_score > global_score:
+            global_membership = tracker.best_membership
+            global_score = tracker.best_score
 
-    return global_membership
+    return _remap_membership(_require_membership(global_membership, "k_median_distance"))

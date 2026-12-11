@@ -168,7 +168,7 @@ def _compute_similarity_and_align_parallel(
             #     for c in calculations
             # ]
     else:
-        if utils_config.get_max_cpus() == 1 or len(calculations) == 1:
+        if utils_config.get_max_cpus() == 1 or len(to_do_calculations) == 1:
             # SINGLE CPU CALCULATIONS
             to_do_results = [
                 compute_similarity_and_align(
@@ -185,9 +185,9 @@ def _compute_similarity_and_align_parallel(
         else:
             # MULTI-CPU CALCULATIONS
             inputs = [
-                (motif_stack_list[c[0]], motif_stack_list[c[1]])
+                (motif_stack_list[c[0]], motif_stack_list[c[1]], utils_config.get_float32())
                 for c in to_do_calculations
-            ]
+            ]  # float32 passed explicitly, as a worker may not inherit this process' config
             num_processes = min(
                 utils_config.get_max_cpus(), multiprocessing.cpu_count()
             )  # don't use more CPUs than available

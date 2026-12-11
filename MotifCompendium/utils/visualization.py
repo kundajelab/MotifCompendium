@@ -47,8 +47,14 @@ def motif_collection_html(
     env = Environment(loader=FileSystemLoader(current_dir))
     # Load HTML template
     template = env.get_template("motif_collection_template.html")
-    # Render HTML with data
-    rendered_html = template.render(data=motif_groups, sorted=sorted)
+    # Render HTML with data (group names of mixed types, e.g. NaN and str, sort as str)
+    def _sorted(keys):
+        try:
+            return sorted(keys)
+        except TypeError:
+            return sorted(keys, key=str)
+
+    rendered_html = template.render(data=motif_groups, sorted=_sorted)
     # Write HTML to file
     with open(html_out, "w") as f:
         f.write(rendered_html)
@@ -75,11 +81,16 @@ def table_html(
             return {k: _sanitize(v) for k, v in val.items()}
         if isinstance(val, (list, tuple)):
             return [_sanitize(v) for v in val]
+        if isinstance(val, np.generic):
+            return _sanitize(val.item())
         return val
 
     image_column = list(image_column)
     table = table.copy()
-    table.insert(0, "index", table.index)
+    index_col = "index"
+    while index_col in table.columns:  # Don't collide with an existing "index" column
+        index_col = "_" + index_col
+    table.insert(0, index_col, table.index)
     image_column.insert(0, False)
     table = table.apply(
         lambda col: col.map(lambda x: x.tolist() if isinstance(x, np.ndarray) else x)

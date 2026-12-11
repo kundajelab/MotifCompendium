@@ -6,10 +6,13 @@ import logomaker
 import matplotlib
 import matplotlib.pyplot as plt
 import matplotlib.style as mplstyle
+from matplotlib.collections import PatchCollection
+from matplotlib.transforms import Bbox
 
 mplstyle.use("fast")
 import numpy as np
 import pandas as pd
+from PIL import Image
 import seaborn as sns
 
 import MotifCompendium.utils.config as utils_config
@@ -102,9 +105,9 @@ class LogoPlottingInput:
         self.trim = trim
         if trim is not False and length is not None:
             raise ValueError("Cannot specify both trim and length.")
-        if not (isinstance(length, int) or length is None):
+        if not (length is None or (isinstance(length, (int, np.integer)) and not isinstance(length, bool))):
             raise ValueError("length must be an int or None.")
-        self.length = length
+        self.length = None if length is None else int(length)  # e.g. np.int64 -> int
         self.name = name
         # Plot options
         self.bgcolor = bgcolor
@@ -151,8 +154,8 @@ class LogoPlottingInput:
             )
         else:
             motif_df = utils_motif.motif_to_df(motif_to_plot)
-        # If any trimming happening, don't reposition or reindex
-        if not ((isinstance(self.trim, bool) and not self.trim)):
+        # If any trimming or resizing happening, don't reposition or reindex
+        if not ((isinstance(self.trim, bool) and not self.trim)) or (self.length is not None):
             return motif_df
         # Then shift
         motif_df.index += self.pos
@@ -190,7 +193,7 @@ def plot_motif(
     """
     # Check inputs
     utils_motif.validate_motif_basic(motif)
-    if not len(motif.shape) == 2 and motif.shape[1] == 4:
+    if not (len(motif.shape) == 2 and motif.shape[1] == 4):
         raise TypeError("motif must be a 2D array with shape (L, 4).")
     # Plot
     fig, ax = plt.subplots(figsize=(6, 2))
@@ -198,7 +201,7 @@ def plot_motif(
         motif=motif,
         trim=trim,
         length=length,
-        encode=encode,
+        encode=False,
         ax=ax,
     )
     _plot_motif_logo(motif_logo)
@@ -208,7 +211,8 @@ def plot_motif(
     if show:
         plt.show()
     if encode:
-        return motif_logo.utf8_plot
+        return encode_figure_as_utf8(fig)  # Closes fig
+    plt.close(fig)
 
 
 def plot_motifs(
@@ -250,12 +254,19 @@ def plot_motifs(
             encode=encode,
         ) for m in motifs
     ]
-    # Plot
-    logo_plotting_inputs = plot_many_motif_logos(logo_plotting_inputs)
-    # Output
+    # Plot (saving needs each figure, so plot those serially on figures kept here)
     if save_locs is not None:
         for motif_logo, save_loc in zip(logo_plotting_inputs, save_locs):
-            motif_logo.ax.figure.savefig(save_loc, bbox_inches="tight")
+            fig, motif_logo.ax = plt.subplots(figsize=(6, 2))
+            motif_logo.encode = False
+            _plot_motif_logo(motif_logo)
+            fig.savefig(save_loc, bbox_inches="tight")
+            if encode:
+                motif_logo.utf8_plot = encode_figure_as_utf8(fig)  # Closes fig
+            plt.close(fig)
+    else:
+        logo_plotting_inputs = plot_many_motif_logos(logo_plotting_inputs)
+    # Output
     if encode:
         return [motif_logo.utf8_plot for motif_logo in logo_plotting_inputs]
 
@@ -351,35 +362,42 @@ def plot_motif_stack(
             )
         )
     x_min = int(np.min(alignment_h))
-    x_max = int(np.max(alignment_h)) + motif_stack.shape[1]
+    x_max = int(np.max(alignment_h)) + motif_stack.shape[1] - 1  # Inclusive bound
     for motif_info in motif_info_list:
         motif_info.set_bounds(x_min, x_max)
     # Adjust trim: Per stack
     if (trim_stack is not False or length_stack is not None):
         motifs_dfs = [motif_info.get_motif_df() for motif_info in motif_info_list]
         motifs_concat_df = pd.concat(motifs_dfs)
-        motif_sum_abs_df = motifs_concat_df.groupby(motifs_concat_df.index).sum().abs()
-        # Trim:
+        motif_sum_abs_df = motifs_concat_df.abs().groupby(motifs_concat_df.index).sum()
+        # Trim: as trim_motif(), per position importance vs. total importance
         if trim_stack is not False:
             if trim_stack is True:
                 trim_stack = 1 / L  # Trim: True
             elif isinstance(trim_stack, (int, float)):
                 pass  # Trim: Float/Int
-            nonzero_mask = (motif_sum_abs_df > (trim_stack * motif_sum_abs_df.sum()) ).any(axis=1)
+            position_totals = motif_sum_abs_df.sum(axis=1)
+            nonzero_mask = position_totals > (trim_stack * position_totals.sum())
             nonzero_idx = motif_sum_abs_df.index[nonzero_mask]
-            x_min = nonzero_idx.min()
-            x_max = nonzero_idx.max()
+            if len(nonzero_idx) > 0:  # If everything is trimmed, keep the full bounds
+                x_min = nonzero_idx.min()
+                x_max = nonzero_idx.max()
         # Length:
         elif length_stack is not None:
-            if length_stack > L:
-                x_min -= round((length_stack - L) / 2)
-                x_max += (length_stack - L) // 2
-            elif length_stack < L:
-                per_position_sums = motif_sum_abs_df.sum(axis=-1).to_numpy()
-                window_totals = np.convolve(per_position_sums, np.ones(length_stack, dtype=int), 'valid')
-                top_i = int(np.argmax(window_totals))
-                x_min = top_i
-                x_max = top_i + length_stack - 1
+            # Exactly length_stack positions of the aligned stack (x_min..x_max), not of one motif
+            width = x_max - x_min + 1
+            if length_stack > width:  # Pad both flanks (the extra one on the left)
+                x_min -= (length_stack - width + 1) // 2
+                x_max = x_min + length_stack - 1
+            elif length_stack < width:  # The window with the most importance
+                per_position_sums = (
+                    motif_sum_abs_df.sum(axis=1)
+                    .reindex(range(x_min, x_max + 1), fill_value=0)
+                    .to_numpy()
+                )
+                window_totals = np.convolve(per_position_sums, np.ones(length_stack), 'valid')
+                x_min += int(np.argmax(window_totals))  # Position -> x-axis label
+                x_max = x_min + length_stack - 1
         for motif_info in motif_info_list:
             motif_info.set_bounds(x_min, x_max)
     # Plot
@@ -412,7 +430,8 @@ def plot_motif_stack(
     if show:
         plt.show()
     if encode:
-        return encode_figure_as_utf8(fig)
+        return encode_figure_as_utf8(fig)  # Closes fig
+    plt.close(fig)
 
 
 def plot_motif_stacks(
@@ -529,7 +548,9 @@ def plot_many_motif_logos(
 def encode_figure_as_utf8(fig: matplotlib.figure.Figure) -> str:
     """Encodes a figure as a UTF-8 string.
 
-    Encodes a figure as a UTF-8 string and returns the string.
+    Encodes a figure as a UTF-8 string and returns the string. The figure is saved as
+      with bbox_inches="tight" (see _logo_bbox_inches()), as a palette PNG when that
+      changes no pixel by more than _MAX_PALETTE_ERROR (see _palette_png()).
 
     Args:
         fig: A matplotlib.figure.Figure object.
@@ -538,10 +559,70 @@ def encode_figure_as_utf8(fig: matplotlib.figure.Figure) -> str:
         A UTF-8 encoded string of the figure.
     """
     buf = io.BytesIO()
-    fig.savefig(buf, bbox_inches="tight", format="png")
+    fig.savefig(
+        buf,
+        bbox_inches=_logo_bbox_inches(fig),
+        format="png",
+        pil_kwargs={"compress_level": 0},  # Re-encoded by _palette_png()
+    )
     plt.close(fig)
-    buf.seek(0)
-    return base64.b64encode(buf.read()).decode("utf-8")
+    return base64.b64encode(_palette_png(buf.getvalue())).decode("utf-8")
+
+
+def _logo_bbox_inches(fig: matplotlib.figure.Figure) -> Bbox | str:
+    """The area bbox_inches="tight" saves for a logo figure, without its extra draw.
+
+    Logos are axis-off axes whose artists are clipped to them, so the tight bbox is the
+      union of the axes, padded by savefig.pad_inches. Any other figure gets "tight".
+    """
+    axes = [ax for ax in fig.axes if ax.get_visible()]
+    if (not axes) or fig.texts or fig.legends or any(
+        ax.axison
+        or ax.texts
+        or ax.get_legend() is not None
+        or any(ax.get_title(loc) for loc in ("left", "center", "right"))
+        for ax in axes
+    ):
+        return "tight"
+    bbox = Bbox.union([ax.get_position().transformed(fig.transFigure) for ax in axes])
+    return bbox.transformed(fig.dpi_scale_trans.inverted()).padded(
+        matplotlib.rcParams["savefig.pad_inches"]
+    )
+
+
+_MAX_PALETTE_ERROR = 8  # Max change of any pixel channel (of 255) allowed by _palette_png()
+
+
+def _palette_png(png: bytes) -> bytes:
+    """Re-encodes an opaque PNG with a 256 color palette, to shrink embedded logos.
+
+    Exact when the image has at most 256 colors (fast plotting). Otherwise (antialiased
+      logomaker letters) the image is quantized, and kept as an RGB PNG if that would
+      change any pixel channel by more than _MAX_PALETTE_ERROR. PNGs with transparency
+      are only recompressed.
+    """
+    image = Image.open(io.BytesIO(png)).convert("RGBA")
+    rgba = np.asarray(image)
+    out = io.BytesIO()
+    if not (rgba[..., 3] == 255).all():
+        image.save(out, format="png")
+        return out.getvalue()
+    rgb = np.ascontiguousarray(rgba[..., :3])
+    packed = (rgb[..., 0].astype(np.uint32) << 16) | (rgb[..., 1].astype(np.uint32) << 8) | rgb[..., 2]
+    colors, index = np.unique(packed, return_inverse=True)
+    if len(colors) <= 256:  # Exact palette
+        palette_image = Image.fromarray(index.reshape(packed.shape).astype(np.uint8))
+        palette = np.stack([colors >> 16, (colors >> 8) & 255, colors & 255], axis=-1)
+        palette_image.putpalette(palette.astype(np.uint8).ravel().tolist())  # L -> P
+    else:
+        palette_image = Image.fromarray(rgb).quantize(
+            256, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE
+        )
+        error = np.abs(np.asarray(palette_image.convert("RGB"), dtype=int) - rgb).max()
+        if error > _MAX_PALETTE_ERROR:
+            palette_image = Image.fromarray(rgb)
+    palette_image.save(out, format="png")
+    return out.getvalue()
 
 
 ############################
@@ -619,6 +700,8 @@ def _plot_motif_logo(motif_info: LogoPlottingInput) -> LogoPlottingInput:
     # Encode image in UTF-8
     if motif_info.encode:
         motif_info.utf8_plot = encode_figure_as_utf8(fig)
+    elif motif_info.ax is None:
+        plt.close(fig)  # Figure was created here and is not returned
     # Return updated LogoPlottingInput
     return motif_info
 
@@ -634,6 +717,7 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
         ax: A matplotlib.axes.Axes object to plot the motif on.
     """
     cols = motif_df.columns
+    patches = []  # Drawn as one collection: adding ~600 patches one by one is slow
     max_y = 0
     min_y = 0
     for index, row in motif_df.iterrows():
@@ -654,13 +738,13 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
         for n_height, n in pos_nucleotides:
             match (n):
                 case "A":
-                    _plot_a(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_a(x + 0.05, y, 0.9, n_height, patches)
                 case "T":
-                    _plot_t(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_t(x + 0.05, y, 0.9, n_height, patches)
                 case "C":
-                    _plot_c(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_c(x + 0.05, y, 0.9, n_height, patches)
                 case "G":
-                    _plot_g(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_g(x + 0.05, y, 0.9, n_height, patches)
                 case _:
                     raise KeyError("Illegal nucleotide")
             y += n_height
@@ -670,43 +754,46 @@ def _plot_logo_on_axis_fast(motif_df: pd.DataFrame, ax: matplotlib.axes.Axes) ->
         for n_height, n in neg_nucleotides:
             match (n):
                 case "A":
-                    _plot_a(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_a(x + 0.05, y, 0.9, n_height, patches)
                 case "T":
-                    _plot_t(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_t(x + 0.05, y, 0.9, n_height, patches)
                 case "C":
-                    _plot_c(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_c(x + 0.05, y, 0.9, n_height, patches)
                 case "G":
-                    _plot_g(x + 0.05, y, 0.9, n_height, ax)
+                    _plot_g(x + 0.05, y, 0.9, n_height, patches)
                 case _:
                     raise KeyError("Illegal nucleotide")
             y += n_height
         min_y = min(min_y, y)
+    collection = PatchCollection(patches, match_original=True)
+    collection.set_linewidth(0)  # As the edgeless patches draw: pixel snapping depends on it
+    ax.add_collection(collection, autolim=False)
     # Set xlim, ylim
     ax.set_xlim([min(motif_df.index) - 0.5, max(motif_df.index) + 0.5])
     ax.set_ylim([1.1 * min_y, 1.1 * max_y])
 
 
-def _plot_a(x, y, width, height, ax) -> None:
+def _plot_a(x, y, width, height, patches) -> None:
     """Plots adenine."""
     dx = width / 4
     dy = height / 6
     # left
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle((x, y), dx, 5 * dy, facecolor="green", aa=False)
     )
     # right
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y), dx, 5 * dy, facecolor="green", aa=False
         )
     )
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + dx, y + 5 * dy), 2 * dx, dy, facecolor="green", aa=False
         )
     )
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [[x, y + 5 * dy], [x + dx, y + 5 * dy], [x + dx, y + 6 * dy]],
             closed=False,
@@ -714,7 +801,7 @@ def _plot_a(x, y, width, height, ax) -> None:
             aa=False,
         )
     )
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [
                 [x + 4 * dx, y + 5 * dy],
@@ -727,55 +814,55 @@ def _plot_a(x, y, width, height, ax) -> None:
         )
     )
     # middle
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + dx, y + 3 * dy), 2 * dx, dy, facecolor="green", aa=False
         )
     )
 
 
-def _plot_t(x, y, width, height, ax) -> None:
+def _plot_t(x, y, width, height, patches) -> None:
     """Plots thyamine."""
     dx = width / 8
     dy = height / 6
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x, y + 5 * dy), 8 * dx, dy, facecolor="red", aa=False
         )
     )
     # middle
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y), 2 * dx, 5 * dy, facecolor="red", aa=False
         )
     )
 
 
-def _plot_c(x, y, width, height, ax) -> None:
+def _plot_c(x, y, width, height, patches) -> None:
     """Plots cytosine."""
     dx = width / 4
     dy = height / 6
     # right bottom lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + dy), dx, dy, facecolor="mediumblue", aa=False
         )
     )
     # right top lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + 4 * dy), dx, dy, facecolor="mediumblue", aa=False
         )
     )
     # left
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x, y + dy), dx, 4 * dy, facecolor="mediumblue", aa=False
         )
     )
     # bottom
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [[x, y + dy], [x + 4 * dx, y + dy], [x + 3 * dx, y], [x + dx, y]],
             closed=False,
@@ -797,7 +884,7 @@ def _plot_c(x, y, width, height, ax) -> None:
     #     aa=False
     # ))
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [
                 [x, y + 5 * dy],
@@ -826,36 +913,36 @@ def _plot_c(x, y, width, height, ax) -> None:
     return
 
 
-def _plot_g(x, y, width, height, ax) -> None:
+def _plot_g(x, y, width, height, patches) -> None:
     """Plots guanine."""
     dx = width / 4
     dy = height / 6
     # right bottom lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + dy), dx, dy, facecolor="orange", aa=False
         )
     )
     # right top lip
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 3 * dx, y + 4 * dy), dx, dy, facecolor="orange", aa=False
         )
     )
     # left
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x, y + dy), dx, 4 * dy, facecolor="orange", aa=False
         )
     )
     # G line
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Rectangle(
             (x + 2 * dx, y + 2 * dy), 2 * dx, dy, facecolor="orange", aa=False
         )
     )
     # bottom
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [[x, y + dy], [x + 4 * dx, y + dy], [x + 3 * dx, y], [x + dx, y]],
             closed=False,
@@ -877,7 +964,7 @@ def _plot_g(x, y, width, height, ax) -> None:
     #     aa=False
     # ))
     # top
-    ax.add_patch(
+    patches.append(
         matplotlib.patches.Polygon(
             [
                 [x, y + 5 * dy],

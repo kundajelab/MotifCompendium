@@ -28,6 +28,11 @@ class MetadataCols:
     filter_flag_col: str = "flag_remove"
     motif_string_col: str = "motif_string"
     sort_cluster_col: str = "sort_cluster"
+    num_hits_col: str = "num_hits"
+    # Input paths, per model (from the CLI)
+    modisco_path_col: str = "modisco_path"
+    pfm_path_col: str = "pfm_path"
+    finemo_path_col: str = "finemo_path"
 
 @dataclass
 class OutputPaths:
@@ -148,7 +153,7 @@ class VisualizeArgs:
 
     # HTML table columns
     html_table_cols_base: List[str] = field(default_factory=lambda: ["name", "motif_string", "sort_cluster",
-        "posneg", "num_motifs", "num_seqlets", "avg_dist_from_summit", "avg_contrib", "motif_scale", "ic-scaled",
+        "posneg", "num_motifs", "num_seqlets", "num_hits", "avg_dist_from_summit", "avg_contrib", "motif_scale", "ic-scaled",
         "invitro_cluster", "assay", "target", "TF", "tissue", "organ", "system", "source", "motifs", "biosample",
         "model", "ID",
     ])
@@ -162,9 +167,16 @@ class VisualizeArgs:
             ]
         ])
     html_table_cols_quality: List[str] = field(default_factory=lambda: [
-        "best_match_similarity", "best_match_cluster",
-        "highest_external_similarity", "highest_external_similarity_motif", "highest_external_similarity_cluster",
-        "lowest_internal_similarity", "lowest_internal_similarity_motif1", "lowest_internal_similarity_motif2"
+        # cluster_averages(compute_quality_stats=True): metadata columns and logos (images)
+        "max_external_centroid-centroid_similarity_score",
+        "max_external_centroid-centroid_similarity_cluster",
+        "max_external_centroid-centroid_similarity_motif",
+        "max_external_motif-motif_similarity_score",
+        "max_external_motif-motif_similarity_motif2",
+        "max_external_motif-motif_similarity_motif2_cluster",
+        "min_internal_motif-motif_similarity_score",
+        "min_internal_motif-motif_similarity_motif1",
+        "min_internal_motif-motif_similarity_motif2",
     ])
 
     # HTML table columns per table (automatically filled in)
@@ -288,6 +300,15 @@ class MotifFilterArgs:
         _FilterArgs(
             name="7_minseqlets",
             metric="num_seqlets",
+            operation="<",
+            threshold=100,
+            override=False,
+            apply_motif=True,
+            apply_cluster=False,
+        ),
+        _FilterArgs(
+            name="7_minhits",
+            metric=MetadataCols.num_hits_col,
             operation="<",
             threshold=100,
             override=False,
@@ -422,6 +443,15 @@ class MotifFilterArgs:
         _FilterArgs(
             name="7_minseqlets",
             metric="num_seqlets",
+            operation="<",
+            threshold=20,
+            override=False,
+            apply_motif=True,
+            apply_cluster=False,
+        ),
+        _FilterArgs(
+            name="7_minhits",
+            metric=MetadataCols.num_hits_col,
             operation="<",
             threshold=20,
             override=False,
