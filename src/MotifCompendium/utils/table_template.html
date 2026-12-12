@@ -968,8 +968,10 @@ function escapeHtml(s){
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-/* Cell text is HTML source: decode its entities once (so "A &amp; B" shows "A & B") */
-function decodeEntities(s){
+/* Cell text is HTML source: decode its entities once (so "A &amp; B" shows "A & B"): with the page's
+   decodeEntities (every named entity) when there is a DOM, else (tests) this regex for the common ones */
+function decodeTextEntities(s){
+  if(typeof _entityDecoder!=='undefined') return decodeEntities(s);
   return s.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);/gi,(m,e)=>{
     const k=e.toLowerCase();
     if(k[0]==='#'){
@@ -980,11 +982,11 @@ function decodeEntities(s){
   });
 }
 /* Text outside and inside links: tags dropped (their text kept), entities decoded, escaped once */
-function cellText(s){ return escapeHtml(decodeEntities(s.replace(/<[^>]*>/g,''))); }
+function cellText(s){ return escapeHtml(decodeTextEntities(s.replace(/<[^>]*>/g,''))); }
 /* A link target: relative paths and http(s)/mailto URLs pass; any other scheme (javascript:, data:, ...),
    also spelled with entities or control characters, is dropped */
 function safeLinkHref(raw){
-  const href=decodeEntities(raw).trim();
+  const href=decodeTextEntities(raw).trim();
   const scheme=href.replace(/[\u0000-\u0020\u007f]/g,'').match(/^([a-z][a-z0-9+.\-]*):/i);
   return (!scheme||/^(?:https?|mailto)$/i.test(scheme[1]))?href:'';
 }

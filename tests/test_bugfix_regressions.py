@@ -748,6 +748,8 @@ def test_summary_table_link_sanitizer_keeps_relative_links_and_decodes_entities_
         os.path.join(REPO_ROOT, "src", "MotifCompendium", "utils", "table_template.html"),
         encoding="utf-8",
     ).read()
+    # the page's own decodeEntities (textarea: every named entity, for plain cells) must not be shadowed
+    assert template.count("function decodeEntities(") == 1
     start = template.index("function escapeHtml(")
     js = template[start : template.index("function setCellText(")]
     cases = {
