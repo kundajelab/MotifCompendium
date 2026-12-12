@@ -734,6 +734,33 @@ def test_pfm_file_mixed_length_reverse_strand_offsets(tmp_path):
             assert int(mc[f"{prefix}_alignment_h0"].iloc[i]) == start, (prefix, i)
 
 
+def test_annotate_from_compendium_empty_reference_subset():
+    """An empty reference (a subset that matched no names, as the TF pipeline's per-cluster reference constituents can
+    be) gives no-match columns, as before the per-reference RC offsets, not an IndexError on the empty offsets."""
+    targets = np.stack([_one_hot_motif("ACGTCCGA", 12, 2), _one_hot_motif("GATTACA", 12, 3)])
+    mc = MotifCompendium.build(targets, pd.DataFrame({"name": ["t0", "t1"]}), safe=False)
+    mc_ref = MotifCompendium.build(
+        np.stack([_one_hot_motif("TTGACGGC", 10)]), pd.DataFrame({"name": ["R0"]}), safe=False
+    )
+    mc_ref_empty = mc_ref[mc_ref["name"].isin(["NOT_A_REFERENCE"])]
+    assert len(mc_ref_empty) == 0
+    for save_images in (False, True):
+        annotation.annotate_from_compendium(
+            mc=mc,
+            reference_mc=mc_ref_empty,
+            save_col_prefix="ann",
+            min_match_similarity=0,
+            max_composite_size=2,
+            label_unsigned=True,
+            save_images=save_images,
+            keep_other_rounds=True,
+        )
+        assert (mc["ann_score0"].to_numpy(float) == 0).all()
+        assert list(mc["ann_name0"]) == ["", ""]
+        assert (mc["ann_alignment_h0"].to_numpy(int) == 0).all()
+        assert not mc["ann_alignment_rc0"].astype(bool).any()
+
+
 def test_summary_table_link_sanitizer_keeps_relative_links_and_decodes_entities_once():
     """Link cells: relative links and http(s)/mailto pass, entities are decoded once (no &amp;amp;), other tags
     keep only their text, and javascript:/data: hrefs are dropped however they are spelled (needs node)."""
