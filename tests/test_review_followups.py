@@ -42,3 +42,13 @@ def test_pfm_mixed_length_reverse_strand_offsets(tmp_path):
         assert str(mc["pfm_name0"].iloc[i]).endswith(name), i
         assert bool(mc["pfm_alignment_rc0"].iloc[i]) is rc, i
         assert int(mc["pfm_alignment_h0"].iloc[i]) == start, i
+
+
+def test_empty_reference_gives_no_match_columns():
+    """No reference motifs at all (e.g. a reference subset that matched no names) gives no-match columns, not an
+    IndexError from the per-reference RC offsets (as motifcompendium-v1 55c953c)."""
+    targets = np.stack([np.eye(4)[[0, 1, 2, 3, 0, 1]] * 1.0] * 2)
+    mc = MotifCompendium.build(targets, pd.DataFrame({"name": ["t0", "t1"]}), safe=False)
+    mc.assign_label_from_motifs(np.zeros((0, 6, 4)), [], min_score=0.5, save_col_prefix="empty", save_images=False)
+    assert [str(x) for x in mc["empty_name0"]] == ["", ""]
+    assert [int(x) for x in mc["empty_alignment_h0"]] == [0, 0]
