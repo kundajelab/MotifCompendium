@@ -352,7 +352,9 @@ def _discover_models(paths: Sequence[str]) -> list[str]:
                 if _is_combined(c):
                     found.extend(model_addresses(c))
         elif any(ch in p for ch in "*?["):
-            found.extend(sorted(_glob.glob(p)))
+            for m in sorted(_glob.glob(p)):
+                if os.path.isfile(m):
+                    found.extend(model_addresses(m) if _is_combined(m) else [m])
         elif os.path.isfile(p):
             found.extend(model_addresses(p) if _is_combined(p) else [p])
         else:
@@ -404,7 +406,7 @@ def cmd_dynseq(args: argparse.Namespace) -> int:
             with IndexedFasta(args.fasta) as fa:
                 rows = check_reference_offsets(data.X, fa, chrom, start, end)
             key = "ref_is_argmax_top"
-            best = max(rows, key=lambda r: r[key])
+            best = max(rows, key=lambda r: r[key]) if rows else None
             print(f"[{bundle.ccre_id}:{bundle.head}] {chrom}:{start}-{end}  "
                   f"(ref base is top-|SHAP| at the most-weighted 5% of positions; "
                   f"chance 0.25)")
@@ -495,7 +497,8 @@ def cmd_annotate(args: argparse.Namespace) -> int:
             {"ccre_id": b.ccre_id, "head": b.head, **r} for r in ann.table(b.weights)
         )
         if "::" in mpath:
-            combined.setdefault(mpath.split("::", 1)[0], {})[(b.ccre_id, b.head)] = (
+            cpath = os.path.realpath(mpath.split("::", 1)[0])
+            combined.setdefault(cpath, {})[(b.ccre_id, b.head)] = (
                 res["shown"], ann.table(b.weights))
         if not args.quiet:
             print(f"  {b.ccre_id:14s} {b.head:17s} {'; '.join(res['basis_names'])}",
@@ -507,12 +510,36 @@ def cmd_annotate(args: argparse.Namespace) -> int:
 
     for path, per in combined.items():
         d = os.path.dirname(os.path.abspath(path))
-        tag = os.path.basename(path)[len("results"):-len(".h5")]
+        base = os.path.basename(path)
+        stem = base[:-3] if base.endswith(".h5") else os.path.splitext(base)[0]
+        tag = stem[len("results"):] if stem.startswith("results") else f".{stem}"
         shown = {k: v[0] for k, v in per.items()}
         for kind in ("membership", "clusters"):
             add_annotated_column_combined(os.path.join(d, f"{kind}{tag}.csv"), shown)
-        write_csv(os.path.join(d, f"basis_annotation{tag}.csv"),
-                  [{"ccre_id": k[0], "head": k[1], **r} for k, v in per.items() for r in v[1]])
+        ann_csv = os.path.join(d, f"basis_annotation{tag}.csv")
+        new_rows = [
+            {"ccre_id": k[0], "head": k[1], **r}
+            for k, v in per.items()
+            for r in v[1]
+        ]
+        if os.path.isfile(ann_csv):
+            import csv
+
+            with open(ann_csv, newline="") as fh:
+                rd = csv.DictReader(fh)
+                existing_cols = list(rd.fieldnames or [])
+                kept = [
+                    r for r in rd if (r.get("ccre_id"), r.get("head")) not in per
+                ]
+            all_rows = kept + new_rows
+            cols = list(existing_cols)
+            for r in new_rows:
+                for c in r:
+                    if c not in cols:
+                        cols.append(c)
+            write_csv(ann_csv, all_rows, columns=cols or None)
+        else:
+            write_csv(ann_csv, new_rows)
     if args.out_csv:
         write_csv(args.out_csv, rows)
         if not args.quiet:

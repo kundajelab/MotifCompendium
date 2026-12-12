@@ -750,14 +750,19 @@ def _update_assignment_threshold(
         np.arange(similarity_matrix_motif_cluster.shape[0]), membership
     ]  # (N,)
     similarity_motif_cluster_diff = similarity_motif_cluster_hyp - similarity_motif_cluster_curr
-    # Update
+    # Update (strict > 0 at threshold 0 so exact zero-gain ties do not collapse clusters)
+    should_switch = (
+        similarity_motif_cluster_diff > 0
+        if assignment_threshold == 0
+        else similarity_motif_cluster_diff >= assignment_threshold
+    )
     membership_update = np.where(
-        similarity_motif_cluster_diff >= assignment_threshold,
+        should_switch,
         membership_hyp,
         membership,
     )  # (N,)
     similarity_motif_cluster_update = np.where(
-        similarity_motif_cluster_diff >= assignment_threshold,
+        should_switch,
         similarity_motif_cluster_hyp,
         similarity_motif_cluster_curr,
     )  # (N,)
@@ -975,6 +980,7 @@ def k_centroids_clustering(
         #   centroid exists yet on the first iteration, so that one is bootstrapped from a
         #   member of each cluster instead.
         alignment_rc, alignment_h = None, None
+        row_idxs = np.arange(N)
         for _ in range(tracker.cap):
             cluster_idxs = _cluster_idxs(membership)
             if alignment_rc is None:
@@ -1002,29 +1008,44 @@ def k_centroids_clustering(
             ) = utils_similarity.compute_similarities(
                 [motifs, centroids], [(0, 1), (1, 0)]
             )  # (N, k) and (k, N)
-            # Update membership, distance, and score, with threshold
-            membership_new, similarity_motif_cluster = _update_assignment_threshold(
+            # Score current membership against its own centroids (weighted to match averaging)
+            score = float(
+                np.sum(weights * similarity_matrix_motif_cluster[row_idxs, membership])
+            )
+            tracker.record(membership, score)
+            if tracker.should_stop(membership, score):
+                break
+            # Update membership with threshold
+            membership_new, _ = _update_assignment_threshold(
                 membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            # Score the objective the assignment step just evaluated. Weighted, to match
-            #   the weighted averaging that produces the centroids.
-            score = float(np.sum(weights * similarity_motif_cluster))
-            tracker.record(membership_new, score)
             # Check for convergence: Across steps
             if np.array_equal(membership, membership_new):
-                break
-            membership_next = _remap_membership(membership_new)
-            if tracker.should_stop(membership_next, score):
                 break
             # Re-frame every motif against the centroid it has just been assigned to, so
             #   the next averaging step optimizes the objective scored above. Indexed with
             #   membership_new, whose labels still address the centroids computed above.
-            alignment_rc = centroid_motif_rc[membership_new, np.arange(N)]
-            alignment_h = centroid_motif_h[membership_new, np.arange(N)]
-            membership = membership_next
+            alignment_rc = centroid_motif_rc[membership_new, row_idxs]
+            alignment_h = centroid_motif_h[membership_new, row_idxs]
+            membership = _remap_membership(membership_new)
         else:
+            cluster_idxs = _cluster_idxs(membership)
+            centroids = utils_motif.average_motifs(
+                motifs,
+                alignment_rc,
+                alignment_h,
+                weights=weights,
+                cluster_idxs=cluster_idxs,
+            )
+            similarity_matrix_motif_cluster, _, _ = (
+                utils_similarity.compute_similarities([motifs, centroids], [(0, 1)])[0]
+            )
+            final_score = float(
+                np.sum(weights * similarity_matrix_motif_cluster[row_idxs, membership])
+            )
+            tracker.record(membership, final_score)
             tracker.exhausted()
         # Check for convergence: Across seeds
         if tracker.best_score > global_score:
@@ -1278,6 +1299,7 @@ def k_mean_distance_clustering(
         # Run clustering
         membership = _remap_membership(init_membership)
         tracker = _ConvergenceTracker(n_iterations, max_iterations, tol, "k_mean_distance")
+        row_idxs = np.arange(N)
         for _ in range(tracker.cap):
             # Calculate distance matrix: Motif to clusters
             similarity_matrix_motif_cluster = _calculate_k_mean_distance(
@@ -1285,22 +1307,32 @@ def k_mean_distance_clustering(
                 similarity_matrix=similarity_matrix,
                 weights=weights,
             )  # (N, k)
-            # Update membership, distance, and score, with threshold
-            membership_new, similarity_motif_cluster = _update_assignment_threshold(
+            score = float(
+                np.sum(weights * similarity_matrix_motif_cluster[row_idxs, membership])
+            )
+            tracker.record(membership, score)
+            if tracker.should_stop(membership, score):
+                break
+            # Update membership with threshold
+            membership_new, _ = _update_assignment_threshold(
                 membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            score = float(np.sum(weights * similarity_motif_cluster))
-            tracker.record(membership_new, score)
             # Check for convergence: Across steps
             if np.array_equal(membership, membership_new):
                 break
-            membership_next = _remap_membership(membership_new)
-            if tracker.should_stop(membership_next, score):
-                break
-            membership = membership_next
+            membership = _remap_membership(membership_new)
         else:
+            similarity_matrix_motif_cluster = _calculate_k_mean_distance(
+                memberships=membership,
+                similarity_matrix=similarity_matrix,
+                weights=weights,
+            )
+            final_score = float(
+                np.sum(weights * similarity_matrix_motif_cluster[row_idxs, membership])
+            )
+            tracker.record(membership, final_score)
             tracker.exhausted()
         # Check for convergence: Across seeds
         if tracker.best_score > global_score:
@@ -1406,28 +1438,36 @@ def k_median_distance_clustering(
         # Run clustering
         membership = _remap_membership(init_membership)
         tracker = _ConvergenceTracker(n_iterations, max_iterations, tol, "k_median_distance")
+        row_idxs = np.arange(N)
         for _ in range(tracker.cap):
             # Calculate distance matrix: Motif to clusters
             similarity_matrix_motif_cluster = _calculate_k_median_distance(
                 memberships=membership,
                 similarity_matrix=similarity_matrix,
             )  # (N, k)
-            # Update membership, distance, and score, with threshold
-            membership_new, similarity_motif_cluster = _update_assignment_threshold(
+            score = float(similarity_matrix_motif_cluster[row_idxs, membership].sum())
+            tracker.record(membership, score)
+            if tracker.should_stop(membership, score):
+                break
+            # Update membership with threshold
+            membership_new, _ = _update_assignment_threshold(
                 membership=membership,
                 similarity_matrix_motif_cluster=similarity_matrix_motif_cluster,
                 assignment_threshold=assignment_threshold,
             )  # (N,) (N,)
-            score = float(similarity_motif_cluster.sum())
-            tracker.record(membership_new, score)
             # Check for convergence: Across steps
             if np.array_equal(membership, membership_new):
                 break
-            membership_next = _remap_membership(membership_new)
-            if tracker.should_stop(membership_next, score):
-                break
-            membership = membership_next
+            membership = _remap_membership(membership_new)
         else:
+            similarity_matrix_motif_cluster = _calculate_k_median_distance(
+                memberships=membership,
+                similarity_matrix=similarity_matrix,
+            )
+            final_score = float(
+                similarity_matrix_motif_cluster[row_idxs, membership].sum()
+            )
+            tracker.record(membership, final_score)
             tracker.exhausted()
         # Check for convergence: Across seeds
         if tracker.best_score > global_score:

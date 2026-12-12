@@ -53,7 +53,12 @@ void proj_step(const T* __restrict__ Y, const T* __restrict__ G, const T* __rest
     } else {
         for (int j = 0; j < M; ++j) z[j] = y[j];
     }
-    // exact Euclidean projection onto the simplex
+    // exact Euclidean projection onto the simplex (shift-invariant: subtract max first)
+    T vmax = z[0];
+    for (int j = 1; j < M; ++j) if (z[j] > vmax) vmax = z[j];
+    if (vmax > (T)2 || vmax < (T)-2) {
+        for (int j = 0; j < M; ++j) z[j] -= vmax;
+    }
     for (int j = 0; j < M; ++j) u[j] = z[j];
     for (int j = 1; j < M; ++j) {          // insertion sort, descending
         T v = u[j]; int k = j - 1;
@@ -170,6 +175,11 @@ __device__ double proj_row(const T* src, const T* g, const T* r, T st, int M,
     } else {
         for (int j = 0; j < M; ++j) z[j] = src[j];
     }
+    T vmax = z[0];
+    for (int j = 1; j < M; ++j) if (z[j] > vmax) vmax = z[j];
+    if (vmax > (T)2 || vmax < (T)-2) {
+        for (int j = 0; j < M; ++j) z[j] -= vmax;
+    }
     for (int j = 0; j < M; ++j) u[j] = z[j];
     for (int j = 1; j < M; ++j) {
         T v = u[j]; int k = j - 1;
@@ -276,12 +286,13 @@ void astep_loop(const T* __restrict__ Rm, const T* __restrict__ G,
         n_iter = it;
         if (rel >= 0.0 && rel < tol) { converged = true; active = false; }
     }
-    if (monotone && f_best <= f_cur) {
+    bool use_best = monotone && !(f_cur < f_best);
+    if (use_best) {
         for (int i = threadIdx.x; i < N; i += blockDim.x)
             for (int j = 0; j < M; ++j) a[(long long)i * M + j] = ab[(long long)i * M + j];
     }
     if (threadIdx.x == 0) {
-        f_out[e] = bad[e] ? fmax(f_cur, 0.0) : fmin(f_best, f_cur);
+        f_out[e] = bad[e] ? fmax(f_cur, 0.0) : (use_best ? f_best : f_cur);
         n_iter_out[e] = n_iter;
         conv_out[e] = (converged || bad[e]) ? 1 : 0;
     }
@@ -321,6 +332,7 @@ __device__ double nnls_col(const T* src, const T* g, const T* c, T hs, int M, in
 extern "C" __global__
 void nnls_loop(const T* __restrict__ G, const T* __restrict__ C,
                const double* __restrict__ half_step, const unsigned char* __restrict__ bad,
+               const double* __restrict__ scale_in,
                T* B, T* Y, T* Bn, const int M, const int D, const int max_iter,
                const double tol)
 {
@@ -337,7 +349,7 @@ void nnls_loop(const T* __restrict__ G, const T* __restrict__ C,
         for (int k = 0; k < M; ++k) y[(long long)k * D + j] = b[(long long)k * D + j];
     }
     double f_cur = block_sum(part, sh);
-    double t = 1.0, scale = fmax(fabs(f_cur), 1e-30);
+    double t = 1.0, scale = scale_in[e] > 0.0 ? scale_in[e] : fmax(fabs(f_cur), 1e-30);
     bool active = !bad[e];
     for (int it = 0; it < max_iter && active; ++it) {
         part = 0.0;
@@ -404,6 +416,8 @@ def astep_loop(A0, Rm, G, sq, step, bad, mask, S: int, *, max_iter: int, tol: fl
     f = cupy.empty(E, dtype=cupy.float64)
     n_iter = cupy.empty(E, dtype=cupy.int64)
     conv = cupy.empty(E, dtype=cupy.uint8)
+    if E == 0:
+        return A, f, n_iter, conv.astype(bool)
     has_mask = mask is not None
     m = cupy.ascontiguousarray(mask.astype(A.dtype)) if has_mask else cupy.empty((1,), A.dtype)
     k = _loop_kernel("astep_loop", _ctype(A.dtype))
@@ -418,7 +432,7 @@ def astep_loop(A0, Rm, G, sq, step, bad, mask, S: int, *, max_iter: int, tol: fl
     return A, f, n_iter, conv.astype(bool)
 
 
-def nnls_loop(B0, G, C, half_step, bad, *, max_iter: int, tol: float):
+def nnls_loop(B0, G, C, half_step, bad, *, scale=None, max_iter: int, tol: float):
     """The whole NNLS FISTA loop for ``E`` elements, one block each.
 
     ``B0`` ``(E, M, D)`` must already be clipped at zero.  Returns ``B``.
@@ -428,13 +442,20 @@ def nnls_loop(B0, G, C, half_step, bad, *, max_iter: int, tol: float):
 
     E, M, D = B0.shape
     B = cupy.ascontiguousarray(B0).copy()
+    if E == 0:
+        return B
     Y = cupy.empty_like(B)
     Bn = cupy.empty_like(B)
+    sc = (
+        cupy.zeros(E, dtype=cupy.float64)
+        if scale is None
+        else cupy.ascontiguousarray(scale, dtype=cupy.float64)
+    )
     k = _loop_kernel("nnls_loop", _ctype(B.dtype))
     k((E,), (_BLOCK,), (
         cupy.ascontiguousarray(G), cupy.ascontiguousarray(C),
         cupy.ascontiguousarray(half_step, dtype=cupy.float64),
-        cupy.ascontiguousarray(bad, dtype=cupy.uint8), B, Y, Bn,
+        cupy.ascontiguousarray(bad, dtype=cupy.uint8), sc, B, Y, Bn,
         np.int32(M), np.int32(D), np.int32(max_iter), np.float64(tol),
     ))
     return B

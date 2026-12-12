@@ -892,7 +892,14 @@ def run_encode_hits(args):
             "figures are skipped (the FiNeMo hits need their allmodelclusters: NARROWPEAKS_CUSTOM_COLS)."
         )
     else:
-        peak_type_counts_total = peak_type_counts_total.fillna(0).astype(int)
+        peak_type_counts_total = (
+            peak_type_counts_total.reindex(
+                columns=sorted(set(peak_type_counts_total.columns) | {"Distal", "Exonic", "Intronic", "Promoter"}),
+                fill_value=0,
+            )
+            .fillna(0)
+            .astype(int)
+        )
         peak_type_counts_total.columns = [f"n_hits_{c}" for c in peak_type_counts_total.columns]
         peak_type_counts_total["n_hits_total"] = peak_type_counts_total.sum(axis=1)
 
@@ -1077,7 +1084,12 @@ def run_encode_hits(args):
             mc_level_i.metadata.drop(columns=[HitsCols.distToTSS_values_col], inplace=True)
 
     # Create HTML
-    html_columns_level = [html_col for html_col in VisualizeArgs.html_columns if html_col in (mc_level_filtered.columns() + mc_level_filtered.images())] + [
+    base_html_columns = (
+        pipeline_encode.encodecluster_html_columns()
+        if args.level == "encodecluster"
+        else VisualizeArgs.html_columns
+    )
+    html_columns_level = [html_col for html_col in base_html_columns if html_col in (mc_level_filtered.columns() + mc_level_filtered.images())] + [
         html_col for html_col in [
             MetadataCols.posneg_col,
             HitsCols.hits_total_col,

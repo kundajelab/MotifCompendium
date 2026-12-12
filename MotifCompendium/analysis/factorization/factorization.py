@@ -247,6 +247,7 @@ def solve_basis_nonneg(
     A: np.ndarray,
     X: np.ndarray,
     B_init: np.ndarray | None = None,
+    ridge: float = 0.0,
     max_iter: int = 500,
     tol: float = 1e-11,
 ) -> np.ndarray:
@@ -270,7 +271,7 @@ def solve_basis_nonneg(
 
     B0 = None if B_init is None else np.asarray(B_init, dtype=np.float64)
     return b_step_nonneg(np.asarray(A, dtype=np.float64), np.asarray(X, dtype=np.float64),
-                         B0, max_iter=max_iter, tol=tol)
+                         B0, ridge=ridge, max_iter=max_iter, tol=tol)
 
 
 def _error_from_atx(sq_norm_X: float, B: np.ndarray, AtX: np.ndarray) -> float:

@@ -1422,11 +1422,8 @@ class MotifCompendium:
             num_clusters_so_far = 0
             # Cluster within each cluster_within cluster (sorted: set order varies between runs)
             c_groups = self.metadata.groupby(cluster_within, sort=False, observed=True).indices
-            for c in sorted(
-                set(self.metadata[cluster_within]), key=lambda x: (type(x).__name__, x)
-            ):
-                # (NaN equals nothing, so it selects no motifs)
-                c_idxs = c_groups[c].tolist() if c in c_groups else []
+            for c in sorted(c_groups, key=lambda x: (type(x).__name__, x)):
+                c_idxs = c_groups[c].tolist()
                 c_mc = self[c_idxs]
                 c_algorithm_kwargs = None
                 if per_algorithm_kwargs is not None:
@@ -1566,12 +1563,9 @@ class MotifCompendium:
             cluster_within, cluster_on = cluster_within_on
             # Cluster within each cluster_within cluster (sorted: set order varies between runs)
             c_groups = self.metadata.groupby(cluster_within, sort=False, observed=True).indices
-            for c in sorted(
-                set(self.metadata[cluster_within]), key=lambda x: (type(x).__name__, x)
-            ):
+            for c in sorted(c_groups, key=lambda x: (type(x).__name__, x)):
                 # Identify motifs corresponding to cluster_within
-                # (NaN equals nothing, so it selects no motifs)
-                c_idxs = c_groups[c].tolist() if c in c_groups else []
+                c_idxs = c_groups[c].tolist()
                 c_mc = self[c_idxs]
                 # Average for cluster_on
                 c_mc_average = c_mc.cluster_averages(
@@ -1674,13 +1668,17 @@ class MotifCompendium:
             raise ValueError(
                 "Only one of cluster_within, cluster_on, or cluster_within_on can be used at once."
             )
-        # Sort clusters by number of constituents
+        # Sort clusters by number of constituents (preserving -1 sentinel)
         if largest_clusters_first:
-            sorted_clusters = self.metadata[save_name].value_counts().index.tolist()
+            sorted_clusters = [
+                c for c in self.metadata[save_name].value_counts().index.tolist() if c != -1
+            ]
             cluster_map = {
                 old_cluster: new_cluster
                 for new_cluster, old_cluster in enumerate(sorted_clusters)
             }
+            if (self.metadata[save_name] == -1).any():
+                cluster_map[-1] = -1
             self.metadata[save_name] = self.metadata[save_name].map(cluster_map)
 
     def clustering_quality(
@@ -1760,6 +1758,8 @@ class MotifCompendium:
             If with_stats is True, it is assumed that "name" is a column in the
               MotifCompendium.
         """
+        if self.metadata[clustering].isna().any():
+            raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
         # Cache cluster --> idxs dictionary
         ci_idxs = defaultdict(list)
         for motif_idx, cluster in enumerate(self.metadata[clustering]):
@@ -2136,6 +2136,8 @@ class MotifCompendium:
             weights = self.metadata[weight_col].to_numpy()
         else:
             weights = None
+        if self.metadata[clustering].isna().any():
+            raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
         # Cache cluster --> idxs dictionary
         cluster_idxs = defaultdict(list)
         for i, c in enumerate(self.metadata[clustering]):
@@ -2396,7 +2398,9 @@ class MotifCompendium:
                 logo_trimming,
             )
         # Build table
-        columns = ["logo (fwd)", "logo (rev)"] + columns
+        columns = ["logo (fwd)", "logo (rev)"] + [
+            c for c in columns if c not in ("logo (fwd)", "logo (rev)")
+        ]
         table_columns = []
         image_column = []
         for c in columns:
@@ -2456,10 +2460,13 @@ class MotifCompendium:
         if not chunks:
             raise ValueError("No rc chunks found in HTML file.")
 
-        meta_match = re.search(r'const _META\s*=\s*(\{[\s\S]*?\});', html_content)
-        if not meta_match:
+        meta_marker = re.search(r"const _META\s*=\s*", html_content)
+        if not meta_marker:
             raise ValueError("Could not find _META in HTML file.")
-        meta = json.loads(meta_match.group(1))
+        try:
+            meta, _ = json.JSONDecoder().raw_decode(html_content, meta_marker.end())
+        except json.JSONDecodeError as e:
+            raise ValueError("Could not parse _META JSON in HTML file.") from e
 
         columns = meta['columns']
         image_column = meta['image_column']
@@ -2807,14 +2814,14 @@ class MotifCompendium:
                     match_score = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) scores
                     match_idx = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) indices
                     match_motif = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n, L, 4) motifs
-                    match_label = [None] * my_motifs.shape[0]  # list of length (N,) of lists of length (K_n,) of labels
+                    match_label = [[] for _ in range(my_motifs.shape[0])]  # list of length (N,) of lists of length (K_n,) of labels
                     match_alignment_h = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) alignments
                     match_alignment_rc = [np.array([]) for _ in range(my_motifs.shape[0])]  # list of length (N,) of arrays of shape (K_n,) alignments
                 else:
                     match_score = np.zeros((my_motifs.shape[0],), dtype=float)  # (N,)
                     match_idx = -np.ones((my_motifs.shape[0],), dtype=int)  # (N,)
                     match_motif = np.zeros((my_motifs.shape[0], max_length, my_motifs.shape[2]), dtype=float)  # (N, L, 4)
-                    match_label = [None] * my_motifs.shape[0]  # (N,)
+                    match_label = [""] * my_motifs.shape[0]  # (N,)
                     match_alignment_h = np.zeros((my_motifs.shape[0],), dtype=int)  # (N,)
                     match_alignment_rc = np.zeros((my_motifs.shape[0],), dtype=bool)  # (N,)
 
@@ -2857,6 +2864,8 @@ class MotifCompendium:
                     top_match_score = np.max(sim_threshold, axis=1)  # (N,)
                     top_match_motif = reference_motifs_raw[safe_idx]  # (N, L, 4)
                     top_match_motif[~has_match] = 0  # zero out placeholder lookups
+                    top_match_motif_scaled = reference_motifs[safe_idx]  # (N, L, 4)
+                    top_match_motif_scaled[~has_match] = 0
                     top_match_label = [labels[idx] if idx >= 0 else "" for idx in top_match_idx]  # (N,)
                     top_alignment_h = alignment_h[np.arange(alignment_h.shape[0]), safe_idx]   # (N,)
                     top_alignment_rc = alignment_rc[np.arange(alignment_rc.shape[0]), safe_idx]  # (N,)
@@ -2895,10 +2904,10 @@ class MotifCompendium:
                         match_alignment_h = top_alignment_h  # (N,)
                         match_alignment_rc = top_alignment_rc  # (N,)
 
-                    # Subtract best match component (always using single best match)
+                    # Subtract best match component in the same (IC-scaled, if enabled) space
                     my_motifs = utils_motif.remove_motif_component(
                         my_motifs,
-                        top_match_motif,
+                        top_match_motif_scaled,
                         top_alignment_rc,
                         top_alignment_h,
                     )
@@ -2965,8 +2974,14 @@ class MotifCompendium:
                             length=logo_length,
                         )
                     else:
+                        motifs_to_plot = match_motifs[i].copy()
+                        rc_mask = np.asarray(match_alignment_rcs[i], dtype=bool)
+                        if rc_mask.any():
+                            motifs_to_plot[rc_mask] = utils_motif.reverse_complement(
+                                motifs_to_plot[rc_mask]
+                            )
                         self.add_logos(
-                            motifs=match_motifs[i], 
+                            motifs=motifs_to_plot,
                             image_name=f"{save_col_prefix}_logo{i}", 
                             trim=logo_trimming,
                             length=logo_length,

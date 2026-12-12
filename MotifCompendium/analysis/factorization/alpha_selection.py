@@ -177,25 +177,31 @@ def bi_cross_validate_components(
     rows = []
     from .batched import fit_problems
 
+    min_rows_tr = min(
+        (N - len(rf) for rf in row_folds if len(rf) > 0), default=0
+    )
     for M in M_values:
         total = 0.0
         n_blocks = 0
         block_mse: list[float] = []
         block_entries = 0
         # every (row fold, position fold) training block for this M is an
-        # independent fit: do them all in one padded batch
+        # independent fit: do them all in one padded batch. Skip M as a whole
+        # unless every row fold leaves > M training rows, so cv_error always
+        # sums over 100% of X.
         blocks = []
-        for rf in row_folds:
-            rows_te = np.asarray(rf)
-            rows_tr = np.setdiff1d(all_rows, rows_te)
-            if rows_tr.size <= M or rows_te.size == 0:
-                continue
-            for cf in col_folds:
-                cols_te = np.asarray(cf)
-                cols_tr = np.setdiff1d(all_cols, cols_te)
-                if cols_tr.size == 0 or cols_te.size == 0:
+        if min_rows_tr > M:
+            for rf in row_folds:
+                rows_te = np.asarray(rf)
+                rows_tr = np.setdiff1d(all_rows, rows_te)
+                if rows_te.size == 0:
                     continue
-                blocks.append((rows_tr, rows_te, cols_tr, cols_te))
+                for cf in col_folds:
+                    cols_te = np.asarray(cf)
+                    cols_tr = np.setdiff1d(all_cols, cols_te)
+                    if cols_tr.size == 0 or cols_te.size == 0:
+                        continue
+                    blocks.append((rows_tr, rows_te, cols_tr, cols_te))
         fits = fit_problems(
             [X[np.ix_(r_tr, c_tr)] for r_tr, _, c_tr, _ in blocks], M,
             random_state=random_state, backend=backend, **fit_kwargs,
@@ -316,7 +322,14 @@ def recommend_alpha(
     M_values = sorted({int(m) for m in M_values})
     sq_norm_X = float(np.dot(X.ravel(), X.ravel()))
 
-    entries = sweep_components(X, M_values, verbose=verbose, backend=backend, **fit_kwargs)
+    entries = sweep_components(
+        X,
+        M_values,
+        random_state=random_state,
+        verbose=verbose,
+        backend=backend,
+        **fit_kwargs,
+    )
     cv_kwargs = dict(fit_kwargs)
     cv_kwargs.update(cv_fit_kwargs or {})
     cv_kwargs.pop("random_state", None)

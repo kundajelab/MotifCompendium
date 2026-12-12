@@ -1794,6 +1794,8 @@ def _unroll_motif(motif, M, xp):
 def compute_aligned_similarity(x, y):
     """Computes the cosine similarity of a (N, L, K) tensor with a (M, L, K) tensor, for any number of
     channels K (4, or 8 for signed motifs) (0 for an all-zero motif)."""
+    x = cp.asarray(x)
+    y = cp.asarray(y)
     N, L, K = x.shape
     M = y.shape[0]
     x_norms = cp.linalg.norm(x, axis=(1, 2), keepdims=True)
@@ -2196,8 +2198,29 @@ def _fill_modified_bellman_ford(space, match_scores, matchable, initial_state, a
     M = space.M
     parts = np.zeros((F + 1, num_cols) + space.shape + (1,))
     parts[..., 0] = -np.inf  # Unreachable
-    initial = (slice(None), slice(None), 0, 0, initial_state["F_total"] if space.shape[2] > 1 else 0)
-    parts[initial] = _initial_parts(space, initial_state)
+    init_val = _initial_parts(space, initial_state)[0]
+    n_init = initial_state["F_total"] if space.shape[2] > 1 else 0
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
+    if continuing:
+        d_cont = M if space.shape[0] > 1 else 0
+        parts[0, M - 1, d_cont, 0, n_init, 0] = init_val
+        if space.shape[0] == 1:
+            parts[0, M:num_cols, 0, 0, n_init, 0] = init_val
+        else:
+            if M < num_cols:
+                parts[0, M, M + 1, 0, n_init, 0] = init_val
+            if M + 1 < num_cols:
+                parts[0, M + 1, M + 2, 0, n_init, 0] = init_val
+            if M + 2 < num_cols:
+                t = np.arange(1, num_cols - (M + 1))
+                parts[0, M + 2:num_cols, M + 2, 0, n_init, 0] = init_val + t * space.skip_l2
+        f_skip_col = 1 if space.shape[1] > 1 else 0
+        parts[1:, M - 1, d_cont, f_skip_col, n_init, 0] = (
+            init_val + space.skip_f1 + np.arange(F) * space.skip_f2
+        )
+    else:
+        initial = (slice(None), slice(None), 0, 0, n_init)
+        parts[initial] = [init_val]
 
     # A row that cannot match, under a free finger skip, is the row above: its cells take the
     # cell above (down, first) or the cell to the left, which the row above already took
@@ -2294,7 +2317,7 @@ def _traceback_step(option, f, l, i, j, finger_length):
     return ("match", f, l, 0), i, j, True  # Start: The first match
 
 
-def _traceback(moves_at, i, j, row, finger_length, F, L_M_1):
+def _traceback(moves_at, i, j, row, finger_length, F, L_M_1, continuing=False):
     '''
     Moves of the best alignment ending at row (a state, or one alignment) of DP cell (i, j),
     back to the first cell of the matrix it leaves, or to its start. Either engine gives each
@@ -2306,6 +2329,7 @@ def _traceback(moves_at, i, j, row, finger_length, F, L_M_1):
     '''
     M = finger_length
     steps = []
+    started = False
     while 1 <= i <= F and M <= j < M + L_M_1:  # Visited cells: The rest hold the initial state
         move, source = moves_at(i, j)
         option = int(move[row])
@@ -2315,10 +2339,17 @@ def _traceback(moves_at, i, j, row, finger_length, F, L_M_1):
         steps.append(step)
         if started:
             break
+    if continuing and not started:
+        if i == 0 and j >= M:
+            for l in range(j - M, -1, -1):
+                steps.append(("L-skip", -1, l, 0))
+        elif j == M - 1 and i >= 1:
+            for f in range(i - 1, -1, -1):
+                steps.append(("F-skip", f, -1, 0))
     return steps[::-1]
 
 
-def _path_state(steps, space, match_scores, initial_state):
+def _path_state(steps, space, match_scores, initial_state, continuing=False):
     '''
     H_match, the three penalty sums and F_total of an alignment, and its score, from its moves:
     each move is charged as the DP charges it (see _cell_candidates()), in order, from
@@ -2332,7 +2363,7 @@ def _path_state(steps, space, match_scores, initial_state):
     M = space.M
     track_l = space.shape[0] > 1
     state = dict(initial_state)
-    d, f_skip = 0, 0  # L_skip index (0: no match yet), fingers skipped since the last match
+    d, f_skip = M if (track_l and continuing) else 0, 0  # L_skip index (0: no match yet; M: L_skip=M-1 when continuing), fingers skipped since the last match
     # The tables hold charges (minus the penalties): Penalty sums subtract them
     for action, f, l, k in steps:
         if action == "match":
@@ -2395,7 +2426,7 @@ def _state_matrices(space, parts, score):
     return H_final, state_final
 
 
-def _trace_all_states(space, parts, score, match_scores, matchable, allow_start, cell, return_matrices):
+def _trace_all_states(space, parts, score, match_scores, matchable, allow_start, cell, return_matrices, continuing=False):
     '''
     The best alignment ending at a (cell, state) of an exact fill.
 
@@ -2414,7 +2445,7 @@ def _trace_all_states(space, parts, score, match_scores, matchable, allow_start,
         return move.reshape(-1), source.reshape(-1)
 
     row = int(np.ravel_multi_index(cell[2:], space.shape))
-    steps = _traceback(moves_at, cell[0], cell[1], row, M, F, L_M_1)
+    steps = _traceback(moves_at, cell[0], cell[1], row, M, F, L_M_1, continuing=continuing)
     return steps, _state_matrices(space, parts, score) if return_matrices else None
 
 
@@ -2487,10 +2518,11 @@ def _align_all_states(finger_length, penalties, match_scores, matchable, initial
     parts = _fill_modified_bellman_ford(space, match_scores, matchable, initial_state, allow_start, num_cols)
     score = _state_value(parts)  # Score of the alignment ending at each cell and state
 
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
     if not profile:
         best_score, cell = _best_cell(score, allow_start, M, F, L_M_1)
         best_steps, best_matrices = _trace_all_states(
-            space, parts, score, match_scores, matchable, allow_start, cell, return_matrices)
+            space, parts, score, match_scores, matchable, allow_start, cell, return_matrices, continuing=continuing)
         return best_score, best_steps, best_matrices
 
     mbf_profile, best_cells = _best_by_count(score)
@@ -2617,14 +2649,51 @@ def _fill_one_state(space, match_scores, matchable, initial_state, allow_start, 
     num_rows = space.shape[2] if by_count else 1
     initial_row = initial_state["F_total"] if by_count else 0
     initial_parts = tuple(_initial_parts(space, initial_state))
-    initial_index = int(space.states[0, 0, initial_state["F_total"] if space.shape[2] > 1 else 0])
+    n_init = initial_state["F_total"] if space.shape[2] > 1 else 0
     initial_value = initial_parts[0]
-    empty_parts, empty_states, empty_values = [None] * num_rows, [0] * num_rows, [-math.inf] * num_rows
-    empty_parts[initial_row], empty_states[initial_row], empty_values[initial_row] = (
-        initial_parts, initial_index, initial_value)
-    parts = [[empty_parts] * num_cols for _ in range(F + 1)]
-    states = [[empty_states] * num_cols for _ in range(F + 1)]
-    score = [[empty_values] * num_cols for _ in range(F + 1)]
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
+    if continuing:
+        unreachable_parts = [None] * num_rows
+        unreachable_states = [0] * num_rows
+        unreachable_values = [-math.inf] * num_rows
+        parts = [[unreachable_parts] * num_cols for _ in range(F + 1)]
+        states = [[unreachable_states] * num_cols for _ in range(F + 1)]
+        score = [[unreachable_values] * num_cols for _ in range(F + 1)]
+
+        def _seed_cell(i_c, j_c, d_c, f_skip_c, val_c):
+            p_c = list(unreachable_parts)
+            s_c = list(unreachable_states)
+            v_c = list(unreachable_values)
+            p_c[initial_row] = (val_c,)
+            s_c[initial_row] = int(space.states[d_c, f_skip_c, n_init])
+            v_c[initial_row] = val_c
+            parts[i_c][j_c] = p_c
+            states[i_c][j_c] = s_c
+            score[i_c][j_c] = v_c
+
+        d_cont = M if space.shape[0] > 1 else 0
+        _seed_cell(0, M - 1, d_cont, 0, initial_value)
+        for j_c in range(M, num_cols):
+            if space.shape[0] == 1:
+                _seed_cell(0, j_c, 0, 0, initial_value)
+            elif j_c == M:
+                _seed_cell(0, j_c, M + 1, 0, initial_value)
+            elif j_c == M + 1:
+                _seed_cell(0, j_c, M + 2, 0, initial_value)
+            else:
+                _seed_cell(0, j_c, M + 2, 0, initial_value + (j_c - (M + 1)) * space.skip_l2)
+        f_skip_col = 1 if space.shape[1] > 1 else 0
+        for i_c in range(1, F + 1):
+            _seed_cell(i_c, M - 1, d_cont, f_skip_col,
+                       initial_value + space.skip_f1 + (i_c - 1) * space.skip_f2)
+    else:
+        initial_index = int(space.states[0, 0, n_init])
+        empty_parts, empty_states, empty_values = [None] * num_rows, [0] * num_rows, [-math.inf] * num_rows
+        empty_parts[initial_row], empty_states[initial_row], empty_values[initial_row] = (
+            initial_parts, initial_index, initial_value)
+        parts = [[empty_parts] * num_cols for _ in range(F + 1)]
+        states = [[empty_states] * num_cols for _ in range(F + 1)]
+        score = [[empty_values] * num_cols for _ in range(F + 1)]
 
     match_scores, matchable = match_scores.tolist(), matchable.tolist()
     for f in range(F):
@@ -2699,8 +2768,10 @@ def _align_one_state(finger_length, penalties, match_scores, matchable, initial_
                                           allow_start, profile, row[0])
         return [b[3] for b in best], [b[4] for b in best]
 
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
+
     def trace(i, j, row):
-        steps = _traceback(moves_at, i, j, row, M, F, L_M_1)
+        steps = _traceback(moves_at, i, j, row, M, F, L_M_1, continuing=continuing)
         return steps, _one_state_matrices(space, parts, states, score) if return_matrices else None
 
     if profile:
@@ -2744,7 +2815,9 @@ def calculate_modified_bellman_ford(
                 skip_penalty_l1 + (G - 1) * skip_penalty_l2
     A run of g fingers skipped between two matches costs skip_penalty_f1 + (g-1) * skip_penalty_f2.
     Every penalty is affine (a first unit, then each further one), given as a number >= 0, and
-    subtracted. Nothing before the first match or after the last one is charged.
+    subtracted. In local alignment, nothing before the first match or after the last one is charged;
+    when continuing an alignment globally (alignment_type="global" with initial_state["F_total"] > 0),
+    gaps and skipped fingers from the end of that alignment are charged.
 
     The score of an alignment is
         H = H_match - H_penalty_overlap_f - H_penalty_skip_f - H_penalty_skip_l,
@@ -2878,7 +2951,8 @@ def calculate_modified_bellman_ford(
 
     # The alignment's parts and score, from its moves (the DP keeps only what its choices need)
     rules = _state_space(M, *penalties, 1)
-    mbf_state, mbf_score = _path_state(best_steps, rules, best_scores, initial_state)
+    continuing = (not local) and (initial_state["F_total"] > 0)
+    mbf_state, mbf_score = _path_state(best_steps, rules, best_scores, initial_state, continuing=continuing)
     if profile:  # The number of matches was chosen: Its penalty is part of the score
         mbf_score -= match_count_penalty * n
     mbf_score = float(mbf_score) # Final score
