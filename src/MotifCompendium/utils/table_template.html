@@ -968,26 +968,44 @@ function escapeHtml(s){
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+/* Cell text is HTML source: decode its entities once (so "A &amp; B" shows "A & B") */
+function decodeEntities(s){
+  return s.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);/gi,(m,e)=>{
+    const k=e.toLowerCase();
+    if(k[0]==='#'){
+      const n=k[1]==='x'?parseInt(k.slice(2),16):parseInt(k.slice(1),10);
+      return (n>0&&n<=0x10FFFF)?String.fromCodePoint(n):m;
+    }
+    return {amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:'\u00a0'}[k];
+  });
+}
+/* Text outside and inside links: tags dropped (their text kept), entities decoded, escaped once */
+function cellText(s){ return escapeHtml(decodeEntities(s.replace(/<[^>]*>/g,''))); }
+/* A link target: relative paths and http(s)/mailto URLs pass; any other scheme (javascript:, data:, ...),
+   also spelled with entities or control characters, is dropped */
+function safeLinkHref(raw){
+  const href=decodeEntities(raw).trim();
+  const scheme=href.replace(/[\u0000-\u0020\u007f]/g,'').match(/^([a-z][a-z0-9+.\-]*):/i);
+  return (!scheme||/^(?:https?|mailto)$/i.test(scheme[1]))?href:'';
+}
 function sanitizeLinks(html){
   const re=/<a\s([^>]*)>([\s\S]*?)<\/a>/gi;
   let out='', last=0, m;
   while((m=re.exec(html))!==null){
-    out+=escapeHtml(html.slice(last,m.index));
+    out+=cellText(html.slice(last,m.index));
     const attrs=m[1], inner=m[2];
-    const rawHref=(attrs.match(/href\s*=\s*["']([^"']*)["']/i)||[])[1]||'';
-    const trimmed=rawHref.trim();
-    const safeHref=/^(?:https?:|mailto:|\/|#)/i.test(trimmed)?trimmed:'';
+    const href=safeLinkHref((attrs.match(/href\s*=\s*["']([^"']*)["']/i)||[])[1]||'');
     const rawTarget=(attrs.match(/target\s*=\s*["']([^"']*)["']/i)||[])[1]||'_blank';
     const safeTarget=/^_(?:blank|self|parent|top)$/i.test(rawTarget)?rawTarget:'_blank';
-    const safeInner=escapeHtml(inner);
-    if(safeHref){
-      out+=`<a href="${escapeHtml(safeHref)}" target="${safeTarget}" rel="noopener noreferrer">${safeInner}</a>`;
+    const label=cellText(inner);
+    if(href){
+      out+=`<a href="${escapeHtml(href)}" target="${safeTarget}" rel="noopener noreferrer">${label}</a>`;
     } else {
-      out+=safeInner;
+      out+=label;
     }
     last=re.lastIndex;
   }
-  out+=escapeHtml(html.slice(last));
+  out+=cellText(html.slice(last));
   return out;
 }
 

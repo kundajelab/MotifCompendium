@@ -306,10 +306,13 @@ def annotate_from_pfm_file(
     # Check arguments
     if not isinstance(mc, MotifCompendiumClass):
         raise ValueError("mc must be a MotifCompendium object")
-    # Extract reference motifs and reference labels (at their natural length so
-    # reverse-complement alignments are not shifted by target-length pre-padding)
+    # Extract reference motifs and reference labels, resized to the motifs' length (shorter ones
+    # right-padded, longer ones cut to their most informative window); _annotate_per_round saves
+    # reverse-complement alignments in each reference's own frame
     try:
-        reference_motifs, reference_metadata = utils_loader.load_pfm(pfm_file)
+        reference_motifs, reference_metadata = utils_loader.load_pfm(
+            pfm_file, motif_length=mc.motifs.shape[1]
+        )
     except Exception as e:
         raise ValueError(f"Error loading PFM file: {e}")
     reference_labels = reference_metadata["name"].tolist()
@@ -1528,12 +1531,8 @@ def _annotate_per_round(
     # Store as copies
     my_motifs = mc.motifs.copy()
     reference_motifs = reference_motifs.copy()
-    reference_length = reference_motifs.shape[1]
     # Length dimensions: Resize motifs to match length
     max_length = max(my_motifs.shape[1], reference_motifs.shape[1])
-    # Saved alignments are in the motif's frame: undo the shift that reverse complementing
-    # the right-padded reference adds (the padded-frame alignments are kept for plotting)
-    reference_offset = max_length - reference_length
     if my_motifs.shape[1] < max_length:
         my_pad = max_length - my_motifs.shape[1]
         my_motifs = np.pad(my_motifs, ((0, 0), (0, my_pad), (0, 0)))
@@ -1542,6 +1541,14 @@ def _annotate_per_round(
         reference_motifs = np.pad(
             reference_motifs, ((0, 0), (0, reference_pad), (0, 0))
         )
+    # Saved alignments are in each reference motif's own frame: reverse complementing a right-padded
+    # reference moves its padding to the front, shifting it by max_length - its own length (up to its
+    # last non-zero position: references come padded to their file's longest motif or the motifs'
+    # length, then to max_length). The padded-frame alignments are kept for plotting and removal.
+    reference_nonzero = np.any(reference_motifs != 0, axis=2)  # (M, max_length)
+    reference_offsets = np.where(
+        reference_nonzero.any(axis=1), np.argmax(reference_nonzero[:, ::-1], axis=1), 0
+    )  # (M,) max_length - own length
     # Sign: Use absolute values
     if label_unsigned:
         my_motifs = np.abs(my_motifs)
@@ -1775,12 +1782,15 @@ def _annotate_per_round(
         mc[f"{save_col_prefix}_name{i}"] = match_labels[i]  # Save label
         if save_all_matches:
             alignment_h_saved = [
-                h + rc * reference_offset
-                for h, rc in zip(match_alignment_hs[i], match_alignment_rcs[i])
+                h + rc * reference_offsets[np.asarray(idx, dtype=int)]
+                for h, rc, idx in zip(
+                    match_alignment_hs[i], match_alignment_rcs[i], match_idxs[i]
+                )
             ]
         else:
-            alignment_h_saved = (
-                match_alignment_hs[i] + match_alignment_rcs[i] * reference_offset
+            matched = np.asarray(match_idxs[i], dtype=int)  # -1: no match (forward, h 0)
+            alignment_h_saved = match_alignment_hs[i] + match_alignment_rcs[i] * np.where(
+                matched >= 0, reference_offsets[np.maximum(matched, 0)], 0
             )
         mc[f"{save_col_prefix}_alignment_h{i}"] = alignment_h_saved  # Save alignment
         mc[f"{save_col_prefix}_alignment_rc{i}"] = match_alignment_rcs[

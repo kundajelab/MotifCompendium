@@ -697,3 +697,81 @@ def test_html_meta_semicolon_brace_roundtrip_and_logo_dedup(tmp_path):
     assert "function sanitizeLinks" in tpl
     assert "delete edits[key][col]" in tpl
     assert "edits[a[COLS[0]]]?.[sc]" in tpl
+
+
+
+# --------------------------------------------------------------------------- #
+# Review follow-ups (2026-12-12)
+# --------------------------------------------------------------------------- #
+def test_pfm_file_mixed_length_reverse_strand_offsets(tmp_path):
+    """RC alignments are saved in each reference's own frame when the file holds motifs of different lengths
+    (6/10/14 bp: padded to the longest by the loader or by build_from_pfm); forward ones are unchanged."""
+    seqs = {"M6": "ACGTCC", "M10": "GATTACACCA", "M14": "TTGACGGCATAGCA"}
+    pfms = {name: _one_hot_motif(seq) for name, seq in seqs.items()}
+    pfm_path = _make_pfm_file(tmp_path / "mixed.pfm", list(pfms.items()))
+    cases = [("M6", True, 15), ("M10", True, 4), ("M14", True, 9), ("M10", False, 7), ("M6", False, 20)]
+    targets = []
+    for name, rc, start in cases:
+        motif = utils_motif.reverse_complement(pfms[name]) if rc else pfms[name]
+        target = np.zeros((30, 4), dtype=np.float64)
+        target[start : start + len(motif)] = motif
+        targets.append(target)
+    mc_file = MotifCompendium.build(
+        np.stack(targets), pd.DataFrame({"name": [f"t{i}" for i in range(len(cases))]}), safe=False
+    )
+    mc_comp = mc_file.copy()
+    mc_ref = MotifCompendium.build_from_pfm({"ref": pfm_path})
+    annotation.annotate_from_pfm_file(
+        mc_file, pfm_path, "pfm", annotation_type="single", save_images=False
+    )
+    annotation.annotate_from_compendium(
+        mc_comp, mc_ref, "name", "comp", annotation_type="single", save_images=False
+    )
+    for i, (name, rc, start) in enumerate(cases):
+        for mc, prefix in ((mc_file, "pfm"), (mc_comp, "comp")):
+            assert str(mc[f"{prefix}_name0"].iloc[i]).endswith(name), (prefix, i)
+            assert bool(mc[f"{prefix}_alignment_rc0"].iloc[i]) is rc, (prefix, i)
+            assert int(mc[f"{prefix}_alignment_h0"].iloc[i]) == start, (prefix, i)
+
+
+def test_summary_table_link_sanitizer_keeps_relative_links_and_decodes_entities_once():
+    """Link cells: relative links and http(s)/mailto pass, entities are decoded once (no &amp;amp;), other tags
+    keep only their text, and javascript:/data: hrefs are dropped however they are spelled (needs node)."""
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not available")
+    template = open(
+        os.path.join(REPO_ROOT, "src", "MotifCompendium", "utils", "table_template.html"),
+        encoding="utf-8",
+    ).read()
+    start = template.index("function escapeHtml(")
+    js = template[start : template.index("function setCellText(")]
+    cases = {
+        "entities": 'A &amp; B <a href="https://x.org/?a=1&amp;b=2">R&amp;D</a>',
+        "relative": '<a href="motif_1.html">m1</a> <a href="../y/z.html?q=1#k">y</a>',
+        "js": '<a href="javascript:alert(1)">x</a>',
+        "js_case_space": '<a href=" JaVaScRiPt:alert(1)">x</a>',
+        "js_entity": '<a href="java&#x73;cript:alert(1)">x</a>',
+        "js_tab": '<a href="jav&#09;ascript:alert(1)">x</a>',
+        "data": '<a href="data:text/html,hi">x</a>',
+        "img": '<img src=x onerror=alert(2)><a href="https://ok.org">ok</a>',
+        "tags_target": '<b>bold</b> <a href="https://ok.org" target="_evil">ok</a>',
+        "literal_lt": 'x &lt;script&gt; <a href="mailto:a@b.org">mail</a>',
+    }
+    script = js + "\nconst cases=" + json.dumps(cases) + ";\nconst out={};\n" \
+        "for(const k in cases){out[k]=sanitizeLinks(cases[k]);}\nconsole.log(JSON.stringify(out));\n"
+    out = json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+    link = 'target="_blank" rel="noopener noreferrer"'
+    assert out["entities"] == f'A &amp; B <a href="https://x.org/?a=1&amp;b=2" {link}>R&amp;D</a>'
+    assert out["relative"] == (
+        f'<a href="motif_1.html" {link}>m1</a> <a href="../y/z.html?q=1#k" {link}>y</a>'
+    )
+    for k in ("js", "js_case_space", "js_entity", "js_tab", "data"):
+        assert out[k] == "x", k
+    assert out["img"] == f'<a href="https://ok.org" {link}>ok</a>'
+    assert out["tags_target"] == f'bold <a href="https://ok.org" {link}>ok</a>'
+    assert out["literal_lt"] == f'x &lt;script&gt; <a href="mailto:a@b.org" {link}>mail</a>'

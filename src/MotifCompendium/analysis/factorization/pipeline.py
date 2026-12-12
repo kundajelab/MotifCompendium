@@ -1032,9 +1032,18 @@ class CombinedWriter:
             fh.close()
 
 
-def merge_outputs(outdir: str, tags: Sequence[str], final_tag: str = "") -> None:
+def merge_outputs(
+    outdir: str, tags: Sequence[str], final_tag: str = "", accumulate: bool = False
+) -> None:
     """Merge per-worker / per-shard outputs (``results<tag>.h5``, ``<table><tag>.csv``,
-    ``summary<tag>.csv``, ``skipped<tag>.csv``) into ``<name><final_tag>``."""
+    ``summary<tag>.csv``, ``skipped<tag>.csv``) into ``<name><final_tag>``.
+
+    accumulate=False (run_many's own workers): the merged files hold exactly these parts, as a
+    single-process run writes them (an earlier combined output is replaced). accumulate=True (the
+    ``merge`` command, which may run as shards finish): an existing combined output is kept, and
+    the parts' cCREs replace their earlier groups and rows (keyed by ccre_id and head) in the
+    HDF5 file and in every CSV alike.
+    """
     import h5py
 
     parts = [os.path.join(outdir, f"results{t}.h5") for t in tags]
@@ -1043,7 +1052,8 @@ def merge_outputs(outdir: str, tags: Sequence[str], final_tag: str = "") -> None
         target = os.path.join(outdir, f"results{final_tag}.h5")
         mode = (
             "a"
-            if any(os.path.abspath(p) == os.path.abspath(target) for p in parts)
+            if accumulate
+            or any(os.path.abspath(p) == os.path.abspath(target) for p in parts)
             else "w"
         )
         with h5py.File(target, mode) as dst:
@@ -1077,6 +1087,20 @@ def merge_outputs(outdir: str, tags: Sequence[str], final_tag: str = "") -> None
                     if c not in cols:
                         cols.append(c)
                 rows.extend(rd)
+        if accumulate and os.path.isfile(target):
+            # Keep the earlier rows, except those of the cCREs these parts bring again
+            with open(target, newline="") as fh:
+                rd = csv.DictReader(fh)
+                old_cols = list(rd.fieldnames or [])
+                old_rows = list(rd)
+            key = [c for c in ("ccre_id", "head") if c in cols and c in old_cols]
+            if key:
+                new_keys = {tuple(r.get(c, "") for c in key) for r in rows}
+                old_rows = [
+                    r for r in old_rows if tuple(r.get(c, "") for c in key) not in new_keys
+                ]
+            cols = old_cols + [c for c in cols if c not in old_cols]
+            rows = old_rows + rows
         write_csv(target, rows, columns=cols)
         for f in files:
             os.remove(f)

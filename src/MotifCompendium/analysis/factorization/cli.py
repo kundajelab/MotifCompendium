@@ -736,7 +736,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
     if not tags:
         print(f"no .shard*of* outputs in {args.outdir}", file=sys.stderr)
         return 2
-    merge_outputs(args.outdir, tags)
+    merge_outputs(args.outdir, tags, accumulate=True)
     print(f"merged {len(tags)} shard(s) in {args.outdir}")
     return 0
 
