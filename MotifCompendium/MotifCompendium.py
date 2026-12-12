@@ -2951,9 +2951,10 @@ class MotifCompendium:
                 alignment_h_saved = [h + rc * reference_offsets[np.asarray(idx, dtype=int)]
                                      for h, rc, idx in zip(match_alignment_hs[i], match_alignment_rcs[i], match_idxs[i])]
             else:
-                matched = np.asarray(match_idxs[i], dtype=int)  # -1: no match (forward, h 0)
-                alignment_h_saved = match_alignment_hs[i] + match_alignment_rcs[i] * np.where(
-                    matched >= 0, reference_offsets[np.maximum(matched, 0)], 0)
+                # -1 (no match: forward, h 0) picks the appended 0; so does every row when there are no
+                # reference motifs at all (reference_offsets empty: a reference subset that matched no names)
+                matched = np.asarray(match_idxs[i], dtype=int)
+                alignment_h_saved = match_alignment_hs[i] + match_alignment_rcs[i] * np.append(reference_offsets, 0)[matched]
             self.metadata[f"{save_col_prefix}_alignment_h{i}"] = alignment_h_saved  # Save alignment
             self.metadata[f"{save_col_prefix}_alignment_rc{i}"] = match_alignment_rcs[i]  # Save reverse complement status
             # Save logos
