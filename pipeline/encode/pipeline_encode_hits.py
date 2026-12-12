@@ -145,13 +145,30 @@ def _write_bed_tabix(bed_df, bed_gz_path):
     pysam.tabix_index(bed_plain_path, preset="bed", force=True)
 
 
+def _read_finemo_hits(hits_path):
+    """chrom, start, end, name, score, strand of one FiNeMo hits file: its BED (hits.bed[.gz]: no header, the motif name
+    in column 4), or a hits TSV with a header (*.tsv[.gz]: FiNeMo's hits.tsv.gz, or post-hoc filtered hits such as the
+    ProCap atlas's hits_filtered.tsv.gz): chr, start, end, motif_name, strand, the score 0 as in FiNeMo's own BED."""
+    if hits_path.endswith((".tsv", ".tsv.gz")):
+        try:
+            hits_df = pd.read_csv(hits_path, sep="\t", usecols=["chr", "start", "end", "motif_name", "strand"],
+                                  keep_default_na=False)
+        except pd.errors.EmptyDataError:
+            return pd.DataFrame(columns=HITS_BED_COLS[:6])
+        hits_df = hits_df.rename(columns={"chr": "chrom", "motif_name": "name"})
+        hits_df["score"] = 0
+        return hits_df[HITS_BED_COLS[:6]]
+    return pd.read_csv(hits_path, sep="\t", header=None, usecols=range(6), names=HITS_BED_COLS[:6], keep_default_na=False)
+
+
 def _index_hits_bed(hits_bed_in, hits_bed_out, motif_lookup, head):
-    """FiNeMo hits of one experiment and head, each with the allmodelcluster of its motif.
+    """FiNeMo hits of one experiment and head, each with the allmodelcluster of its motif. hits_bed_in: FiNeMo's BED or
+    a hits TSV (_read_finemo_hits).
 
     motif_lookup: pos/neg pattern key -> HITS_MOTIF_COLS values. Hits of a motif not in it are unvalidated,
     without a cluster (None), flagged and grey, as in update_hits_bed.py.
     """
-    hits_df = pd.read_csv(hits_bed_in, sep="\t", header=None, usecols=range(6), names=HITS_BED_COLS[:6], keep_default_na=False)
+    hits_df = _read_finemo_hits(hits_bed_in)
     motifs = pd.DataFrame.from_dict(motif_lookup, orient="index", columns=HITS_MOTIF_COLS)
     matched = motifs.reindex(_hits_pattern_key(hits_df['name'].str.split(".").str[0], hits_df['name']).to_numpy())
     confidence = matched['label_confidence'].fillna(HITS_CONFIDENCES[-1]).to_numpy()
