@@ -325,15 +325,17 @@ def assign_direct_composite(
             np.arange(alignment_h.shape[0]), match_idx
         ]  # (N,)
         match_motif = direct_reference_motifs_raw[match_idx]
+        match_motif_scaled = direct_reference_motifs[match_idx]  # as matched (IC-scaled if enabled): subtracted below
         # Remove matches below threshold
         match_mask = match_mask & (match_score >= min_score)  # (N,)
         match_score[~match_mask] = 0
         match_idx[~match_mask] = -1
         match_motif[~match_mask] = 0
+        match_motif_scaled[~match_mask] = 0
         # Subtract best match
         my_motifs, _ = utils_motif.remove_motif_component(
             my_motifs,
-            match_motif,
+            match_motif_scaled,
             alignment_rc,
             alignment_h,
         )
@@ -370,18 +372,20 @@ def assign_direct_composite(
                     np.arange(alignment_h.shape[0]), match_idx
                 ]  # (N,)
                 match_motif = reference_motifs_raw[match_idx]  # (N, L, 4)
+                match_motif_scaled = reference_motifs[match_idx]  # (N, L, 4), as matched (IC-scaled if enabled): subtracted below
             
                 # Remove matches below threshold
                 match_mask = match_mask & (match_score >= min_score)  # (N,)
                 match_score[~match_mask] = 0  # (N,)
                 match_idx[~match_mask] = -1  # (N,)
                 match_motif[~match_mask] = 0  # (N, L, 4)
+                match_motif_scaled[~match_mask] = 0  # (N, L, 4)
     
                 # Subtract best match
                 if match_mask.any():
                     my_motifs, _ = utils_motif.remove_motif_component(
                         my_motifs,
-                        match_motif,
+                        match_motif_scaled,
                         alignment_rc,
                         alignment_h,
                     )
