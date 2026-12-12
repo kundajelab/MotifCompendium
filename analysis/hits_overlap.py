@@ -249,7 +249,7 @@ def write_html(run_dir, c6_mc_path, overlap, out_path, column_desc_tsv):
         images.append(None if fig is None else utils_plotting.encode_figure_as_utf8(fig))
     mc.set_images(HitsCols.hits_overlap_barplot_col, images)
     present = mc.columns() + mc.images()
-    columns = [c for c in VisualizeArgs.html_columns if c in present] + [c for c in [
+    columns = [c for c in pipeline_encode.encodecluster_html_columns() if c in present] + [c for c in [
         MetadataCols.posneg_col, HitsCols.hits_total_col, HitsCols.hits_exonic_frac_col, HitsCols.hits_promoter_frac_col,
         HitsCols.hits_intronic_frac_col, HitsCols.hits_distal_frac_col, HitsCols.region_type_barplot_col,
         HitsCols.distToTSS_boxplot_col, HitsCols.hits_overlap_frac_col, HitsCols.hits_overlap_median_col,
