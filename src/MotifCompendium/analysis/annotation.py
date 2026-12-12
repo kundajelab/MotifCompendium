@@ -306,11 +306,10 @@ def annotate_from_pfm_file(
     # Check arguments
     if not isinstance(mc, MotifCompendiumClass):
         raise ValueError("mc must be a MotifCompendium object")
-    # Extract reference motifs and reference labels
+    # Extract reference motifs and reference labels (at their natural length so
+    # reverse-complement alignments are not shifted by target-length pre-padding)
     try:
-        reference_motifs, reference_metadata = utils_loader.load_pfm(
-            pfm_file, motif_length=mc.motifs.shape[1]
-        )
+        reference_motifs, reference_metadata = utils_loader.load_pfm(pfm_file)
     except Exception as e:
         raise ValueError(f"Error loading PFM file: {e}")
     reference_labels = reference_metadata["name"].tolist()
@@ -1081,112 +1080,116 @@ def _annotate_all(
     considering_idxs = np.arange(N)[~sufficient_matches]
     motifs_to_annotate = motifs[~sufficient_matches].copy()
     # Homocomposite annotation
-    homocomposite_match_triples = _annotate_homocomposite(
-        motifs_to_annotate,
-        reference_motifs,
-        reference_labels,
-        min_match_similarity=min_match_similarity,
-        sufficient_match_similarity=sufficient_match_similarity,
-        min_monomeric_match_score=min_monomeric_match_score,
-        multi_match=multi_match,
-        max_composite_size=max_composite_size,
-        label_unsigned=label_unsigned,
-    )
-    # Expand triples to full motif sets
-    homocomposite_match_triples_expanded_split = []
-    considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
-    for i in range(N):
-        # TODO: SEARCH SORTED
-        if i in considering_idxs_reverse_map:
-            idx = considering_idxs_reverse_map[i]
-            homocomposite_match_triples_expanded_split.append(
-                [
-                    (
-                        homocomposite_match_triples[k][0][idx],
-                        homocomposite_match_triples[k][1][idx],
-                        homocomposite_match_triples[k][2][idx],
-                    )
-                    for k in range(len(homocomposite_match_triples))
-                ]
-            )
-        else:
-            homocomposite_match_triples_expanded_split.append(
-                [
-                    (np.zeros(motif_shape), "", 0)
-                    for k in range(len(homocomposite_match_triples))
-                ]
-            )
-    homocomposite_match_triples_expanded = [
-        (
-            np.stack(
-                [homocomposite_match_triples_expanded_split[i][k][0] for i in range(N)]
-            ),
-            [homocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
-            np.array(
-                [homocomposite_match_triples_expanded_split[i][k][2] for i in range(N)]
-            ),
+    homocomposite_match_triples_expanded = []
+    if len(considering_idxs) > 0:
+        homocomposite_match_triples = _annotate_homocomposite(
+            motifs_to_annotate,
+            reference_motifs,
+            reference_labels,
+            min_match_similarity=min_match_similarity,
+            sufficient_match_similarity=sufficient_match_similarity,
+            min_monomeric_match_score=min_monomeric_match_score,
+            multi_match=multi_match,
+            max_composite_size=max_composite_size,
+            label_unsigned=label_unsigned,
         )
-        for k in range(len(homocomposite_match_triples))
-    ]
-    # Check which ones meet sufficiency
-    sufficient_matches = (
-        homocomposite_match_triples[0][2] >= sufficient_match_similarity
-    )  # only need to check 0 because already sorted
-    considering_idxs = considering_idxs[~sufficient_matches]
-    motifs_to_annotate = motifs_to_annotate[~sufficient_matches].copy()
+        # Expand triples to full motif sets
+        homocomposite_match_triples_expanded_split = []
+        considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
+        for i in range(N):
+            # TODO: SEARCH SORTED
+            if i in considering_idxs_reverse_map:
+                idx = considering_idxs_reverse_map[i]
+                homocomposite_match_triples_expanded_split.append(
+                    [
+                        (
+                            homocomposite_match_triples[k][0][idx],
+                            homocomposite_match_triples[k][1][idx],
+                            homocomposite_match_triples[k][2][idx],
+                        )
+                        for k in range(len(homocomposite_match_triples))
+                    ]
+                )
+            else:
+                homocomposite_match_triples_expanded_split.append(
+                    [
+                        (np.zeros(motif_shape), "", 0)
+                        for k in range(len(homocomposite_match_triples))
+                    ]
+                )
+        homocomposite_match_triples_expanded = [
+            (
+                np.stack(
+                    [homocomposite_match_triples_expanded_split[i][k][0] for i in range(N)]
+                ),
+                [homocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
+                np.array(
+                    [homocomposite_match_triples_expanded_split[i][k][2] for i in range(N)]
+                ),
+            )
+            for k in range(len(homocomposite_match_triples))
+        ]
+        # Check which ones meet sufficiency
+        sufficient_matches = (
+            homocomposite_match_triples[0][2] >= sufficient_match_similarity
+        )  # only need to check 0 because already sorted
+        considering_idxs = considering_idxs[~sufficient_matches]
+        motifs_to_annotate = motifs_to_annotate[~sufficient_matches].copy()
     # Heterocomposite annotation
-    heterocomposite_match_triples = _annotate_heterocomposite(
-        motifs_to_annotate,
-        reference_motifs,
-        reference_labels,
-        min_match_similarity=min_match_similarity,
-        sufficient_match_similarity=sufficient_match_similarity,
-        min_monomeric_match_score=min_monomeric_match_score,
-        multi_match=multi_match,
-        max_composite_size=max_composite_size,
-        label_unsigned=label_unsigned,
-    )
-    # Expand triples to full motif sets
-    heterocomposite_match_triples_expanded_split = []
-    considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
-    for i in range(N):
-        if i in considering_idxs_reverse_map:
-            idx = considering_idxs_reverse_map[i]
-            heterocomposite_match_triples_expanded_split.append(
-                [
-                    (
-                        heterocomposite_match_triples[k][0][idx],
-                        heterocomposite_match_triples[k][1][idx],
-                        heterocomposite_match_triples[k][2][idx],
-                    )
-                    for k in range(len(heterocomposite_match_triples))
-                ]
-            )
-        else:
-            heterocomposite_match_triples_expanded_split.append(
-                [
-                    (np.zeros(motif_shape), "", 0)
-                    for k in range(len(heterocomposite_match_triples))
-                ]
-            )
-    heterocomposite_match_triples_expanded = [
-        (
-            np.stack(
-                [
-                    heterocomposite_match_triples_expanded_split[i][k][0]
-                    for i in range(N)
-                ]
-            ),
-            [heterocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
-            np.array(
-                [
-                    heterocomposite_match_triples_expanded_split[i][k][2]
-                    for i in range(N)
-                ]
-            ),
+    heterocomposite_match_triples_expanded = []
+    if len(considering_idxs) > 0:
+        heterocomposite_match_triples = _annotate_heterocomposite(
+            motifs_to_annotate,
+            reference_motifs,
+            reference_labels,
+            min_match_similarity=min_match_similarity,
+            sufficient_match_similarity=sufficient_match_similarity,
+            min_monomeric_match_score=min_monomeric_match_score,
+            multi_match=multi_match,
+            max_composite_size=max_composite_size,
+            label_unsigned=label_unsigned,
         )
-        for k in range(len(heterocomposite_match_triples))
-    ]
+        # Expand triples to full motif sets
+        heterocomposite_match_triples_expanded_split = []
+        considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
+        for i in range(N):
+            if i in considering_idxs_reverse_map:
+                idx = considering_idxs_reverse_map[i]
+                heterocomposite_match_triples_expanded_split.append(
+                    [
+                        (
+                            heterocomposite_match_triples[k][0][idx],
+                            heterocomposite_match_triples[k][1][idx],
+                            heterocomposite_match_triples[k][2][idx],
+                        )
+                        for k in range(len(heterocomposite_match_triples))
+                    ]
+                )
+            else:
+                heterocomposite_match_triples_expanded_split.append(
+                    [
+                        (np.zeros(motif_shape), "", 0)
+                        for k in range(len(heterocomposite_match_triples))
+                    ]
+                )
+        heterocomposite_match_triples_expanded = [
+            (
+                np.stack(
+                    [
+                        heterocomposite_match_triples_expanded_split[i][k][0]
+                        for i in range(N)
+                    ]
+                ),
+                [heterocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
+                np.array(
+                    [
+                        heterocomposite_match_triples_expanded_split[i][k][2]
+                        for i in range(N)
+                    ]
+                ),
+            )
+            for k in range(len(heterocomposite_match_triples))
+        ]
     # Combine all triples
     all_triples = (
         single_match_triples
@@ -1330,114 +1333,118 @@ def _annotate_all_direct(
     considering_idxs = np.arange(N)[~sufficient_matches]
     motifs_to_annotate = motifs[~sufficient_matches].copy()
     # Homocomposite annotation
-    homocomposite_match_triples = _annotate_homocomposite(
-        motifs_to_annotate,
-        direct_motifs,
-        direct_labels,
-        min_match_similarity=min_match_similarity,
-        sufficient_match_similarity=sufficient_match_similarity,
-        min_monomeric_match_score=min_monomeric_match_score,
-        multi_match=multi_match,
-        max_composite_size=max_composite_size,
-        label_unsigned=label_unsigned,
-    )
-    # Expand triples to full motif sets
-    homocomposite_match_triples_expanded_split = []
-    considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
-    for i in range(N):
-        # TODO: SEARCH SORTED
-        if i in considering_idxs_reverse_map:
-            idx = considering_idxs_reverse_map[i]
-            homocomposite_match_triples_expanded_split.append(
-                [
-                    (
-                        homocomposite_match_triples[k][0][idx],
-                        homocomposite_match_triples[k][1][idx],
-                        homocomposite_match_triples[k][2][idx],
-                    )
-                    for k in range(len(homocomposite_match_triples))
-                ]
-            )
-        else:
-            homocomposite_match_triples_expanded_split.append(
-                [
-                    (np.zeros(motif_shape), "", 0)
-                    for k in range(len(homocomposite_match_triples))
-                ]
-            )
-    homocomposite_match_triples_expanded = [
-        (
-            np.stack(
-                [homocomposite_match_triples_expanded_split[i][k][0] for i in range(N)]
-            ),
-            [homocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
-            np.array(
-                [homocomposite_match_triples_expanded_split[i][k][2] for i in range(N)]
-            ),
+    homocomposite_match_triples_expanded = []
+    if len(considering_idxs) > 0:
+        homocomposite_match_triples = _annotate_homocomposite(
+            motifs_to_annotate,
+            direct_motifs,
+            direct_labels,
+            min_match_similarity=min_match_similarity,
+            sufficient_match_similarity=sufficient_match_similarity,
+            min_monomeric_match_score=min_monomeric_match_score,
+            multi_match=multi_match,
+            max_composite_size=max_composite_size,
+            label_unsigned=label_unsigned,
         )
-        for k in range(len(homocomposite_match_triples))
-    ]
-    # Check which ones meet sufficiency
-    sufficient_matches = (
-        homocomposite_match_triples[0][2] >= sufficient_match_similarity
-    )  # only need to check 0 because already sorted
-    considering_idxs = considering_idxs[~sufficient_matches]
-    motifs_to_annotate = motifs_to_annotate[~sufficient_matches].copy()
+        # Expand triples to full motif sets
+        homocomposite_match_triples_expanded_split = []
+        considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
+        for i in range(N):
+            # TODO: SEARCH SORTED
+            if i in considering_idxs_reverse_map:
+                idx = considering_idxs_reverse_map[i]
+                homocomposite_match_triples_expanded_split.append(
+                    [
+                        (
+                            homocomposite_match_triples[k][0][idx],
+                            homocomposite_match_triples[k][1][idx],
+                            homocomposite_match_triples[k][2][idx],
+                        )
+                        for k in range(len(homocomposite_match_triples))
+                    ]
+                )
+            else:
+                homocomposite_match_triples_expanded_split.append(
+                    [
+                        (np.zeros(motif_shape), "", 0)
+                        for k in range(len(homocomposite_match_triples))
+                    ]
+                )
+        homocomposite_match_triples_expanded = [
+            (
+                np.stack(
+                    [homocomposite_match_triples_expanded_split[i][k][0] for i in range(N)]
+                ),
+                [homocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
+                np.array(
+                    [homocomposite_match_triples_expanded_split[i][k][2] for i in range(N)]
+                ),
+            )
+            for k in range(len(homocomposite_match_triples))
+        ]
+        # Check which ones meet sufficiency
+        sufficient_matches = (
+            homocomposite_match_triples[0][2] >= sufficient_match_similarity
+        )  # only need to check 0 because already sorted
+        considering_idxs = considering_idxs[~sufficient_matches]
+        motifs_to_annotate = motifs_to_annotate[~sufficient_matches].copy()
     # Heterocomposite annotation
-    heterocomposite_match_triples = _annotate_heterocomposite_direct(
-        motifs_to_annotate,
-        direct_motifs,
-        direct_labels,
-        other_motifs,
-        other_labels,
-        min_match_similarity=min_match_similarity,
-        sufficient_match_similarity=sufficient_match_similarity,
-        min_monomeric_match_score=min_monomeric_match_score,
-        multi_match=multi_match,
-        max_composite_size=max_composite_size,
-        label_unsigned=label_unsigned,
-    )
-    # Expand triples to full motif sets
-    heterocomposite_match_triples_expanded_split = []
-    considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
-    for i in range(N):
-        if i in considering_idxs_reverse_map:
-            idx = considering_idxs_reverse_map[i]
-            heterocomposite_match_triples_expanded_split.append(
-                [
-                    (
-                        heterocomposite_match_triples[k][0][idx],
-                        heterocomposite_match_triples[k][1][idx],
-                        heterocomposite_match_triples[k][2][idx],
-                    )
-                    for k in range(len(heterocomposite_match_triples))
-                ]
-            )
-        else:
-            heterocomposite_match_triples_expanded_split.append(
-                [
-                    (np.zeros(motif_shape), "", 0)
-                    for k in range(len(heterocomposite_match_triples))
-                ]
-            )
-    heterocomposite_match_triples_expanded = [
-        (
-            np.stack(
-                [
-                    heterocomposite_match_triples_expanded_split[i][k][0]
-                    for i in range(N)
-                ]
-            ),
-            [heterocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
-            np.array(
-                [
-                    heterocomposite_match_triples_expanded_split[i][k][2]
-                    for i in range(N)
-                ]
-            ),
+    heterocomposite_match_triples_expanded = []
+    if len(considering_idxs) > 0:
+        heterocomposite_match_triples = _annotate_heterocomposite_direct(
+            motifs_to_annotate,
+            direct_motifs,
+            direct_labels,
+            other_motifs,
+            other_labels,
+            min_match_similarity=min_match_similarity,
+            sufficient_match_similarity=sufficient_match_similarity,
+            min_monomeric_match_score=min_monomeric_match_score,
+            multi_match=multi_match,
+            max_composite_size=max_composite_size,
+            label_unsigned=label_unsigned,
         )
-        for k in range(len(heterocomposite_match_triples))
-    ]
+        # Expand triples to full motif sets
+        heterocomposite_match_triples_expanded_split = []
+        considering_idxs_reverse_map = {idx: i for i, idx in enumerate(considering_idxs)}
+        for i in range(N):
+            if i in considering_idxs_reverse_map:
+                idx = considering_idxs_reverse_map[i]
+                heterocomposite_match_triples_expanded_split.append(
+                    [
+                        (
+                            heterocomposite_match_triples[k][0][idx],
+                            heterocomposite_match_triples[k][1][idx],
+                            heterocomposite_match_triples[k][2][idx],
+                        )
+                        for k in range(len(heterocomposite_match_triples))
+                    ]
+                )
+            else:
+                heterocomposite_match_triples_expanded_split.append(
+                    [
+                        (np.zeros(motif_shape), "", 0)
+                        for k in range(len(heterocomposite_match_triples))
+                    ]
+                )
+        heterocomposite_match_triples_expanded = [
+            (
+                np.stack(
+                    [
+                        heterocomposite_match_triples_expanded_split[i][k][0]
+                        for i in range(N)
+                    ]
+                ),
+                [heterocomposite_match_triples_expanded_split[i][k][1] for i in range(N)],
+                np.array(
+                    [
+                        heterocomposite_match_triples_expanded_split[i][k][2]
+                        for i in range(N)
+                    ]
+                ),
+            )
+            for k in range(len(heterocomposite_match_triples))
+        ]
     # Combine all triples
     all_triples = (
         single_match_triples
@@ -1601,8 +1608,8 @@ def _annotate_per_round(
                 match_motif = [
                     np.array([]) for _ in range(my_motifs.shape[0])
                 ]  # list of length (N,) of arrays of shape (K_n, L, 4) motifs
-                match_label = [None] * my_motifs.shape[
-                    0
+                match_label = [
+                    [] for _ in range(my_motifs.shape[0])
                 ]  # list of length (N,) of lists of length (K_n,) of labels
                 match_alignment_h = [
                     np.array([]) for _ in range(my_motifs.shape[0])
@@ -1616,7 +1623,7 @@ def _annotate_per_round(
                 match_motif = np.zeros(
                     (my_motifs.shape[0], max_length, my_motifs.shape[2]), dtype=float
                 )  # (N, L, 4)
-                match_label = [None] * my_motifs.shape[0]  # (N,)
+                match_label = [""] * my_motifs.shape[0]  # (N,)
                 match_alignment_h = np.zeros((my_motifs.shape[0],), dtype=int)  # (N,)
                 match_alignment_rc = np.zeros((my_motifs.shape[0],), dtype=bool)  # (N,)
 
@@ -1672,6 +1679,8 @@ def _annotate_per_round(
                 top_match_score = np.max(sim_threshold, axis=1)  # (N,)
                 top_match_motif = reference_motifs_raw[safe_idx]  # (N, L, 4)
                 top_match_motif[~has_match] = 0  # zero out placeholder lookups
+                top_match_motif_scaled = reference_motifs[safe_idx]  # (N, L, 4)
+                top_match_motif_scaled[~has_match] = 0
                 top_match_label = [
                     reference_labels[idx] if idx >= 0 else "" for idx in top_match_idx
                 ]  # (N,)
@@ -1716,10 +1725,10 @@ def _annotate_per_round(
                     match_alignment_h = top_alignment_h  # (N,)
                     match_alignment_rc = top_alignment_rc  # (N,)
 
-                # Subtract best match component (always using single best match)
+                # Subtract best match component in the same (IC-scaled, if enabled) space
                 my_motifs, _ = utils_motif.remove_motif_component(
                     my_motifs,
-                    top_match_motif,
+                    top_match_motif_scaled,
                     top_alignment_rc,
                     top_alignment_h,
                 )
@@ -1802,8 +1811,14 @@ def _annotate_per_round(
                     logo_plotting_kws=logo_plotting_kws,
                 )
             else:
+                motifs_to_plot = match_motifs[i].copy()
+                rc_mask = np.asarray(match_alignment_rcs[i], dtype=bool)
+                if rc_mask.any():
+                    motifs_to_plot[rc_mask] = utils_motif.reverse_complement(
+                        motifs_to_plot[rc_mask]
+                    )
                 mc.add_logos(
-                    match_motifs[i], image_name, logo_plotting_kws=logo_plotting_kws
+                    motifs_to_plot, image_name, logo_plotting_kws=logo_plotting_kws
                 )
 
 
@@ -4443,6 +4458,8 @@ def _unroll_motif(motif, M, xp):
 def compute_aligned_similarity(x, y):
     """Computes the cosine similarity of a (N, L, K) tensor with a (M, L, K) tensor, for any number of
     channels K (4, or 8 for signed motifs) (0 for an all-zero motif)."""
+    x = cp.asarray(x)
+    y = cp.asarray(y)
     N, L, K = x.shape
     M = y.shape[0]
     x_norms = cp.linalg.norm(x, axis=(1, 2), keepdims=True)
@@ -4918,14 +4935,37 @@ def _fill_modified_bellman_ford(
     M = space.M
     parts = np.zeros((F + 1, num_cols) + space.shape + (1,))
     parts[..., 0] = -np.inf  # Unreachable
-    initial = (
-        slice(None),
-        slice(None),
-        0,
-        0,
-        initial_state["F_total"] if space.shape[2] > 1 else 0,
-    )
-    parts[initial] = _initial_parts(space, initial_state)
+    init_val = _initial_parts(space, initial_state)[0]
+    n_init = initial_state["F_total"] if space.shape[2] > 1 else 0
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
+    if continuing:
+        d_cont = M if space.shape[0] > 1 else 0
+        parts[0, M - 1, d_cont, 0, n_init, 0] = init_val
+        if space.shape[0] == 1:
+            parts[0, M:num_cols, 0, 0, n_init, 0] = init_val
+        else:
+            if M < num_cols:
+                parts[0, M, M + 1, 0, n_init, 0] = init_val
+            if M + 1 < num_cols:
+                parts[0, M + 1, M + 2, 0, n_init, 0] = init_val
+            if M + 2 < num_cols:
+                t = np.arange(1, num_cols - (M + 1))
+                parts[0, M + 2 : num_cols, M + 2, 0, n_init, 0] = (
+                    init_val + t * space.skip_l2
+                )
+        f_skip_col = 1 if space.shape[1] > 1 else 0
+        parts[1:, M - 1, d_cont, f_skip_col, n_init, 0] = (
+            init_val + space.skip_f1 + np.arange(F) * space.skip_f2
+        )
+    else:
+        initial = (
+            slice(None),
+            slice(None),
+            0,
+            0,
+            n_init,
+        )
+        parts[initial] = [init_val]
 
     # A row that cannot match, under a free finger skip, is the row above: its cells take the
     # cell above (down, first) or the cell to the left, which the row above already took
@@ -5045,7 +5085,7 @@ def _traceback_step(option, f, l, i, j, finger_length):
     return ("match", f, l, 0), i, j, True  # Start: The first match
 
 
-def _traceback(moves_at, i, j, row, finger_length, F, L_M_1):
+def _traceback(moves_at, i, j, row, finger_length, F, L_M_1, continuing=False):
     """
     Moves of the best alignment ending at row (a state, or one alignment) of DP cell (i, j),
     back to the first cell of the matrix it leaves, or to its start. Either engine gives each
@@ -5057,6 +5097,7 @@ def _traceback(moves_at, i, j, row, finger_length, F, L_M_1):
     """
     M = finger_length
     steps = []
+    started = False
     while (
         1 <= i <= F and M <= j < M + L_M_1
     ):  # Visited cells: The rest hold the initial state
@@ -5068,10 +5109,17 @@ def _traceback(moves_at, i, j, row, finger_length, F, L_M_1):
         steps.append(step)
         if started:
             break
+    if continuing and not started:
+        if i == 0 and j >= M:
+            for l in range(j - M, -1, -1):
+                steps.append(("L-skip", -1, l, 0))
+        elif j == M - 1 and i >= 1:
+            for f in range(i - 1, -1, -1):
+                steps.append(("F-skip", f, -1, 0))
     return steps[::-1]
 
 
-def _path_state(steps, space, match_scores, initial_state):
+def _path_state(steps, space, match_scores, initial_state, continuing=False):
     """
     H_match, the three penalty sums and F_total of an alignment, and its score, from its moves:
     each move is charged as the DP charges it (see _cell_candidates()), in order, from
@@ -5086,9 +5134,9 @@ def _path_state(steps, space, match_scores, initial_state):
     track_l = space.shape[0] > 1
     state = dict(initial_state)
     d, f_skip = (
+        M if (track_l and continuing) else 0,
         0,
-        0,
-    )  # L_skip index (0: no match yet), fingers skipped since the last match
+    )  # L_skip index (0: no match yet; M: L_skip=M-1 when continuing), fingers skipped since the last match
     # The tables hold charges (minus the penalties): Penalty sums subtract them
     for action, f, l, k in steps:
         if action == "match":
@@ -5171,7 +5219,15 @@ def _state_matrices(space, parts, score):
 
 
 def _trace_all_states(
-    space, parts, score, match_scores, matchable, allow_start, cell, return_matrices
+    space,
+    parts,
+    score,
+    match_scores,
+    matchable,
+    allow_start,
+    cell,
+    return_matrices,
+    continuing=False,
 ):
     """
     The best alignment ending at a (cell, state) of an exact fill.
@@ -5207,7 +5263,9 @@ def _trace_all_states(
         return move.reshape(-1), source.reshape(-1)
 
     row = int(np.ravel_multi_index(cell[2:], space.shape))
-    steps = _traceback(moves_at, cell[0], cell[1], row, M, F, L_M_1)
+    steps = _traceback(
+        moves_at, cell[0], cell[1], row, M, F, L_M_1, continuing=continuing
+    )
     return steps, _state_matrices(space, parts, score) if return_matrices else None
 
 
@@ -5299,6 +5357,7 @@ def _align_all_states(
     )
     score = _state_value(parts)  # Score of the alignment ending at each cell and state
 
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
     if not profile:
         best_score, cell = _best_cell(score, allow_start, M, F, L_M_1)
         best_steps, best_matrices = _trace_all_states(
@@ -5310,6 +5369,7 @@ def _align_all_states(
             allow_start,
             cell,
             return_matrices,
+            continuing=continuing,
         )
         return best_score, best_steps, best_matrices
 
@@ -5456,23 +5516,69 @@ def _fill_one_state(
     num_rows = space.shape[2] if by_count else 1
     initial_row = initial_state["F_total"] if by_count else 0
     initial_parts = tuple(_initial_parts(space, initial_state))
-    initial_index = int(
-        space.states[0, 0, initial_state["F_total"] if space.shape[2] > 1 else 0]
-    )
+    n_init = initial_state["F_total"] if space.shape[2] > 1 else 0
     initial_value = initial_parts[0]
-    empty_parts, empty_states, empty_values = (
-        [None] * num_rows,
-        [0] * num_rows,
-        [-math.inf] * num_rows,
-    )
-    empty_parts[initial_row], empty_states[initial_row], empty_values[initial_row] = (
-        initial_parts,
-        initial_index,
-        initial_value,
-    )
-    parts = [[empty_parts] * num_cols for _ in range(F + 1)]
-    states = [[empty_states] * num_cols for _ in range(F + 1)]
-    score = [[empty_values] * num_cols for _ in range(F + 1)]
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
+    if continuing:
+        unreachable_parts = [None] * num_rows
+        unreachable_states = [0] * num_rows
+        unreachable_values = [-math.inf] * num_rows
+        parts = [[unreachable_parts] * num_cols for _ in range(F + 1)]
+        states = [[unreachable_states] * num_cols for _ in range(F + 1)]
+        score = [[unreachable_values] * num_cols for _ in range(F + 1)]
+
+        def _seed_cell(i_c, j_c, d_c, f_skip_c, val_c):
+            p_c = list(unreachable_parts)
+            s_c = list(unreachable_states)
+            v_c = list(unreachable_values)
+            p_c[initial_row] = (val_c,)
+            s_c[initial_row] = int(space.states[d_c, f_skip_c, n_init])
+            v_c[initial_row] = val_c
+            parts[i_c][j_c] = p_c
+            states[i_c][j_c] = s_c
+            score[i_c][j_c] = v_c
+
+        d_cont = M if space.shape[0] > 1 else 0
+        _seed_cell(0, M - 1, d_cont, 0, initial_value)
+        for j_c in range(M, num_cols):
+            if space.shape[0] == 1:
+                _seed_cell(0, j_c, 0, 0, initial_value)
+            elif j_c == M:
+                _seed_cell(0, j_c, M + 1, 0, initial_value)
+            elif j_c == M + 1:
+                _seed_cell(0, j_c, M + 2, 0, initial_value)
+            else:
+                _seed_cell(
+                    0,
+                    j_c,
+                    M + 2,
+                    0,
+                    initial_value + (j_c - (M + 1)) * space.skip_l2,
+                )
+        f_skip_col = 1 if space.shape[1] > 1 else 0
+        for i_c in range(1, F + 1):
+            _seed_cell(
+                i_c,
+                M - 1,
+                d_cont,
+                f_skip_col,
+                initial_value + space.skip_f1 + (i_c - 1) * space.skip_f2,
+            )
+    else:
+        initial_index = int(space.states[0, 0, n_init])
+        empty_parts, empty_states, empty_values = (
+            [None] * num_rows,
+            [0] * num_rows,
+            [-math.inf] * num_rows,
+        )
+        empty_parts[initial_row], empty_states[initial_row], empty_values[initial_row] = (
+            initial_parts,
+            initial_index,
+            initial_value,
+        )
+        parts = [[empty_parts] * num_cols for _ in range(F + 1)]
+        states = [[empty_states] * num_cols for _ in range(F + 1)]
+        score = [[empty_values] * num_cols for _ in range(F + 1)]
 
     match_scores, matchable = match_scores.tolist(), matchable.tolist()
     for f in range(F):
@@ -5621,8 +5727,12 @@ def _align_one_state(
         )
         return [b[3] for b in best], [b[4] for b in best]
 
+    continuing = (not allow_start) and (initial_state["F_total"] > 0)
+
     def trace(i, j, row):
-        steps = _traceback(moves_at, i, j, row, M, F, L_M_1)
+        steps = _traceback(
+            moves_at, i, j, row, M, F, L_M_1, continuing=continuing
+        )
         return steps, (
             _one_state_matrices(space, parts, states, score)
             if return_matrices
@@ -5678,7 +5788,9 @@ def calculate_modified_bellman_ford(
 
     A run of g fingers skipped between two matches costs skip_penalty_f1 + (g-1) * skip_penalty_f2.
     Every penalty is affine (a first unit, then each further one), given as a number >= 0, and
-    subtracted. Nothing before the first match or after the last one is charged.
+    subtracted. In local alignment, nothing before the first match or after the last one is charged;
+    when continuing an alignment globally (alignment_type="global" with initial_state["F_total"] > 0),
+    gaps and skipped fingers from the end of that alignment are charged.
 
     The score of an alignment is ::
 
@@ -5853,7 +5965,10 @@ def calculate_modified_bellman_ford(
 
     # The alignment's parts and score, from its moves (the DP keeps only what its choices need)
     rules = _state_space(M, *penalties, 1)
-    mbf_state, mbf_score = _path_state(best_steps, rules, best_scores, initial_state)
+    continuing = (not local) and (initial_state["F_total"] > 0)
+    mbf_state, mbf_score = _path_state(
+        best_steps, rules, best_scores, initial_state, continuing=continuing
+    )
     if profile:  # The number of matches was chosen: Its penalty is part of the score
         mbf_score -= match_count_penalty * n
     mbf_score = float(mbf_score)  # Final score

@@ -820,7 +820,7 @@ def _bundle_payload(out: RunOutput) -> dict[str, Any]:
             ),
             "error": np.asarray([e.error for e in sel.entries]),
             "r2": np.asarray([e.r2 for e in sel.entries]),
-            "objective": np.asarray([e.penalized(sel.alpha) for e in sel.entries]),
+            "objective": np.asarray([e.penalized(sel.alpha_abs) for e in sel.entries]),
             "effective_n_components": np.asarray(
                 [e.effective_n_components for e in sel.entries], dtype=np.int64
             ),
@@ -1041,7 +1041,12 @@ def merge_outputs(outdir: str, tags: Sequence[str], final_tag: str = "") -> None
     parts = [p for p in parts if os.path.isfile(p)]
     if parts:
         target = os.path.join(outdir, f"results{final_tag}.h5")
-        with h5py.File(target, "a") as dst:
+        mode = (
+            "a"
+            if any(os.path.abspath(p) == os.path.abspath(target) for p in parts)
+            else "w"
+        )
+        with h5py.File(target, mode) as dst:
             dst.attrs["format"] = COMBINED_FORMAT
             for p in parts:
                 if os.path.abspath(p) == os.path.abspath(target):
@@ -1420,8 +1425,8 @@ def _run_units(
 
 def _worker(args):
     units, cfg, outdir, kw = args
-    _, summaries, skipped = _run_units(units, cfg, outdir, **kw)
-    return summaries, skipped
+    outs, summaries, skipped = _run_units(units, cfg, outdir, **kw)
+    return outs, summaries, skipped
 
 
 def run_many(
@@ -1525,6 +1530,7 @@ def run_many(
                         device=dev,
                         tag=tags[w],
                         positions=parts[w],
+                        keep_outputs=keep_outputs,
                         threads=1 if dev == "cpu" else None,
                     ),
                 )
@@ -1532,12 +1538,18 @@ def run_many(
         ctx = mp.get_context("spawn")
         with ctx.Pool(workers) as pool:
             results = pool.map(_worker, jobs)
-        summaries = [r for res in results for r in res[0]]
-        skipped = [r for res in results for r in res[1]]
+        raw_outs = [o for res in results for o in res[0]]
+        summaries = [r for res in results for r in res[1]]
+        skipped = [r for res in results for r in res[2]]
         if outdir and combined_output:
             merge_outputs(outdir, tags, final_tag=tag)
         # back to input order (workers took interleaved slices)
-        summaries.sort(key=lambda r: r.pop("_pos"))
+        order = sorted(range(len(summaries)), key=lambda i: summaries[i]["_pos"])
+        summaries = [summaries[i] for i in order]
+        for r in summaries:
+            r.pop("_pos", None)
+        if keep_outputs:
+            outs = [raw_outs[i] for i in order]
     if summaries_out is not None:
         summaries_out.extend(summaries)
     if outdir:

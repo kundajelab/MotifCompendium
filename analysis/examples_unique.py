@@ -218,6 +218,7 @@ def main() -> None:
     output_dir = args.output_dir or os.path.join(args.run_dir, "analysis", "examples_unique")
     examples_dir = os.path.join(args.run_dir, "analysis", "examples")
     os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(examples_dir, exist_ok=True)
     encode_path = examples.encode_mc_path(args.run_dir)
     encode = examples.read_metadata(encode_path)  # its rows: the file's
     ref = examples.read_metadata(args.ref_direct)

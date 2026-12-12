@@ -45,6 +45,8 @@ def plot_similarity_distribution(
             block = mc.similarity[start : start + rows_per_block]
             rows, cols = np.nonzero((block >= val) & (block < val + tolerance))
             for i, j in zip((rows + start).tolist(), cols.tolist()):
+                if i == j:
+                    continue
                 if not (label[i] or label[j]):
                     label[i] = f"Similarity {val} example {p}"
                     label[j] = f"Similarity {val} example {p}"
@@ -167,8 +169,7 @@ def judge_clustering(
     axs[0].set_title("lowest intra-cluster similarities")
     axs[0].set_xlim(0, 1)  # Shared
     # Plot inter-cluster similarities
-    triu = np.triu(clustering_quality, k=1)
-    triu = triu[triu != 0]
+    triu = clustering_quality[np.triu_indices_from(clustering_quality, k=1)]
     triu = np.sort(triu)
     sns.histplot(triu, ax=axs[1], stat="proportion", kde=True, bins=bins)
     axs[1].set_title("highest inter-cluster similarities")
@@ -247,7 +248,8 @@ def cluster_grouping_upset_plot(
         Requires package upsetplot to run.
         Consider running with argument min_subset_size.
     """
-    # Row positions per cluster (NaN dropped, as mc[clustering] == NaN selects nothing)
+    if mc.metadata[clustering].isna().any():
+        raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
     cluster_rows = mc.metadata.groupby(clustering, sort=False, observed=True).indices
     grouping_series = mc[grouping]
     membership_lists = [

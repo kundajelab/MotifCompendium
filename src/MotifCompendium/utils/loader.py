@@ -237,6 +237,8 @@ def load_modisco(
                         f"{pattern_posneg}.{pattern}",
                         pattern_posneg,
                     )
+    if len(motifs) == 0:
+        raise ValueError(f"No motifs found in Modisco file {modisco_file}.")
     # Concatenate motifs and create metadata
     motifs = (
         np.stack(motifs, axis=0) if len(motifs) > 1 else motifs[0][np.newaxis, :, :]
@@ -383,9 +385,19 @@ def _normalized_motif_from_seqlets(seqlets: np.ndarray) -> np.ndarray:
     Returns:
         An (L, 4) sequence importance matrix.
     """
-    normalized_seqlets = seqlets / np.sum(np.abs(seqlets), axis=(1, 2), keepdims=True)
+    dtype = seqlets.dtype if np.issubdtype(seqlets.dtype, np.floating) else np.float64
+    seqlets_f = np.asarray(seqlets, dtype=dtype)
+    norms = np.sum(np.abs(seqlets_f), axis=(1, 2), keepdims=True)
+    normalized_seqlets = np.divide(
+        seqlets_f, norms, out=np.zeros_like(seqlets_f), where=(norms != 0)
+    )
     averaged_normalized_seqlets = np.mean(normalized_seqlets, axis=0)
-    motif = averaged_normalized_seqlets / np.sum(np.abs(averaged_normalized_seqlets))
+    avg_norm = np.sum(np.abs(averaged_normalized_seqlets))
+    motif = (
+        averaged_normalized_seqlets / avg_norm
+        if avg_norm != 0
+        else np.zeros_like(averaged_normalized_seqlets)
+    )
     return motif
 
 
@@ -484,6 +496,8 @@ def _load_pfm_file_pfm_format(
     # Submit the last motif
     if active_motif and len(current_motif["A"]) > 0:
         _submit(current_motif, current_motif_name)
+    if len(motifs) == 0:
+        raise ValueError(f"No motifs found in PFM file {pfm_file}.")
     # Concatenate motifs and create metadata
     motifs = [utils_motif.pad_motif(x, longest_motif_length) for x in motifs]
     motifs = (
@@ -506,58 +520,100 @@ def _load_meme_file_meme_format(
     active_motif = False
     looking_for_motif_info = False
     longest_motif_length = -1
+    expected_w: int | None = None
+    num_bases_remaining: int | None = None
+
+    def _submit_current() -> None:
+        nonlocal longest_motif_length, active_motif
+        current_motif_np = pd.DataFrame(current_motif).to_numpy()
+        if motif_length is not None:
+            current_motif_np = utils_motif.resize_motif(
+                current_motif_np, motif_length, ic=True
+            )
+        longest_motif_length = max(longest_motif_length, current_motif_np.shape[0])
+        motifs.append(current_motif_np)
+        names.append(current_motif_name)
+        active_motif = False
+
     # Parse file
     with open(meme_file, "r") as f:
         for line in f:
             x = line.strip()
             if not x:  # Skip blank lines
                 continue
+            if active_motif and not looking_for_motif_info:
+                tokens = x.split()
+                parsed = None
+                if len(tokens) == 4:
+                    try:
+                        parsed = tuple(float(tok) for tok in tokens)
+                    except ValueError:
+                        parsed = None
+                if num_bases_remaining is not None:
+                    if parsed is None:
+                        raise ValueError(
+                            f"Truncated motif {current_motif_name!r}: expected "
+                            f"{expected_w} rows, got {len(current_motif['A'])}."
+                        )
+                    a, c, g, t = parsed
+                    current_motif["A"].append(a)
+                    current_motif["C"].append(c)
+                    current_motif["G"].append(g)
+                    current_motif["T"].append(t)
+                    num_bases_remaining -= 1
+                    if num_bases_remaining == 0:
+                        _submit_current()
+                    continue
+                if parsed is not None:
+                    a, c, g, t = parsed
+                    current_motif["A"].append(a)
+                    current_motif["C"].append(c)
+                    current_motif["G"].append(g)
+                    current_motif["T"].append(t)
+                    continue
+                if len(current_motif["A"]) > 0:
+                    _submit_current()
+                else:
+                    active_motif = False
             # A MOTIF line starts a motif (a previous MOTIF without a matrix is dropped)
             if (not active_motif) or (looking_for_motif_info and x.startswith("MOTIF")):
                 if x.startswith("MOTIF"):
                     active_motif = True
                     current_motif_name = _meme_motif_name(x)
                     looking_for_motif_info = True
-            else:
-                if looking_for_motif_info:
-                    if not x.startswith("letter-probability matrix"):
-                        continue
-                    motif_info = x.split(":", 1)[1]
-                    motif_info_dict = dict()
-                    for key, value in re.findall(r"(\S+?)=\s*(\S+)", motif_info):
-                        motif_info_dict[key + "="] = (
-                            int(float(value))
-                            if float.is_integer(float(value))
-                            else float(value)
+            elif looking_for_motif_info:
+                if not x.startswith("letter-probability matrix"):
+                    continue
+                motif_info = x.split(":", 1)[1] if ":" in x else ""
+                motif_info_dict = dict()
+                for key, value in re.findall(r"(\S+?)=\s*(\S+)", motif_info):
+                    motif_info_dict[key + "="] = (
+                        int(float(value))
+                        if float.is_integer(float(value))
+                        else float(value)
+                    )
+                alength = motif_info_dict.get("alength=", 4)
+                if alength != 4:
+                    raise ValueError(f"Expected alength=4, got {alength}.")
+                expected_w = motif_info_dict.get("w=")
+                if expected_w is not None:
+                    if not isinstance(expected_w, int) or expected_w <= 0:
+                        raise ValueError(
+                            f"Invalid motif width w={expected_w!r} for {current_motif_name!r}."
                         )
-                    assert motif_info_dict["alength="] == 4
-                    num_bases_remaining = motif_info_dict["w="]
-                    looking_for_motif_info = False
-                    current_motif = {"A": [], "C": [], "G": [], "T": []}
-                else:
-                    # read line
-                    a, c, g, t = x.split()
-                    a, c, g, t = float(a), float(c), float(g), float(t)
-                    current_motif["A"].append(a)
-                    current_motif["C"].append(c)
-                    current_motif["G"].append(g)
-                    current_motif["T"].append(t)
-                    num_bases_remaining -= 1
-                    # if motif over --> submit and restart
-                    if num_bases_remaining == 0:
-                        # submit
-                        current_motif_np = pd.DataFrame(current_motif).to_numpy()
-                        if motif_length is not None:
-                            current_motif_np = utils_motif.resize_motif(
-                                current_motif_np, motif_length, ic=True
-                            )
-                        longest_motif_length = max(
-                            longest_motif_length, current_motif_np.shape[0]
-                        )
-                        motifs.append(current_motif_np)
-                        names.append(current_motif_name)
-                        # restart
-                        active_motif = False
+                num_bases_remaining = expected_w
+                looking_for_motif_info = False
+                current_motif = {"A": [], "C": [], "G": [], "T": []}
+    if active_motif and not looking_for_motif_info:
+        if num_bases_remaining is not None and num_bases_remaining > 0:
+            raise ValueError(
+                f"Truncated motif {current_motif_name!r}: expected {expected_w} rows, "
+                f"got {len(current_motif['A'])}."
+            )
+        if num_bases_remaining is None and len(current_motif["A"]) > 0:
+            _submit_current()
+    if len(motifs) == 0:
+        raise ValueError(f"No motifs found in MEME file {meme_file}.")
     # Concatenate motifs and create metadata
     motifs = [utils_motif.pad_motif(x, longest_motif_length) for x in motifs]
     motifs = (

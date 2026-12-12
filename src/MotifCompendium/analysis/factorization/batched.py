@@ -207,9 +207,10 @@ def a_step(
         converged = converged | conv
         active = active & ~conv
 
-    use_best = (f_best <= f_cur) if monotone else xp.zeros(batch, dtype=bool)
+    use_best = (~(f_cur < f_best)) if monotone else xp.zeros(batch, dtype=bool)
     A_out = xp.where(_bcast(use_best, 2), A_best, A)
-    f_out = xp.where(bad, xp.maximum(obj(A), 0.0), xp.minimum(f_best, f_cur))
+    f_sel = xp.where(use_best, f_best, f_cur)
+    f_out = xp.where(bad, xp.maximum(obj(A), 0.0), f_sel)
     return A_out, f_out, n_iter, converged | bad
 
 
@@ -267,7 +268,7 @@ def _a_step_fused(Rm, G, sq, A0, rowmask, *, max_iter, tol, monotone, xp):
     )
 
 
-def _b_step_nonneg_fused(G, C, B, *, max_iter, tol, xp):
+def _b_step_nonneg_fused(G, C, B, *, scale, max_iter, tol, xp):
     """:func:`b_step_nonneg` on the GPU: one block per element runs the whole
     NNLS FISTA loop (:func:`MotifCompendium.analysis.factorization.gpu_kernels.nnls_loop`).
     """
@@ -277,6 +278,7 @@ def _b_step_nonneg_fused(G, C, B, *, max_iter, tol, xp):
     E = R_ * S_
     Gf = xp.ascontiguousarray(G).reshape(E, M, M)
     Cf = xp.ascontiguousarray(C).reshape(E, M, D)
+    scf = xp.ascontiguousarray(scale, dtype=xp.float64).reshape(E)
     lam = _lam_max(Gf, xp)
     bad = ~xp.isfinite(lam) | (lam <= 0)
     half_step = xp.where(bad, 0.0, 1.0 / xp.where(bad, 1.0, lam)) * 0.5
@@ -286,6 +288,7 @@ def _b_step_nonneg_fused(G, C, B, *, max_iter, tol, xp):
         Cf,
         half_step,
         bad,
+        scale=scf,
         max_iter=max_iter,
         tol=tol,
     )
@@ -295,7 +298,17 @@ def _b_step_nonneg_fused(G, C, B, *, max_iter, tol, xp):
 # --------------------------------------------------------------------------- #
 # B-steps
 # --------------------------------------------------------------------------- #
-def b_step_nonneg(A, X, B0=None, *, max_iter: int = 500, tol: float = 1e-11, xp=np):
+def b_step_nonneg(
+    A,
+    X,
+    B0=None,
+    *,
+    ridge: float = 0.0,
+    sq=None,
+    max_iter: int = 500,
+    tol: float = 1e-11,
+    xp=np,
+):
     """``min_B ||X - A B||^2`` s.t. ``B >= 0``, batched projected FISTA.
 
     ``A`` ``(..., N, M)``, ``X`` ``(..., N, D)`` (broadcast against ``A``'s batch
@@ -305,12 +318,20 @@ def b_step_nonneg(A, X, B0=None, *, max_iter: int = 500, tol: float = 1e-11, xp=
     At = xp.swapaxes(A, -1, -2)
     G = At @ A
     C = At @ X
+    if ridge > 0:
+        M = G.shape[-1]
+        tr = xp.trace(G, axis1=-2, axis2=-1)
+        G = G + _bcast(ridge * tr / max(M, 1), 2) * xp.eye(M, dtype=G.dtype)
     batch = G.shape[:-2]
     dt = C.dtype
+    sq_arr = _sum2(X * X, xp) if sq is None else xp.asarray(sq, dtype=xp.float64)
+    scale = xp.maximum(xp.broadcast_to(sq_arr, batch), 1e-30)
     B = xp.maximum(B0 if B0 is not None else _pinv_sym(G, xp) @ C, 0.0).astype(dt)
     B = xp.broadcast_to(B, C.shape).copy() if B.shape != C.shape else B
     if _on_gpu(xp) and C.ndim == 4 and G.shape[-1] <= _gpu_max_m():
-        return _b_step_nonneg_fused(G, C, B, max_iter=max_iter, tol=tol, xp=xp)
+        return _b_step_nonneg_fused(
+            G, C, B, scale=scale, max_iter=max_iter, tol=tol, xp=xp
+        )
     lam = _lam_max(G, xp)
     bad = ~xp.isfinite(lam) | (lam <= 0)
     half_step = _bcast(
@@ -323,7 +344,6 @@ def b_step_nonneg(A, X, B0=None, *, max_iter: int = 500, tol: float = 1e-11, xp=
     f_cur = f(B)
     Y = B.copy()
     t = xp.ones(batch, dtype=xp.float64)
-    scale = xp.maximum(xp.abs(f_cur), 1e-30)
     active = ~bad
     gpu = _on_gpu(xp)
     for it in range(max_iter):
@@ -540,7 +560,9 @@ def fit_batch(
             Rm, G, sqw, A, rmw, max_iter=inner_max_iter, tol=inner_tol, xp=xp
         )
         if nonneg_basis:
-            B_new = b_step_nonneg(A_new, Xw, B, tol=nnls_tol, xp=xp)
+            B_new = b_step_nonneg(
+                A_new, Xw, B, ridge=ridge, sq=sqw, tol=nnls_tol, xp=xp
+            )
             err, R2, G2 = expansion_error(A_new, B_new, Xw, sqw, xp=xp)
         elif ridge > 0:
             B_new, _ = b_step_lstsq(A_new, Xw, ridge, xp=xp)
@@ -549,21 +571,29 @@ def fit_batch(
             B_new, AtX = b_step_lstsq(A_new, Xw, xp=xp)
             err = xp.maximum(sqw - _sum2(B_new * AtX, xp), 0.0)
             R2 = G2 = None
+        obj = (
+            err
+            + (ridge * _sum2(A_new * A_new, xp) / max(M, 1))
+            * _sum2(B_new * B_new, xp)
+            if ridge > 0
+            else err
+        )
         a4 = _bcast(active, 2)
         A = xp.where(a4, A_new, A)
         B = xp.where(a4, B_new, B)
         hist[:, :, it - 1] = xp.where(active, err, xp.nan)
-        better = active & (err < best_err)
+        better = active & (obj < best_err)
         best_A = xp.where(_bcast(better, 2), A, best_A)
         best_B = xp.where(_bcast(better, 2), B, best_B)
-        best_err = xp.where(better, err, best_err)
+        best_err = xp.where(better, obj, best_err)
 
         changed = xp.zeros_like(active)
         if reinit_unused and it <= half:
             A, B, changed = _respawn(Xw, A, B, rmw, nvw, active, xp)
         keep_going = active & ~changed
-        conv = keep_going & ((prev - err) / scw < tol)
-        prev = xp.where(keep_going, err, prev)
+        rel = (prev - obj) / scw
+        conv = keep_going & (xp.abs(rel) < tol)
+        prev = xp.where(keep_going, obj, prev)
         prev = xp.where(changed, xp.inf, prev)
         n_iter = xp.where(active, it, n_iter)
         converged = converged | conv

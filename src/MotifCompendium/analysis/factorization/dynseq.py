@@ -210,13 +210,13 @@ def _glyph_collection(
         if base is None:
             continue
         if flip_negative or v > 0:
-            tr = Affine2D().scale(width, v).translate(x0 + i + (1 - width) / 2.0, 0.0)
+            tr = Affine2D().scale(width, v).translate(x0 + i - width / 2.0, 0.0)
         else:  # upright but hanging below the baseline
             tr = (
                 Affine2D()
                 .translate(0.0, -1.0)
                 .scale(width, abs(v))
-                .translate(x0 + i + (1 - width) / 2.0, 0.0)
+                .translate(x0 + i - width / 2.0, 0.0)
             )
         paths.append(tr.transform_path(base))
         if not single:
@@ -918,12 +918,15 @@ def dynseq_from_model(
         recon_scaled = shap_8_to_4_signed(recon_scaled)
 
     source = X_scaled if scaled else X
+    recon_source = (
+        recon_scaled if scaled else recon_scaled * bundle.row_scales[:, None, None]
+    )
     if aggregate:
         tracks, sel = aggregate_tracks(
             source, label_names, max_tracks=max_tracks, short_names=short_names
         )
         recon_tracks, _ = aggregate_tracks(
-            recon_scaled, label_names, max_tracks=max_tracks
+            recon_source, label_names, max_tracks=max_tracks
         )
     else:
         sel = select_tracks(

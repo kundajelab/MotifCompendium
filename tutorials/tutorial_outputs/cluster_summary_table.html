@@ -857,7 +857,8 @@ function applyF(isInit){
     if(sortC===null) return;
     const sc=COLS[sortC];
     fRows.sort((a,b)=>{
-      let av=a[sc]??'',bv=b[sc]??'';
+      const ea=edits[a[COLS[0]]]?.[sc],eb=edits[b[COLS[0]]]?.[sc];
+      let av=(ea!==undefined?ea:a[sc])??'',bv=(eb!==undefined?eb:b[sc])??'';
       const na=parseFloat(av),nb=parseFloat(bv);
       if(!isNaN(na)&&!isNaN(nb)){av=na;bv=nb;}else{av=String(av).toLowerCase();bv=String(bv).toLowerCase();}
       return av<bv?(sortA?-1:1):av>bv?(sortA?1:-1):0;
@@ -963,13 +964,31 @@ function formatCellText(value){
 
 function hasImageData(value){ return value!=null&&String(value).trim()!==''; }
 
+function escapeHtml(s){
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
 function sanitizeLinks(html){
-  return html.replace(/<a\s([^>]*)>([\s\S]*?)<\/a>/gi,(match,attrs,inner)=>{
-    const href   =(attrs.match(/href\s*=\s*["']([^"']*)["']/i)||[])[1]||'';
-    const target =(attrs.match(/target\s*=\s*["']([^"']*)["']/i)||[])[1]||'_blank';
-    const safeInner=inner.replace(/</g,'&lt;');
-    return `<a href="${href.replace(/"/g,'&quot;')}" target="${target}" rel="noopener noreferrer">${safeInner}</a>`;
-  });
+  const re=/<a\s([^>]*)>([\s\S]*?)<\/a>/gi;
+  let out='', last=0, m;
+  while((m=re.exec(html))!==null){
+    out+=escapeHtml(html.slice(last,m.index));
+    const attrs=m[1], inner=m[2];
+    const rawHref=(attrs.match(/href\s*=\s*["']([^"']*)["']/i)||[])[1]||'';
+    const trimmed=rawHref.trim();
+    const safeHref=/^(?:https?:|mailto:|\/|#)/i.test(trimmed)?trimmed:'';
+    const rawTarget=(attrs.match(/target\s*=\s*["']([^"']*)["']/i)||[])[1]||'_blank';
+    const safeTarget=/^_(?:blank|self|parent|top)$/i.test(rawTarget)?rawTarget:'_blank';
+    const safeInner=escapeHtml(inner);
+    if(safeHref){
+      out+=`<a href="${escapeHtml(safeHref)}" target="${safeTarget}" rel="noopener noreferrer">${safeInner}</a>`;
+    } else {
+      out+=safeInner;
+    }
+    last=re.lastIndex;
+  }
+  out+=escapeHtml(html.slice(last));
+  return out;
 }
 
 function setCellText(td,text){
@@ -1030,9 +1049,18 @@ function render(){
         td.dataset.orig=origDisp;
         if(disp!==td.dataset.orig) td.classList.add('ed');
         td.addEventListener('input',()=>{
-          if(!edits[key]) edits[key]={};
-          edits[key][col]=td.textContent;
-          td.classList.toggle('ed',td.textContent!==td.dataset.orig);
+          const cur=td.textContent;
+          if(cur===td.dataset.orig){
+            if(edits[key]){
+              delete edits[key][col];
+              if(Object.keys(edits[key]).length===0) delete edits[key];
+            }
+            td.classList.remove('ed');
+          } else {
+            if(!edits[key]) edits[key]={};
+            edits[key][col]=cur;
+            td.classList.add('ed');
+          }
         });
       } else {
         setCellText(td,disp);

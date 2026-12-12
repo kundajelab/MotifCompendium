@@ -22,6 +22,8 @@ def compute_similarity_and_align(
     # Normalize motifs
     motifsA_normalized = _normalize_mtx(np.asarray(motifsA, dtype=dtype))
     motifsB_normalized = _normalize_mtx(np.asarray(motifsB, dtype=dtype))
+    badA = ~np.all(np.isfinite(motifsA_normalized), axis=(1, 2))
+    badB = ~np.all(np.isfinite(motifsB_normalized), axis=(1, 2))
     # Forward similarity
     sim_1, sim_1_alignment = _compute_similarity(
         motifsA_normalized, motifsB_normalized
@@ -37,6 +39,12 @@ def compute_similarity_and_align(
     sim, alignment_rc, alignment_h = _get_alignment_over_rc(
         sim_1, sim_1_alignment, sim_2, sim_2_alignment
     )
+    # Propagate NaN for non-finite motifs instead of leaving -inf
+    if badA.any() or badB.any():
+        bad = badA[:, None] | badB[None, :]
+        sim = np.where(bad, np.nan, sim)
+        alignment_rc = np.where(bad, False, alignment_rc)
+        alignment_h = np.where(bad, 0, alignment_h)
     # Guarantee similarity properties
     alignment_h[sim == 0] = (
         0  # When 0 similarity, set alignment to 0 for alignment symmetry properties

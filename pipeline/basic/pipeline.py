@@ -450,9 +450,9 @@ def apply_filter_threshold(
     Returns:
         None
     """
-    # Filters on the number of FiNeMo hits: Skipped if no FiNeMo paths are provided (see add_num_hits)
-    if metric == MetadataCols.num_hits_col and metric not in mc.columns():
-        logging.info(f"Skipping filter on {metric}: no FiNeMo paths provided")
+    # Filters on optional count columns (num_hits without FiNeMo paths, num_seqlets on PFM inputs)
+    if metric in (MetadataCols.num_hits_col, "num_seqlets") and metric not in mc.columns():
+        logging.info(f"Skipping filter on {metric}: column not present in metadata")
         return
 
     if override is True:
@@ -1085,9 +1085,8 @@ if __name__ == "__main__":
     ### CLUSTERING ---------------------------------------------------------------
     # Set options
     if args.sim_scan:
-        sim_thresholds = args.sim_scan
-        if args.sim_threshold not in sim_thresholds:
-            sim_thresholds.append(args.sim_threshold)
+        sim_thresholds = [t for t in args.sim_scan if t != args.sim_threshold]
+        sim_thresholds.append(args.sim_threshold)
     else:
         sim_thresholds = [args.sim_threshold]
 

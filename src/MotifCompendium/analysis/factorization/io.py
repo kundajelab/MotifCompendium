@@ -240,6 +240,8 @@ def _read_stacked(path: str, head: str, r: int) -> ShapData:
             raise IndexError(f"cCRE index {r} out of range for {path} (R = {R})")
         n = int(g["n_experiments"][r]) if "n_experiments" in g else ds.shape[1]
         L = int(f["core_width"][r]) if "core_width" in f else ds.shape[3]
+        if L <= 0:
+            L = ds.shape[3]
         X = np.asarray(ds[r, :n, :, :L], dtype=np.float64)
         exps = (
             _decode(g["experiments"][r, :n])
@@ -286,12 +288,17 @@ def write_stacked(
             meta["ccre_id"].append(
                 str(a.get("ccre_id", os.path.splitext(os.path.basename(p))[0]))
             )
-            for k in ("chrom", "core_start", "core_end", "core_width"):
+            for k in ("chrom", "core_start", "core_end"):
                 meta[k].append(a.get(k, "" if k == "chrom" else -1))
             for h in heads:
                 shapes[h].append(
                     tuple(f[h]["shap_scores"].shape[::2]) if h in f else (0, 0)
                 )
+            cw = a.get("core_width", -1)
+            if cw is None or int(cw) <= 0:
+                inferred = [shapes[h][-1][1] for h in heads if shapes[h][-1][1] > 0]
+                cw = inferred[0] if inferred else -1
+            meta["core_width"].append(int(cw))
     R = len(files)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with h5py.File(out_path, "w") as out:
@@ -302,8 +309,10 @@ def write_stacked(
         for k in ("core_start", "core_end", "core_width"):
             out.create_dataset(k, data=np.asarray(meta[k], dtype=np.int64))
         for h in heads:
-            n_max = max(n for n, _ in shapes[h])
-            l_max = max(l for _, l in shapes[h])
+            n_max = max((n for n, _ in shapes[h]), default=0)
+            l_max = max((l for _, l in shapes[h]), default=0)
+            if n_max == 0 or l_max == 0:
+                continue
             g = out.create_group(h)
             ds = g.create_dataset(
                 "shap_scores",

@@ -694,6 +694,8 @@ if __name__ == "__main__":
         if args.time:
             start_time = time.time()
         mc = MotifCompendium.load(args.input_mc, safe=args.safe)
+        if "avgdist_summit" in mc.columns() and "avg_dist_from_summit" not in mc.columns():
+            mc.rename_columns({"avgdist_summit": "avg_dist_from_summit"})
         if args.verbose:
             logging.info(
                 f"Completed loading MotifCompendium object:\n"

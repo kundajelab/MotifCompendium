@@ -254,6 +254,7 @@ def solve_basis_nonneg(
     A: np.ndarray,
     X: np.ndarray,
     B_init: np.ndarray | None = None,
+    ridge: float = 0.0,
     max_iter: int = 500,
     tol: float = 1e-11,
 ) -> np.ndarray:
@@ -280,6 +281,7 @@ def solve_basis_nonneg(
         np.asarray(A, dtype=np.float64),
         np.asarray(X, dtype=np.float64),
         B0,
+        ridge=ridge,
         max_iter=max_iter,
         tol=tol,
     )

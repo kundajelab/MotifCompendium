@@ -169,6 +169,8 @@ def _calculate_filters(
     if (trim_length is not None) and (trim_importance is not None):
         raise ValueError("Cannot specify both trim_importance and trim_length.")
     motifs = mc.motifs
+    if not np.issubdtype(motifs.dtype, np.floating):
+        motifs = np.asarray(motifs, dtype=np.float64)
     if trim_length is not None:
         if not (isinstance(trim_length, (int, np.integer)) and trim_length > 0):
             raise ValueError("trim_length must be a positive integer.")
@@ -240,6 +242,8 @@ def _calculate_metrics(func):
     @functools.wraps(func)
     def wrapper(motifs, *args, trim_importance: float | int | None = None, **kwargs):
         utils_motif.validate_motif(motifs)
+        if not np.issubdtype(motifs.dtype, np.floating):
+            motifs = np.asarray(motifs, dtype=np.float64)
         # No trim
         if trim_importance is None:
             return decorated(motifs, *args, **kwargs)
@@ -582,21 +586,16 @@ def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
     return _dinucleotide_entropy(_prepare(x))  # As calculate_filters() prepares motifs
 
 
-def _dinucleotide_entropy(x: np.ndarray) -> np.ndarray:
-    """calculate_dinucleotide_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
-    # Calculate dinucleotide
-    L = x.shape[1]
-    even_idxs = np.arange(0, L, 2)
-    odd_idxs = np.arange(1, L, 2)
-    x_even = x[:, even_idxs, :]  # (N, L/2, 4)
-    x_odd = x[:, odd_idxs, :]  # (N, L/2, 4)
-    x_even = x_even[:, : x_odd.shape[1], :]  # Ensure even and odd lengths match
+def _dinucleotide_entropy_even(x: np.ndarray) -> np.ndarray:
+    """Dinucleotide entropy for an even-length (N, 2k, 4) motif stack."""
+    x_even = x[:, 0::2, :]  # (N, k, 4)
+    x_odd = x[:, 1::2, :]  # (N, k, 4)
     dinucleotide = (
         x_even[:, :, :, np.newaxis] @ x_odd[:, :, np.newaxis, :]
-    )  # (N, L/2, 4, 4)
+    )  # (N, k, 4, 4)
     dinucleotide = np.reshape(
         dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], x.shape[2] ** 2)
-    )  # (N, L/2, 16)
+    )  # (N, k, 16)
     dinucleotide_sum = np.sum(dinucleotide, axis=(1, 2), keepdims=True)
     dinucleotide = np.divide(
         dinucleotide,
@@ -616,6 +615,20 @@ def _dinucleotide_entropy(x: np.ndarray) -> np.ndarray:
         axis=-1
     )  # (N, )
     return across_position_entropy * (1 - across_base_entropy)
+
+
+def _dinucleotide_entropy(x: np.ndarray) -> np.ndarray:
+    """calculate_dinucleotide_entropy() of a (N, L, 4) stack of non-negative, L1-normalized motifs."""
+    L = x.shape[1]
+    if L < 2:
+        return np.zeros(x.shape[0], dtype=float)
+    if L % 2 == 0:
+        return _dinucleotide_entropy_even(x)
+    # Odd lengths: average both phase offsets (dropping last vs dropping first) for strand symmetry
+    return 0.5 * (
+        _dinucleotide_entropy_even(x[:, :-1, :])
+        + _dinucleotide_entropy_even(x[:, 1:, :])
+    )
 
 
 @_calculate_metrics
@@ -660,9 +673,8 @@ def _dinucleotide_alternating_composition(x: np.ndarray) -> np.ndarray:
     L = x.shape[1]
     even_idxs = np.arange(0, L, 2)
     odd_idxs = np.arange(1, L, 2)
-    x_even = x[:, even_idxs, :]  # (N, L/2, 4)
-    x_odd = x[:, odd_idxs, :]  # (N, L/2, 4)
-    x_even = x_even[:, : x_odd.shape[1], :]  # Ensure even and odd lengths match
+    x_even = x[:, even_idxs, :]  # (N, ceil(L/2), 4)
+    x_odd = x[:, odd_idxs, :]  # (N, floor(L/2), 4)
     x_even_bases = np.sum(x_even, axis=1)  # (N, 4)
     x_odd_bases = np.sum(x_odd, axis=1)  # (N, 4)
     # Compute dinucleotide composition

@@ -175,7 +175,9 @@ def _pairwise_reconstruction_distance(
     if metric == "cosine":
         x_norm = np.linalg.norm(X, axis=1)
         num = XBt @ refs.T
-        den = np.maximum(x_norm[:, None] * np.sqrt(ref_sq)[None, :], 1e-30)
+        den = np.maximum(
+            x_norm[:, None] * np.sqrt(np.maximum(ref_sq, 0.0))[None, :], 1e-30
+        )
         return 1.0 - num / den
     if metric == "l1":
         # No low-rank shortcut for L1: materialise the reference reconstructions.
@@ -217,16 +219,22 @@ def _face_fits(G, Q_host, x_sq, S: np.ndarray, a0, max_iter: int, tol: float):
         return xp.maximum(f(xp.ones((n, S.shape[0], 1))), 0.0)
     lip = 2.0 * np.linalg.eigvalsh(Qk_host)[:, -1]
     step = xp.asarray(1.0 / np.maximum(lip, 1e-300))[None, :, None]
-    a, y, t = a0, a0.copy(), 1.0
+    a, y = a0, a0.copy()
+    t = xp.ones((n, S.shape[0], 1), dtype=xp.float64)
     for _ in range(max_iter):
         grad = 2.0 * (xp.einsum("skl,nsl->nsk", Qk, y) - gk)
         a_new = project_to_simplex(y - step * grad)
-        t_new = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * t * t))
-        y = a_new + ((t - 1.0) / t_new) * (a_new - a)
-        done = float(xp.max(xp.abs(a_new - a))) <= tol
-        a, t = a_new, t_new
-        if done:
+        rs = xp.einsum("nsk,nsk->ns", y - a_new, a_new - a) > 0
+        if not bool(rs.any()) and float(xp.max(xp.abs(a_new - y))) <= tol:
+            a = a_new
             break
+        rs3 = rs[..., None]
+        t_new = 0.5 * (1.0 + xp.sqrt(1.0 + 4.0 * t * t))
+        beta = (t - 1.0) / t_new
+        a_next = xp.where(rs3, a, a_new)
+        y = xp.where(rs3, a, a_new + beta * (a_new - a))
+        t = xp.where(rs3, 1.0, t_new)
+        a = a_next
     return xp.maximum(xp.minimum(f(a), f(a0)), 0.0)
 
 

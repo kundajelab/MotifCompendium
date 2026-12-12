@@ -1721,12 +1721,20 @@ class MotifCompendium:
         ]
 
     def _largest_clusters_first(self, column: str) -> None:
-        """Renumbers the clusters in column by size: cluster 0 is the largest."""
-        sorted_clusters = self.metadata[column].value_counts().index.tolist()
+        """Renumbers the clusters in column by size: cluster 0 is the largest.
+
+        The unclustered sentinel -1 (left for rows whose cluster_within value was NaN)
+        is preserved rather than renumbered into a regular cluster.
+        """
+        sorted_clusters = [
+            c for c in self.metadata[column].value_counts().index.tolist() if c != -1
+        ]
         cluster_map = {
             old_cluster: new_cluster
             for new_cluster, old_cluster in enumerate(sorted_clusters)
         }
+        if (self.metadata[column] == -1).any():
+            cluster_map[-1] = -1
         self.metadata[column] = self.metadata[column].map(cluster_map)
 
     def clustering_quality(
@@ -1807,6 +1815,8 @@ class MotifCompendium:
 
             With a single cluster, the external statistics are NaN.
         """
+        if self.metadata[clustering].isna().any():
+            raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
         # Cache cluster --> idxs dictionary
         ci_idxs = defaultdict(list)
         for motif_idx, cluster in enumerate(self.metadata[clustering]):
@@ -2155,6 +2165,8 @@ class MotifCompendium:
             weights = self.metadata[weight_col].to_numpy()
         else:
             weights = None
+        if self.metadata[clustering].isna().any():
+            raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
         # Cache cluster --> idxs dictionary
         cluster_idxs = defaultdict(list)
         for i, c in enumerate(self.metadata[clustering]):
@@ -2454,10 +2466,13 @@ class MotifCompendium:
         if not chunks:
             raise ValueError("No rc chunks found in HTML file.")
 
-        meta_match = re.search(r"const _META\s*=\s*(\{[\s\S]*?\});", html_content)
-        if not meta_match:
+        meta_marker = re.search(r"const _META\s*=\s*", html_content)
+        if not meta_marker:
             raise ValueError("Could not find _META in HTML file.")
-        meta = json.loads(meta_match.group(1))
+        try:
+            meta, _ = json.JSONDecoder().raw_decode(html_content, meta_marker.end())
+        except json.JSONDecodeError as e:
+            raise ValueError("Could not parse _META JSON in HTML file.") from e
 
         columns = meta["columns"]
         image_column = meta["image_column"]
@@ -2708,7 +2723,9 @@ class MotifCompendium:
                 logo_plotting_kws=logo_plotting_kws,
             )
         # Build table
-        columns = ["logo (fwd)", "logo (rev)"] + columns
+        columns = ["logo (fwd)", "logo (rev)"] + [
+            c for c in columns if c not in ("logo (fwd)", "logo (rev)")
+        ]
         table_columns = []
         image_column = []
         for c in columns:

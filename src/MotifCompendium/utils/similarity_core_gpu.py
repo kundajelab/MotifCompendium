@@ -29,6 +29,8 @@ def compute_similarity_and_align(
     motifsB_norm[motifsB_norm == 0] = 1
     motifsA_normalized = motifsA_cp / motifsA_norm
     motifsB_normalized = motifsB_cp / motifsB_norm
+    badA = ~cp.all(cp.isfinite(motifsA_normalized), axis=(1, 2))
+    badB = ~cp.all(cp.isfinite(motifsB_normalized), axis=(1, 2))
     del motifsA_cp, motifsB_cp, motifsA_norm, motifsB_norm  # Free up memory
     # Forward similarity
     sim_1, sim_1_alignment = _compute_similarity(
@@ -48,6 +50,12 @@ def compute_similarity_and_align(
     cp.minimum(sim, 1, out=sim)  # Cosine similarity: rounding (float32) can exceed 1
     alignment_rc = cp.argmax(sim_12, axis=0)
     alignment_h = cp.where(alignment_rc == 0, sim_1_alignment, sim_2_alignment)
+    # Propagate NaN for non-finite motifs instead of leaving -inf
+    if bool(badA.any()) or bool(badB.any()):
+        bad = badA[:, None] | badB[None, :]
+        sim = cp.where(bad, cp.nan, sim)
+        alignment_rc = cp.where(bad, 0, alignment_rc)
+        alignment_h = cp.where(bad, 0, alignment_h)
     # Guarantee similarity properties
     alignment_h[sim == 0] = (
         0  # When 0 similarity, set alignment to 0 for alignment symmetry properties

@@ -51,6 +51,12 @@ def compute_similarities(
         if L != L0:
             raise ValueError("All motifs must have the same length.")
     # PREPROCESS
+    motif_stack_list = [
+        motif_stack
+        if np.issubdtype(motif_stack.dtype, np.floating)
+        else np.asarray(motif_stack, dtype=np.float64)
+        for motif_stack in motif_stack_list
+    ]
     if utils_config.get_ic_scaled_similarity():
         motif_stack_list = [
             utils_motif.ic_scale(motif_stack) for motif_stack in motif_stack_list
@@ -114,6 +120,10 @@ def compute_similarity_prealigned(
     if motif_stack_A.shape != motif_stack_B.shape:
         raise ValueError("motif_stack_A and motif_stack_B must have the same shape.")
     # PREPROCESS
+    if not np.issubdtype(motif_stack_A.dtype, np.floating):
+        motif_stack_A = np.asarray(motif_stack_A, dtype=np.float64)
+    if not np.issubdtype(motif_stack_B.dtype, np.floating):
+        motif_stack_B = np.asarray(motif_stack_B, dtype=np.float64)
     if utils_config.get_ic_scaled_similarity():
         motif_stack_A = utils_motif.ic_scale(motif_stack_A)  # IC scale
         motif_stack_B = utils_motif.ic_scale(motif_stack_B)  # IC scale

@@ -206,7 +206,11 @@ def export_meme(
             if (
                 probabilities
             ):  # |motif| normalized at each position; all-zero positions uniform
-                motif = np.abs(motif)
+                motif = np.abs(
+                    motif
+                    if np.issubdtype(motif.dtype, np.floating)
+                    else motif.astype(np.float64)
+                )
                 position_totals = np.sum(motif, axis=1, keepdims=True)
                 motif = np.divide(
                     motif,
@@ -256,6 +260,8 @@ def _cluster_average_motifs(
         weights = mc.metadata[weight_col].to_numpy()
     else:
         weights = None
+    if mc.metadata[clustering].isna().any():
+        raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
     # Cluster --> row positions
     cluster_idxs = defaultdict(list)
     for i, c in enumerate(mc.metadata[clustering]):

@@ -260,6 +260,8 @@ def cluster_on(
     # Check arguments
     if on not in mc.metadata.columns:
         raise KeyError(f"cluster_on {on} not in metadata.")
+    if mc.metadata[on].isna().any():
+        raise ValueError(f"Clustering column '{on}' contains NaN values.")
     if (cluster_within is not None) and (cluster_within not in mc.metadata.columns):
         raise KeyError(f"cluster_within {cluster_within} not in metadata.")
     utils_clustering._check_similarity_threshold(similarity_threshold)
@@ -443,6 +445,27 @@ def recursive(
     def reassign() -> None:
         """Reassigns the motifs, starting from the clustering in save_name."""
         if reassign_algorithm is None:
+            return
+        if (
+            cluster_within is not None
+            and not reassign_within
+            and mc.metadata[cluster_within].isna().any()
+        ):
+            valid_idxs = np.flatnonzero(mc.metadata[cluster_within].notna().to_numpy())
+            clusters = pd.Series(-1, index=mc.metadata.index)
+            if len(valid_idxs) > 0:
+                sub = mc[valid_idxs]
+                sub.cluster(
+                    reassign_algorithm,
+                    save_name=save_name,
+                    cluster_within=None,
+                    init_clustering_col=save_name,
+                    weight_col=weight_col,
+                    algorithm_kwargs=reassign_kwargs,
+                    largest_clusters_first=True,
+                )
+                clusters.iloc[valid_idxs] = sub.metadata[save_name].to_numpy()
+            mc.metadata[save_name] = clusters
             return
         mc.cluster(
             reassign_algorithm,
