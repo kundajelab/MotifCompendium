@@ -48,6 +48,8 @@ def plot_similarity_distribution(
             block = mc.similarity[start : start + rows_per_block]
             rows, cols = np.nonzero((block >= val) & (block < val + tolerance))
             for i, j in zip((rows + start).tolist(), cols.tolist()):
+                if i == j:
+                    continue
                 if not (label[i] or label[j]):
                     label[i] = f"Similarity {val} example {p}"
                     label[j] = f"Similarity {val} example {p}"
@@ -169,8 +171,7 @@ def judge_clustering(
     axs[0].set_title("lowest intra-cluster similarities")
     axs[0].set_xlim(0, 1)  # Shared
     # Plot inter-cluster similarities
-    triu = np.triu(clustering_quality, k=1)
-    triu = triu[triu != 0]
+    triu = clustering_quality[np.triu_indices_from(clustering_quality, k=1)]
     triu = np.sort(triu)
     sns.histplot(triu, ax=axs[1], stat="proportion", kde=True, bins=bins)
     axs[1].set_title("highest inter-cluster similarities")
@@ -249,7 +250,8 @@ def cluster_grouping_upset_plot(
         Requires package upsetplot to run.
         Consider running with argument min_subset_size.
     """
-    # Row positions per cluster (NaN dropped, as mc[clustering] == NaN selects nothing)
+    if mc.metadata[clustering].isna().any():
+        raise ValueError(f"Clustering column '{clustering}' contains NaN values.")
     cluster_rows = mc.metadata.groupby(clustering, sort=False, observed=True).indices
     grouping_series = mc[grouping]
     membership_lists = [
@@ -477,7 +479,9 @@ def export_compendium_meme(
                 warnings.warn(f"Skipping motif {name} in MEME export: nothing left after trimming.")
                 continue
             if probabilities:  # |motif| normalized at each position; all-zero positions uniform
-                motif = np.abs(motif)
+                motif = np.abs(
+                    motif if np.issubdtype(motif.dtype, np.floating) else motif.astype(np.float64)
+                )
                 position_totals = np.sum(motif, axis=1, keepdims=True)
                 motif = np.divide(
                     motif, position_totals, out=np.full_like(motif, 0.25), where=position_totals > 0
@@ -758,10 +762,9 @@ def assign_label_from_pfms(
           None indicating how the motif should be trimmed when plotting.
         (Note: logo_trimming and logo_length cannot both be given.)
     """
-    # Load PFM database, with same length as motifs
-    pfm_motifs, pfm_names = utils_loader.load_pfm(
-        pfm_file, motif_length=mc.motifs.shape[1]
-    )
+    # Load PFM database at its natural length (assign_label_from_motifs pads and
+    # compensates reverse-complement offsets with reference_offset)
+    pfm_motifs, pfm_names = utils_loader.load_pfm(pfm_file)
     # Assign labels
     mc.assign_label_from_motifs(
         reference_motifs=pfm_motifs,

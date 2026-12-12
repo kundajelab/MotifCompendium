@@ -56,15 +56,27 @@ def project_to_simplex(V: np.ndarray, out: np.ndarray | None = None) -> np.ndarr
     if m == 1:
         return xp.ones(V.shape, dtype=V.dtype)
 
-    U = -xp.sort(-V, axis=-1)                     # descending sort
-    cssv = xp.cumsum(U, axis=-1) - 1.0
-    ind = xp.arange(1, m + 1, dtype=V.dtype)
-    cond = U - cssv / ind > 0
+    # Shift-invariant: subtracting max when |max| is large prevents float
+    # cancellation in (cumsum - 1) without losing mantissa precision on small
+    # near-simplex entries when |max| <= 2.
+    vmax = xp.max(V, axis=-1, keepdims=True)
+    zero = xp.asarray(0.0, dtype=V.dtype)
+    two = xp.asarray(2.0, dtype=V.dtype)
+    shift = xp.where(xp.abs(vmax) > two, vmax, zero)
+    V_shift = V - shift
+    U = -xp.sort(-V_shift, axis=-1)                     # descending sort
+    one = xp.asarray(1.0, dtype=V_shift.dtype)
+    cssv = xp.cumsum(U, axis=-1) - one
+    ind = xp.arange(1, m + 1, dtype=V_shift.dtype)
+    cond = U - cssv / ind > zero
     # rho = index (1-based) of the last True; cond[..., 0] is always True
     # because U[..., 0] - (U[..., 0] - 1) = 1 > 0.
     rho = m - xp.argmax(cond[..., ::-1], axis=-1)
-    theta = xp.take_along_axis(cssv, (rho - 1)[..., None], axis=-1)[..., 0] / rho
-    res = xp.maximum(V - theta[..., None], 0.0, out=out)
+    theta = (
+        xp.take_along_axis(cssv, (rho - 1)[..., None], axis=-1)[..., 0]
+        / rho.astype(V_shift.dtype)
+    )
+    res = xp.maximum(V_shift - theta[..., None], zero, out=out)
     # Guard against tiny numerical drift in the sum-to-one constraint.
     res /= res.sum(axis=-1, keepdims=True)
     return res

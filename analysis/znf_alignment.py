@@ -68,6 +68,8 @@ def align(motif: np.ndarray, fingers: np.ndarray, flipped: bool) -> dict:
         f, l = int(match.group(1)), int(match.group(2))
         start = l - (M - 1)  # the target padded by M - 1 on either side
         rc = orient == "rev"  # "rev": the finger matched to its window's reverse complement
+        if rc:
+            f = len(fingers) - 1 - f
         if flipped:  # back on the motif: positions mirrored, the strand flipped
             start, rc = L - M - start, not rc
         placed.append({"finger": f, "start": start, "rc": rc})

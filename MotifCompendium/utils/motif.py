@@ -49,6 +49,8 @@ def calculate_metrics(func):
             **kwargs
         ):
         validate_motif_basic(motifs)
+        if not np.issubdtype(motifs.dtype, np.floating):
+            motifs = np.asarray(motifs, dtype=np.float64)
         if motifs.ndim not in (2, 3):
             raise ValueError("Must input a single motif or motif stack as a np.ndarray.")
 
@@ -399,8 +401,8 @@ def select_alignments(
         similarity_matrix: An (N, N) similarity matrix. Required for reference="medoid".
         weights: An optional (N, ) vector of motif weights.
         reference: Which member provides each cluster's reference frame. "medoid" uses the
-          member with the highest weighted similarity to the rest of its cluster. "first"
-          uses the lowest-indexed member.
+          member with the highest weighted similarity across its cluster (including
+          self-similarity 1). "first" uses the lowest-indexed member.
 
     Returns:
         A tuple of an (N, ) alignment_rc vector and an (N, ) alignment_h vector.
@@ -427,7 +429,9 @@ def select_alignments(
         else:
             weights_c = np.ones(c_idxs.shape[0]) if weights is None else weights[c_idxs]
             similarity_c = similarity_matrix[np.ix_(c_idxs, c_idxs)].astype(np.double)
-            np.fill_diagonal(similarity_c, 0)  # centrality is about the rest of the cluster
+            np.fill_diagonal(
+                similarity_c, 1.0
+            )  # Include self-similarity so high-weight motifs are not penalized by -w_i
             # argmax breaks ties toward the lowest index, keeping the choice deterministic
             ref_idx = c_idxs[np.argmax(similarity_c @ weights_c)]
         alignment_rc[c_idxs] = alignment_rc_matrix[ref_idx, c_idxs]
@@ -668,6 +672,8 @@ def compute_motif_scalar_projection(
             f"  project_motifs.shape: {project_motifs.shape}, "
             f"  onto_motifs.shape: {onto_motifs.shape}"
         )
+    project_motifs = _as_float_motifs(project_motifs)
+    onto_motifs = _as_float_motifs(onto_motifs)
     uTv = np.sum(project_motifs * onto_motifs, axis=(1, 2), keepdims=keepdims)
     vTv = np.sum(onto_motifs**2, axis=(1, 2), keepdims=keepdims)
     return np.divide(
@@ -738,6 +744,13 @@ def remove_motif_component(
     return main_motifs_updated
 
 
+def _as_float_motifs(motifs: np.ndarray) -> np.ndarray:
+    """Cast integer motif arrays to float64; leave floating arrays untouched."""
+    if not np.issubdtype(motifs.dtype, np.floating):
+        return np.asarray(motifs, dtype=np.float64)
+    return motifs
+
+
 @single_or_many_motifs
 def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
     """L1 normalize by motif.
@@ -752,9 +765,10 @@ def l1_norm_motif(motifs: np.ndarray) -> np.ndarray:
         The L1 normalized motif or motif stack.
     """
     # L1 normalize by motif (float output, also for integer input)
+    motifs = _as_float_motifs(motifs)
     norm = np.sum(np.abs(motifs), axis=(1, 2), keepdims=True)
     motifs = np.divide(
-        motifs, norm, out=np.zeros_like(motifs, dtype=np.result_type(motifs.dtype, np.float32)), where=norm!=0
+        motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm!=0
     )
     return motifs
 
@@ -773,6 +787,7 @@ def l1_norm_position(motifs: np.ndarray) -> np.ndarray:
         The L1 normalized motif or motif stack.
     """
     # L1 normalize by position
+    motifs = _as_float_motifs(motifs)
     norm = np.sum(motifs, axis=(-1), keepdims=True)
     motifs = np.divide(
         motifs, norm, out=np.zeros_like(motifs, dtype=motifs.dtype), where=norm!=0
@@ -789,6 +804,7 @@ def minusxlogx(x: np.ndarray, base: int) -> np.ndarray:
     Returns:
         A np.ndarray of the same shape as x containing the values of -x*logb(x).
     """
+    x = _as_float_motifs(x)
     return (
         x * np.log2(x, where=(x > 0), out=np.zeros_like(x, dtype=x.dtype))
     ) / -np.log2(
@@ -805,6 +821,7 @@ def normalized_last_axis_entropy(x: np.ndarray) -> np.ndarray:
         The entropy of the last axis, normalized to be in [0, 1] by dividing by log2(K).
         (N, L, 1) or (N, 1) array of entropies.
     """
+    x = _as_float_motifs(x)
     if x.shape[-1] <= 1:  # A single (or no) outcome has zero entropy; avoids a log of base 1
         return np.zeros(x.shape[:-1] + (1,), dtype=np.result_type(x.dtype, np.float64))
     x_sum = np.sum(x, axis=-1, keepdims=True)
@@ -837,11 +854,12 @@ def ic_scale(x: np.ndarray, invert: bool = False) -> float | np.ndarray:
           bases at that position will be set to 0.
     """
     validate_motif_stack_standard(x)  # (N, L, 4)
+    x = _as_float_motifs(x)
     x_abs = np.abs(x)
     entropy = normalized_last_axis_entropy(x_abs)  # (N, L, 1)
-    ic = 1 - entropy
+    ic = np.clip(1 - entropy, 0, 1)
     if invert:
-        scaled = np.divide(x, ic, out=np.zeros_like(x, dtype=x.dtype), where=(ic != 0))
+        scaled = np.divide(x, ic, out=np.zeros_like(x, dtype=x.dtype), where=(ic > 0))
     else:
         scaled = x * ic
     return scaled
@@ -1044,6 +1062,30 @@ def calculate_copair_composition(x: np.ndarray) -> float | np.ndarray:
     return np.sum(np.max(copair_scores, axis=2), axis=1)  # (N, )
 
 
+def _dinucleotide_entropy_even(x: np.ndarray) -> np.ndarray:
+    """Dinucleotide entropy for an even-length (N, 2k, 4) motif stack."""
+    x_even = x[:, 0::2, :]  # (N, k, 4)
+    x_odd = x[:, 1::2, :]  # (N, k, 4)
+    dinucleotide = (
+        x_even[:, :, :, np.newaxis] @ x_odd[:, :, np.newaxis, :]
+    )  # (N, k, 4, 4)
+    dinucleotide = np.reshape(
+        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], x.shape[2] ** 2)
+    )  # (N, k, 16)
+    dinucleotide_sum = np.sum(dinucleotide, axis=(1, 2), keepdims=True)
+    dinucleotide = np.divide(
+        dinucleotide, dinucleotide_sum, out=np.zeros_like(dinucleotide), where=(dinucleotide_sum != 0)
+    )  # Normalize dinucleotide
+    # across-position entropy * (1 - across-base entropy) for dinucleotide
+    across_position_entropy = normalized_last_axis_entropy(
+        np.sum(dinucleotide, axis=2)
+    ).squeeze(axis=-1)  # (N, )
+    across_base_entropy = normalized_last_axis_entropy(
+        np.sum(dinucleotide, axis=1)
+    ).squeeze(axis=-1)  # (N, )
+    return across_position_entropy * (1 - across_base_entropy)
+
+
 @calculate_metrics
 def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
     """Calculate a measure of dinucleotide entropy of a motif or motif stack.
@@ -1069,31 +1111,16 @@ def calculate_dinucleotide_entropy(x: np.ndarray) -> float | np.ndarray:
           want to start with a threshold of > 0.42.
     """
     validate_motif_stack_entropy(x)
-    # Calculate dinucleotide
     L = x.shape[1]
-    even_idxs = np.arange(0, L, 2)
-    odd_idxs = np.arange(1, L, 2)
-    x_even = x[:, even_idxs, :]  # (N, L/2, 4)
-    x_odd = x[:, odd_idxs, :]  # (N, L/2, 4)
-    x_even = x_even[:, : x_odd.shape[1], :]  # Ensure even and odd lengths match
-    dinucleotide = (
-        x_even[:, :, :, np.newaxis] @ x_odd[:, :, np.newaxis, :]
-    )  # (N, L/2, 4, 4)
-    dinucleotide = np.reshape(
-        dinucleotide, (dinucleotide.shape[0], dinucleotide.shape[1], x.shape[2] ** 2)
-    )  # (N, L/2, 16)
-    dinucleotide_sum = np.sum(dinucleotide, axis=(1, 2), keepdims=True)
-    dinucleotide = np.divide(
-        dinucleotide, dinucleotide_sum, out=np.zeros_like(dinucleotide), where=(dinucleotide_sum != 0)
-    )  # Normalize dinucleotide
-    # across-position entropy * (1 - across-base entropy) for dinucleotide
-    across_position_entropy = normalized_last_axis_entropy(
-        np.sum(dinucleotide, axis=2)
-    ).squeeze(axis=-1)  # (N, )
-    across_base_entropy = normalized_last_axis_entropy(
-        np.sum(dinucleotide, axis=1)
-    ).squeeze(axis=-1)  # (N, )
-    return across_position_entropy * (1 - across_base_entropy)
+    if L < 2:
+        return np.zeros(x.shape[0], dtype=float)
+    if L % 2 == 0:
+        return _dinucleotide_entropy_even(x)
+    # Odd lengths: average both phase offsets (dropping last vs dropping first) for strand symmetry
+    return 0.5 * (
+        _dinucleotide_entropy_even(x[:, :-1, :])
+        + _dinucleotide_entropy_even(x[:, 1:, :])
+    )
 
 
 @calculate_metrics
@@ -1129,9 +1156,8 @@ def calculate_dinucleotide_alternating_composition(x: np.ndarray) -> float | np.
     L = x.shape[1]
     even_idxs = np.arange(0, L, 2)
     odd_idxs = np.arange(1, L, 2)
-    x_even = x[:, even_idxs, :]  # (N, L/2, 4)
-    x_odd = x[:, odd_idxs, :]  # (N, L/2, 4)
-    x_even = x_even[:, : x_odd.shape[1], :]  # Ensure even and odd lengths match
+    x_even = x[:, even_idxs, :]  # (N, ceil(L/2), 4)
+    x_odd = x[:, odd_idxs, :]  # (N, floor(L/2), 4)
     x_even_bases = np.sum(x_even, axis=1)  # (N, 4)
     x_odd_bases = np.sum(x_odd, axis=1)  # (N, 4)
     # Compute dinucleotide composition

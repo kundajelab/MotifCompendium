@@ -39,6 +39,8 @@ def compute_similarities(
     """
     motif_stack_list_modified = []
     for i, motif_stack in enumerate(motif_stack_list):
+        if not np.issubdtype(motif_stack.dtype, np.floating):
+            motif_stack = np.asarray(motif_stack, dtype=np.float64)
         if utils_config.get_ic_scale():
             motif_stack = utils_motif.ic_scale(motif_stack)  # IC-scale
         motif_stack = utils_motif.motif_4_to_8(motif_stack)  # Convert to 8-channel
