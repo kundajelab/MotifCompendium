@@ -762,9 +762,11 @@ def assign_label_from_pfms(
           None indicating how the motif should be trimmed when plotting.
         (Note: logo_trimming and logo_length cannot both be given.)
     """
-    # Load PFM database at its natural length (assign_label_from_motifs pads and
-    # compensates reverse-complement offsets with reference_offset)
-    pfm_motifs, pfm_names = utils_loader.load_pfm(pfm_file)
+    # Load PFM database, with same length as motifs (assign_label_from_motifs saves
+    # reverse-complement alignments in each reference's own frame)
+    pfm_motifs, pfm_names = utils_loader.load_pfm(
+        pfm_file, motif_length=mc.motifs.shape[1]
+    )
     # Assign labels
     mc.assign_label_from_motifs(
         reference_motifs=pfm_motifs,
