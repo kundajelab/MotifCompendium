@@ -2026,6 +2026,8 @@ def run_encode_composite(args):
                 match_score = np.where(active, match_score, 0.0)
                 match_motifs = candidate_raw[match_idx].copy()
                 match_motifs[~active] = 0
+                match_motifs_scaled = candidates[match_idx].copy()  # as matched (IC-scaled if enabled): subtracted below
+                match_motifs_scaled[~active] = 0
                 match_labels = [candidate_names[idx] if keep else None for idx, keep in zip(match_idx, active)]
                 target_mc[f"{save_col_prefix}_score{submotif_i}"] = match_score
                 target_mc[f"{save_col_prefix}_name{submotif_i}"] = match_labels
@@ -2035,7 +2037,7 @@ def run_encode_composite(args):
                     break
                 working = utils_motif.remove_motif_component(
                     working,
-                    match_motifs,
+                    match_motifs_scaled,
                     alignment_rc[np.arange(len(working)), match_idx],
                     alignment_h[np.arange(len(working)), match_idx],
                 )
