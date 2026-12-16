@@ -29,3 +29,4 @@ docs/source/tutorials/tutorial_outputs/
 personal_tests/
 !tutorials/tutorial_outputs/*.html
 !tutorials/tutorial_outputs/*.png
+!/motifcompendium.png
