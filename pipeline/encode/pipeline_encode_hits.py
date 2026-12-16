@@ -130,6 +130,14 @@ HITS_NAME_UNKNOWN = 'unvalidated'
 HITS_NAME_NONE = 'None'
 HITS_CATEGORY_NONCANONICAL = 'non-canonical'
 HITS_MOTIF_COLS = ['motif_name', 'hits_bed_name', 'hits_bed_cluster', 'label_confidence', 'category', 'flagged']
+HITS_ANNOTATED_GZIP_LEVEL = 6  # The annotated hits' gzip level (pandas' default, 9: ~3x the compression time, files ~2% smaller)
+# GC / N content: one FASTA fetch per block of hits less than this many bp apart; per base, G/C (any case) in the low 32
+# bits and N in the high 32 bits, so one cumulative sum counts both
+GC_BLOCK_GAP = 200
+GC_N_LUT = np.zeros(256, dtype=np.int64)
+GC_N_LUT[list(b"GCgc")] = 1
+GC_N_LUT[list(b"Nn")] = 1 << 32
+FIGURE_WORKERS_MAX = 8  # The per-cluster figures' pool (each worker may hold a large cluster's distances)
 
 
 def _hits_pattern_key(posneg, names):
@@ -170,7 +178,10 @@ def _index_hits_bed(hits_bed_in, hits_bed_out, motif_lookup, head):
     """
     hits_df = _read_finemo_hits(hits_bed_in)
     motifs = pd.DataFrame.from_dict(motif_lookup, orient="index", columns=HITS_MOTIF_COLS)
-    matched = motifs.reindex(_hits_pattern_key(hits_df['name'].str.split(".").str[0], hits_df['name']).to_numpy())
+    # Pattern keys once per distinct motif name (a few dozen), not per hit (millions)
+    name_codes, names = pd.factorize(hits_df['name'].to_numpy(), use_na_sentinel=False)
+    names = pd.Series(names, dtype=hits_df['name'].dtype)
+    matched = motifs.reindex(_hits_pattern_key(names.str.split(".").str[0], names).to_numpy()[name_codes])
     confidence = matched['label_confidence'].fillna(HITS_CONFIDENCES[-1]).to_numpy()
     category = matched['category'].fillna(HITS_CATEGORY_NONCANONICAL).to_numpy()
     flagged = matched['flagged'].fillna(True).astype(bool).to_numpy()
@@ -191,7 +202,68 @@ def _index_hits_bed(hits_bed_in, hits_bed_out, motif_lookup, head):
 
 
 def _collapse_overlapping_hits(df, deduplicate_col):
-    """Collapse overlapping hits sharing chrom + deduplicate_col (not for None); keep the most confident label."""
+    """Collapse overlapping hits sharing chrom + deduplicate_col (not for None); keep the most confident label.
+
+    _collapse_overlapping_hits_rows() without its loop over hits (the same rows): after the same sort, a hit starts a new
+    merged hit when its chrom or deduplicate_col changes, its deduplicate_col is None, or it starts at or after the end
+    of every earlier hit of its chrom and deduplicate_col (the running maximum: the merged hit's end, as hits end where
+    or after they start; hits that end before they start: the row loop). A merged hit keeps its first hit's start, the
+    largest end, the label (name, score, strand, itemRgb, category, confidence) of its first most confident hit
+    (HITS_CONFIDENCES order, others after them), and its hits' distinct heads and motif names (";"-joined, in order).
+    """
+    starts, ends = df['start'].to_numpy(), df['end'].to_numpy()
+    if not (np.issubdtype(starts.dtype, np.integer) and np.issubdtype(ends.dtype, np.integer)) or (ends < starts).any():
+        return _collapse_overlapping_hits_rows(df, deduplicate_col)
+    df = df.sort_values(['chrom', deduplicate_col, 'start', 'end']).reset_index(drop=True)
+    n = len(df)
+    if n == 0:
+        return pd.DataFrame([], columns=HITS_INDEXED_COLS)
+    chroms, conditions = df['chrom'].to_numpy(), df[deduplicate_col].to_numpy()
+    starts, ends = df['start'].to_numpy(), df['end'].to_numpy()
+
+    # Groups: a new (chrom, deduplicate_col), a None, or a start at/after the running maximum end of its (chrom,
+    # deduplicate_col) (each segment lifted above the previous one, so that its maximum never carries over)
+    segment = np.r_[True, (chroms[1:] != chroms[:-1]) | (conditions[1:] != conditions[:-1])]
+    low = min(int(ends.min()), 0)
+    lift = (np.cumsum(segment) - 1).astype(np.int64) * (int(ends.max()) - low + 1) - low
+    run_max = np.maximum.accumulate(ends.astype(np.int64) + lift) - lift
+    new = segment | (conditions == HITS_NAME_NONE)
+    new[1:] |= starts[1:] >= run_max[:-1]
+    first = np.flatnonzero(new)
+    size = np.diff(np.r_[first, n])
+    group = np.repeat(np.arange(len(first)), size)
+
+    # The label: the first hit of the group's best confidence rank (a confidence not in HITS_CONFIDENCES: last)
+    confidence_rank = {confidence: i for i, confidence in enumerate(HITS_CONFIDENCES)}
+    confidence_codes, confidence_values = pd.factorize(df['confidence'].to_numpy(), use_na_sentinel=False)
+    rank = np.array([confidence_rank.get(c, np.inf) for c in confidence_values], dtype=float)[confidence_codes]
+    best = np.minimum.reduceat(rank, first)
+    label_row = np.minimum.reduceat(np.where(rank == best[group], np.arange(n), n), first)
+    end = np.maximum.reduceat(ends, first)
+
+    heads = df['head'].astype(str).to_numpy()
+    tfmodiscos = df['motif_name'].astype(str).to_numpy()
+    merged_heads, merged_tfmodiscos = heads[first].copy(), tfmodiscos[first].copy()
+    bounds = np.r_[first, n]
+    for g in np.flatnonzero(size > 1):
+        merged_heads[g] = ';'.join(dict.fromkeys(heads[bounds[g]:bounds[g + 1]]))
+        merged_tfmodiscos[g] = ';'.join(dict.fromkeys(tfmodiscos[bounds[g]:bounds[g + 1]]))
+
+    def label(col):
+        return df[col].to_numpy()[label_row]
+
+    return pd.DataFrame({
+        'chrom': chroms[first], 'start': starts[first], 'end': end,
+        'name': label('name'), 'score': label('score'), 'strand': label('strand'),
+        'thickStart': starts[first], 'thickEnd': end, 'itemRgb': label('itemRgb'),
+        'category': label('category'), 'confidence': label('confidence'),
+        'head': merged_heads, 'motif_name': merged_tfmodiscos,
+        'hits_bed_cluster': df['hits_bed_cluster'].to_numpy()[first],
+    }, columns=HITS_INDEXED_COLS)
+
+
+def _collapse_overlapping_hits_rows(df, deduplicate_col):
+    """_collapse_overlapping_hits(), hit by hit: the reference, and for hits that end before they start."""
     df = df.sort_values(['chrom', deduplicate_col, 'start', 'end']).reset_index(drop=True)
     confidence_rank = {confidence: i for i, confidence in enumerate(HITS_CONFIDENCES)}
 
@@ -276,6 +348,24 @@ def _hits_worker_init(hg38_fasta_path):
 
 def _hits_worker_run(hits_tsv, peaks_bed, hits_tsv_annotated):
     return _HITS_WORKER["annotate_row"](hits_tsv, peaks_bed, hits_tsv_annotated, _HITS_WORKER["fasta"])
+
+
+def _hits_figures_run(rows):
+    # The per-cluster figures of rows (indices into _HITS_WORKER["figure_jobs"]), as _HITS_WORKER["figures"] draws them
+    return [_HITS_WORKER["figures"](*_HITS_WORKER["figure_jobs"][i]) for i in rows]
+
+
+def _round_fraction(count, length):
+    """round(count / length, 4) per element, as Python computes it (one division and round per distinct pair)."""
+    width = int(length.max()) + 1
+    pair = count.astype(np.int64) * width + length
+    if width <= 1024:
+        present = np.flatnonzero(np.bincount(pair))
+        table = np.zeros(int(pair.max()) + 1)
+        table[present] = [round(int(p // width) / int(p % width), 4) for p in present]
+        return table[pair]
+    distinct, inverse = np.unique(pair, return_inverse=True)
+    return np.array([round(int(p // width) / int(p % width), 4) for p in distinct], dtype=float)[inverse.reshape(-1)]
 
 
 def _summarize_hits_file(hits_tsv_annotated, shard_path=None, cluster_codes=None, chrom_codes=None, experiment=0,
@@ -698,14 +788,35 @@ def run_encode_hits(args):
 
 
     def compute_gc_n_content(chrom_arr, start_arr, end_arr, fasta):
-        # 1-based inclusive [start, end] -> pysam 0-based half-open fetch
+        # 1-based inclusive [start, end] -> pysam 0-based half-open fetch. Per hit: round(count / length, 4) of its
+        # G + C and of its N (any case); length: the bases fetched (a fetch stops at the chromosome end). One fetch per
+        # block of a chromosome's hits less than GC_BLOCK_GAP bp apart, counted by cumulative sums (not per hit)
         gc = np.empty(len(start_arr))
         n_frac = np.empty(len(start_arr))
-        for i in range(len(start_arr)):
-            seq = fasta.fetch(chrom_arr[i], int(start_arr[i]) - 1, int(end_arr[i])).upper()
-            length = len(seq)
-            gc[i] = round((seq.count('G') + seq.count('C')) / length, 4)
-            n_frac[i] = round(seq.count('N') / length, 4)
+        chrom_codes, chroms = pd.factorize(np.asarray(chrom_arr, dtype=object), use_na_sentinel=False)
+        starts0 = np.asarray(start_arr, dtype=np.int64) - 1
+        ends = np.asarray(end_arr, dtype=np.int64)
+        order = np.lexsort((starts0, chrom_codes))
+        bounds = np.searchsorted(chrom_codes[order], np.arange(len(chroms) + 1))
+        for code, chrom in enumerate(chroms):
+            idx = order[bounds[code]:bounds[code + 1]]  # The chromosome's hits, by start
+            hit_start = starts0[idx]
+            hit_end = np.minimum(ends[idx], fasta.get_reference_length(chrom))
+            length = hit_end - hit_start
+            if (length <= 0).any():
+                raise ZeroDivisionError(f"{chrom}: a hit with no bases in the FASTA")
+            run_end = np.maximum.accumulate(hit_end)
+            first = np.flatnonzero(np.r_[True, hit_start[1:] > run_end[:-1] + GC_BLOCK_GAP])
+            block_start, block_end = hit_start[first], run_end[np.r_[first[1:], len(idx)] - 1]
+            seq = "".join(fasta.fetch(chrom, int(a), int(b)) for a, b in zip(block_start, block_end))
+            cumulative = np.zeros(len(seq) + 1, dtype=np.int64)
+            np.cumsum(GC_N_LUT[np.frombuffer(seq.encode("ascii"), dtype=np.uint8)], out=cumulative[1:])
+            block = np.repeat(np.arange(len(first)), np.diff(np.r_[first, len(idx)]))
+            block_offset = np.cumsum(block_end - block_start) - (block_end - block_start)
+            offset = block_offset[block] + hit_start - block_start[block]
+            counts = cumulative[offset + length] - cumulative[offset]
+            gc[idx] = _round_fraction(counts & 0xFFFFFFFF, length)
+            n_frac[idx] = _round_fraction(counts >> 32, length)
         return gc, n_frac
 
     # Build: Genome annotation indices
@@ -770,7 +881,7 @@ def run_encode_hits(args):
         )
         hits_anno_df = annotate_hits(hits_df, peaks_bed, fasta)
         tmp = hits_tsv_annotated[:-len(".tsv.gz")] + ".partial.tsv.gz"  # whole or not at all (--resume trusts it)
-        hits_anno_df.to_csv(tmp, sep="\t", index=False)
+        hits_anno_df.to_csv(tmp, sep="\t", index=False, compression={"method": "gzip", "compresslevel": HITS_ANNOTATED_GZIP_LEVEL})
         os.replace(tmp, hits_tsv_annotated)
         return len(hits_anno_df)
 
@@ -781,12 +892,13 @@ def run_encode_hits(args):
     # Annotate hits, per motif -- parallelized across experiments (rows); each row
     # is independent (its own hits/peaks files), so this parallelizes cleanly.
     os.makedirs(paths.hits_annotated_dir, exist_ok=True)
-    n_workers = max(1, min(8, args.max_cpus, len(os.sched_getaffinity(0))))  # At most --max-cpus, as the indexing
+    n_workers = max(1, min(args.max_cpus, len(os.sched_getaffinity(0))))  # --max-cpus, as the indexing
     mp_context = multiprocessing.get_context("fork")
     hits_annotated_this_run = set()  # Written or (--resume) reused by this run: the ones summarized below
 
     with ProcessPoolExecutor(max_workers=n_workers, initializer=_hits_worker_init, initargs=(args.hg38,), mp_context=mp_context) as executor:
         futures = {}
+        annotate_jobs = []  # Submitted below, the largest hits files first (the longest last would leave workers idle)
         for i, row in metadata_hits_df.iterrows():
             hits_tsv = row["hits_indexed"]
             if pd.isna(hits_tsv) or not os.path.exists(hits_tsv):
@@ -820,8 +932,9 @@ def run_encode_hits(args):
                 hits_annotated_this_run.add(hits_tsv_annotated)
                 continue
 
-            future = executor.submit(_hits_worker_run, hits_tsv, peaks_bed, hits_tsv_annotated)
-            futures[future] = i
+            annotate_jobs.append((os.path.getsize(hits_tsv), i, hits_tsv, peaks_bed, hits_tsv_annotated))
+        for _, i, hits_tsv, peaks_bed, hits_tsv_annotated in sorted(annotate_jobs, key=lambda job: -job[0]):
+            futures[executor.submit(_hits_worker_run, hits_tsv, peaks_bed, hits_tsv_annotated)] = i
 
         for n_done, future in enumerate(as_completed(futures), start=1):
             i = futures[future]
@@ -857,7 +970,7 @@ def run_encode_hits(args):
     dist_tss_by_cluster = defaultdict(list)
     dist_summit_by_cluster = defaultdict(list)
 
-    n_workers = max(1, min(8, args.max_cpus, len(os.sched_getaffinity(0))))
+    n_workers = max(1, min(args.max_cpus, len(os.sched_getaffinity(0))))
     mp_context = multiprocessing.get_context("fork")
 
     # Genomic overlap of each cluster's hits: every file's hits of the level's clusters written as a shard
@@ -873,14 +986,17 @@ def run_encode_hits(args):
     shard_path_of = {p: os.path.join(shard_dir, f"{experiment:05d}.npy") for experiment, p in enumerate(hits_tsv_annotated_paths)}
     shards_written, hits_unplaced = [], 0
 
+    # The largest files first; each cluster's distances concatenated in experiment order (below), whatever the order the
+    # files finish in, so that their means don't depend on it
+    summary_order = sorted(enumerate(hits_tsv_annotated_paths), key=lambda job: -os.path.getsize(job[1]))
     with ProcessPoolExecutor(max_workers=n_workers, mp_context=mp_context) as executor:
         futures = {
             executor.submit(_summarize_hits_file, p, shard_path_of[p], overlap_cluster_codes, overlap_chrom_codes, experiment,
-                            paths.level_name_col): p
-            for experiment, p in enumerate(hits_tsv_annotated_paths)
+                            paths.level_name_col): (experiment, p)
+            for experiment, p in summary_order
         }
         for n_done, future in enumerate(as_completed(futures), start=1):
-            p = futures[future]
+            experiment, p = futures[future]
             try:
                 peak_type_counts, dist_values, shard = future.result()
             except Exception as e:  # Reported whether or not --verbose: the file's hits are left out of the summary
@@ -894,8 +1010,8 @@ def run_encode_hits(args):
                 else peak_type_counts_total.add(peak_type_counts, fill_value=0)
             )
             for cluster, (tss_vals, summit_vals) in dist_values.items():
-                dist_tss_by_cluster[cluster].append(tss_vals)
-                dist_summit_by_cluster[cluster].append(summit_vals)
+                dist_tss_by_cluster[cluster].append((experiment, tss_vals))
+                dist_summit_by_cluster[cluster].append((experiment, summit_vals))
 
             if n_done % 500 == 0 or n_done == len(futures):
                 if args.verbose:
@@ -923,8 +1039,10 @@ def run_encode_hits(args):
         # nanmean/nanmedian: a small fraction of hits land on unplaced/alt scaffolds that
         # GENCODE's primary-chromosome annotation doesn't cover, giving NaN distToTSS for
         # just those hits -- skip them rather than letting one NaN blank out a whole motif
-        dist_tss_concat = {c: np.concatenate(v) for c, v in dist_tss_by_cluster.items()}
-        dist_summit_concat = {c: np.concatenate(v) for c, v in dist_summit_by_cluster.items()}
+        dist_tss_concat = {c: np.concatenate([vals for _, vals in sorted(v, key=lambda ev: ev[0])])
+                           for c, v in dist_tss_by_cluster.items()}
+        dist_summit_concat = {c: np.concatenate([vals for _, vals in sorted(v, key=lambda ev: ev[0])])
+                              for c, v in dist_summit_by_cluster.items()}
 
         dist_summary = pd.DataFrame({
             'mean_distToTSS': {c: np.nanmean(v) for c, v in dist_tss_concat.items()},
@@ -937,14 +1055,15 @@ def run_encode_hits(args):
         # Genomic overlap: per hit, the other hits of its cluster overlapping it (any experiment), per chromosome
         logging.info(f"Hits' genomic overlap per cluster: {len(shards_written)} shards, {len(overlap_chroms)} chromosomes"
                      + (f" ({hits_unplaced} hits on contigs not in the genome FASTA left out)" if hits_unplaced else ""))
+        shards_written = set(shards_written)
         overlap_histogram = hits_overlap.summarize_overlaps(
-            [shard_path_of[p] for p in hits_tsv_annotated_paths if p in set(shards_written)],
+            [shard_path_of[p] for p in hits_tsv_annotated_paths if p in shards_written],
             len(overlap_chroms), len(overlap_cluster_names), max_workers=min(4, n_workers),
         )
         overlap_summary = hits_overlap.overlap_table(overlap_histogram, overlap_cluster_names)
         if getattr(args, "keep_hits_shards", False):  # For analysis/hits_overlap.py: what the numbers in the shards mean
             pd.DataFrame({"experiment": range(len(hits_tsv_annotated_paths)), "hits_annotated": hits_tsv_annotated_paths,
-                          "shard": [shard_path_of[p] if p in set(shards_written) else "" for p in hits_tsv_annotated_paths]}
+                          "shard": [shard_path_of[p] if p in shards_written else "" for p in hits_tsv_annotated_paths]}
                          ).to_csv(os.path.join(shard_dir, "experiments.tsv"), sep="\t", index=False)
             pd.Series(overlap_cluster_names, name="cluster").to_csv(os.path.join(shard_dir, "clusters.tsv"), sep="\t", index_label="code")
             pd.Series(overlap_chroms, name="chrom").to_csv(os.path.join(shard_dir, "chroms.tsv"), sep="\t", index_label="code")
@@ -1062,38 +1181,42 @@ def run_encode_hits(args):
             np.nanpercentile(np.concatenate(disttotss_values_filtered), 90)
         ) if disttotss_values_filtered else None
 
-        # Plot per-motif figures
+        def plot_cluster_figures(fracs, values, overlap_counts):
+            # A cluster's region-type bar plot, distToTSS box plot and overlap bar plot (the share of its hits per
+            # number of overlapping hits of the cluster: hits_overlap.OVERLAP_BINS), as images; None without hits
+            region_type_image = disttotss_image = overlap_image = None
+            if not all(pd.isna(v) for v in fracs.values()):
+                region_type_image = utils_plotting.encode_figure_as_utf8(plot_region_type_barplot(fracs))
+            if not (values is None or (not hasattr(values, '__len__')) or len(values) == 0):
+                fig = plot_disttotss_boxplot(values, xlim=None if disttotss_max is None else (0, disttotss_max))
+                disttotss_image = utils_plotting.encode_figure_as_utf8(fig)
+            fig = hits_overlap.plot_overlap_barplot(overlap_counts)
+            if fig is not None:
+                overlap_image = utils_plotting.encode_figure_as_utf8(fig)
+            return region_type_image, disttotss_image, overlap_image
+
+        # Plot per-motif figures: by a (forked) pool, its workers inheriting each cluster's values (figure_jobs)
         for mc_level_i in level_mcs:
-            region_type_images = []
-            disttotss_images = []
-            for _, row in mc_level_i.metadata.iterrows():
+            figure_jobs = []
+            overlap_counts_rows = mc_level_i.metadata[hits_overlap.overlap_bin_cols()].to_numpy(dtype=float)
+            for (_, row), overlap_counts in zip(mc_level_i.metadata.iterrows(), overlap_counts_rows):
                 fracs = {
                     'Exonic': row.get(HitsCols.hits_exonic_frac_col),
                     'Promoter': row.get(HitsCols.hits_promoter_frac_col),
                     'Intronic': row.get(HitsCols.hits_intronic_frac_col),
                     'Distal': row.get(HitsCols.hits_distal_frac_col),
                 }
-                if all(pd.isna(v) for v in fracs.values()):
-                    region_type_images.append(None)
-                else:
-                    fig = plot_region_type_barplot(fracs)
-                    region_type_images.append(utils_plotting.encode_figure_as_utf8(fig))
-
-                values = row.get(HitsCols.distToTSS_values_col)
-                if values is None or (not hasattr(values, '__len__')) or len(values) == 0:
-                    disttotss_images.append(None)
-                else:
-                    fig = plot_disttotss_boxplot(values, xlim=None if disttotss_max is None else (0, disttotss_max))
-                    disttotss_images.append(utils_plotting.encode_figure_as_utf8(fig))
+                figure_jobs.append((fracs, row.get(HitsCols.distToTSS_values_col), overlap_counts))
+            _HITS_WORKER["figures"], _HITS_WORKER["figure_jobs"] = plot_cluster_figures, figure_jobs
+            figure_chunks = [range(a, min(a + 16, len(figure_jobs))) for a in range(0, len(figure_jobs), 16)]
+            with ProcessPoolExecutor(max_workers=max(1, min(FIGURE_WORKERS_MAX, n_workers)), mp_context=mp_context) as executor:
+                figures = [images for chunk in executor.map(_hits_figures_run, figure_chunks) for images in chunk]
+            _HITS_WORKER.pop("figure_jobs")
+            region_type_images, disttotss_images, overlap_images = (
+                [images[k] for images in figures] for k in range(3))
 
             mc_level_i.set_images(HitsCols.region_type_barplot_col, region_type_images)
             mc_level_i.set_images(HitsCols.distToTSS_boxplot_col, disttotss_images)
-
-            # Overlap: the share of the hits per number of overlapping hits of the cluster (hits_overlap.OVERLAP_BINS)
-            overlap_images = []
-            for counts in mc_level_i.metadata[hits_overlap.overlap_bin_cols()].to_numpy(dtype=float):
-                fig = hits_overlap.plot_overlap_barplot(counts)
-                overlap_images.append(None if fig is None else utils_plotting.encode_figure_as_utf8(fig))
             mc_level_i.set_images(HitsCols.hits_overlap_barplot_col, overlap_images)
 
         # Drop columns: distToTSS_values (full distribution, not needed for HTML)
