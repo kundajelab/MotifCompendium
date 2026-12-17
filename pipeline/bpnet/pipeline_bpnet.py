@@ -1393,7 +1393,7 @@ def run_tf_sequential(args):
                 raise ValueError(f"Metadata file cannot contain column name: {col}")
 
         # Single-valued annotations (one per model) are concatenated into ","-separated lists when motifs are
-        # aggregated, so a "," inside a value would split it (e.g. celltype "Jurkat,-Clone-E6-1" -> "Jurkat",
+        # aggregated, so a "," inside a value would split it (e.g. tissue "Jurkat,-Clone-E6-1" -> "Jurkat",
         # "-Clone-E6-1"): its parts are joined with "-" instead (biosample "Jurkat-Clone-E6-1")
         for col in [MetadataCols.biosample_col]:
             if col in metadata_df.columns and metadata_df[col].dtype == object:

@@ -306,7 +306,7 @@ per head), and C4 joins them per atlas, C5 every atlas, C6 makes the final compe
 |---|---|---|---|---|---|---|
 | C0 | hits | (`motif_name`: the hit's C1 motif; `encodecluster_name`: its C6 cluster, in the annotated hits) | (none) | | `encode/export/hits_*` | `<ENCID>.hits.annotated.tsv.gz`, ... |
 | C1 | motif | (`name`, its own) | `MCID_V1_C1_TF_counts_00000001` | `mc` | `<atlas>/{counts,profile}/` | `motifcompendium_motif_*` |
-| C2 | cluster | `cluster_name` | `MCID_V1_C2_TF_counts_00000001_CTCF_A` (after the number, TF: target, direct type; Chrom/ProCap: cell type) | `mc_cluster` | `<atlas>/{counts,profile}/` | `motifcompendium_cluster_*` |
+| C2 | cluster | `cluster_name` | `MCID_V1_C2_TF_counts_00000001_CTCF_A` (after the number, TF: target, direct type; Chrom/ProCap: tissue) | `mc_cluster` | `<atlas>/{counts,profile}/` | `motifcompendium_cluster_*` |
 | C3 | contribcluster | `contribcluster_name` | `MCID_V1_C3_TF_counts_00000001` | `mc_contribcluster` | `<atlas>/{counts,profile}/` | `motifcompendium_contribcluster_*` |
 | C4 | modelcluster | `modelcluster_name` | `MCID_V1_C4_TF_counts-profile_00000001` | `mc_modelcluster` | `<atlas>/all-heads/` | `motifcompendium_modelcluster_*` |
 | C5 | allmodelcluster | `allmodelcluster_name` | `MCID_V1_C5_all-models_TF-Chrom-ProCap_counts-profile_00000001` | `mc_allmodelcluster` | `all-models/` | `motifcompendium_allmodelcluster_*` |

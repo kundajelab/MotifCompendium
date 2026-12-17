@@ -5,8 +5,8 @@ ProCap Atlas (ProCapNet / PRO-cap): end-to-end MotifCompendium pipeline.
 
 Runs the full ProCap Atlas hierarchy from a single CLI, in order:
 
-  1. counts   - counts head  : motif -> cell-type cluster -> contribcluster
-  2. profile  - profile head : motif -> cell-type cluster -> contribcluster
+  1. counts   - counts head  : motif -> tissue cluster -> contribcluster
+  2. profile  - profile head : motif -> tissue cluster -> contribcluster
   3. combine  - counts + profile contribclusters -> modelclusters
 
 This is pipeline_procapatlas.py (stages 1-2, once per head) followed by
@@ -22,7 +22,7 @@ Use --stages to run a subset (e.g. `--stages combine` to re-run only the combine
 existing counts/profile outputs under the same root).
 
 Inputs per head: the raw ProCap MotifCompendium object (--{head}-input-mc; one model per PRO-cap experiment)
-and the per-model metadata TSV (--{head}-metadata) built by annotate_celltype.ipynb.
+and the per-model metadata TSV (--{head}-metadata) built by pipeline/encode/preprocess/annotate_biosamples.py.
 """
 import os
 import re
@@ -133,13 +133,13 @@ def setup_parser():
 
 #### DEFAULT OPTIONS ------------------------------------------------------------
 def set_default_configs():
-    global MotifCompendiumArgs, TFMoDIScoCols, MetadataCols, CellTypeCols, ReferenceMatchCols, LabelCols, MotifMatchArgs
+    global MotifCompendiumArgs, TFMoDIScoCols, MetadataCols, TissueCols, ReferenceMatchCols, LabelCols, MotifMatchArgs
     global DirectTypeArgs, FilterArgs, MotifFilterArgs, AtlasFilterArgs, ClusterArgs, VisualizeArgs
 
     MotifCompendiumArgs = configs.MotifCompendiumArgs()
     TFMoDIScoCols = configs.TFMoDIScoCols()
     MetadataCols = configs.MetadataCols()
-    CellTypeCols = configs.CellTypeCols()
+    TissueCols = configs.TissueCols()
     ReferenceMatchCols = configs.ReferenceMatchCols()
     LabelCols = configs.LabelCols()
     MotifMatchArgs = configs.MotifMatchArgs()
@@ -906,7 +906,7 @@ def save_replace(mc, path):
 
 
 def run_procap_sequential(args):
-    """ProCap atlas, one head: motif -> cell-type cluster -> contribcluster"""
+    """ProCap atlas, one head: motif -> tissue cluster -> contribcluster"""
 
 
     ### OPTIONS -----------------------------------------------------------------
@@ -1197,6 +1197,11 @@ def run_procap_sequential(args):
             logging.error("Metadata file must be a CSV or TSV file.")
             raise ValueError("Metadata file must be a CSV or TSV file.")
 
+        # Tissue annotations: the column was named "celltype" in metadata tables before 2026-12-17
+        if TissueCols.tissue_col not in metadata_df.columns and TissueCols.legacy_tissue_col in metadata_df.columns:
+            logging.warning(f"Metadata: legacy column {TissueCols.legacy_tissue_col!r} renamed {TissueCols.tissue_col!r}")
+            metadata_df = metadata_df.rename(columns={TissueCols.legacy_tissue_col: TissueCols.tissue_col})
+
         # Metadata cannot contain special column names
         for col in MotifCompendiumArgs.reserved_metadata_columns:
             if col in metadata_df.columns:
@@ -1204,9 +1209,9 @@ def run_procap_sequential(args):
                 raise ValueError(f"Metadata file cannot contain column name: {col}")
 
         # Single-valued annotations (one per model) are concatenated into ","-separated lists when motifs are
-        # aggregated, so a "," inside a value would split it (e.g. celltype "Jurkat,-Clone-E6-1" -> "Jurkat",
+        # aggregated, so a "," inside a value would split it (e.g. tissue "Jurkat,-Clone-E6-1" -> "Jurkat",
         # "-Clone-E6-1"): its parts are joined with "-" instead (biosample "Jurkat-Clone-E6-1")
-        for col in [CellTypeCols.celltype_col, CellTypeCols.organ_col, MetadataCols.biosample_col]:
+        for col in [TissueCols.tissue_col, TissueCols.organ_col, MetadataCols.biosample_col]:
             if col in metadata_df.columns and metadata_df[col].dtype == object:
                 mask_comma = metadata_df[col].str.contains(",", na=False)
                 if mask_comma.any():
@@ -1272,7 +1277,7 @@ def run_procap_sequential(args):
             )
 
         # Guard: a mis-keyed merge leaves the clustering boundary column all-NaN,
-        # which silently collapses the within-cell-type clustering groups.
+        # which silently collapses the within-tissue clustering groups.
         if ClusterArgs.cluster_within in mc.metadata.columns:
             n_missing_within = int(mc.metadata[ClusterArgs.cluster_within].isna().sum())
             if n_missing_within:
@@ -1286,10 +1291,10 @@ def run_procap_sequential(args):
         if args.verbose:
             logging.info(f"Metadata columns: {mc.columns()}")
 
-    # Guard: every motif needs its experiment ID (group_total_contrib_score is summed per ID) and its cell type
+    # Guard: every motif needs its experiment ID (group_total_contrib_score is summed per ID) and its tissue
     # (the clustering boundary). A model missing from the metadata file leaves both NaN, which would silently
-    # corrupt the contribution ratios and pool the motif into a NaN cell-type group.
-    for required_col in (MetadataCols.id_col, CellTypeCols.celltype_col):
+    # corrupt the contribution ratios and pool the motif into a NaN tissue group.
+    for required_col in (MetadataCols.id_col, TissueCols.tissue_col):
         if required_col not in mc.metadata.columns:
             logging.critical(f"Motif metadata has no '{required_col}' column (missing or mis-keyed --metadata?).")
             raise ValueError(f"Motif metadata has no '{required_col}' column.")
@@ -1507,9 +1512,9 @@ def run_procap_sequential(args):
     mc_filtered[DirectTypeArgs.direct_type_col] = DirectTypeArgs.direct_types[4]  # Indirect: X (including unvalidated)
 
     # ## Clustering: Motifs
-    logging.info("Clustering motifs, within cell type...")
+    logging.info("Clustering motifs, within tissue...")
     # - Process:
-    #     - Cluster within boundary: `celltype`
+    #     - Cluster within boundary: `tissue`
     #     - Initial clustering
     #     - Recursive clustering
     #     - Force clustering
@@ -1692,7 +1697,7 @@ def run_procap_sequential(args):
 
     ## Add: Unique ID
     # C2 MCIDs also name, after their number, the group each cluster was made within (ClusterArgs.cluster_within,
-    # the cell type): MCID_V1_C2_Chrom_counts_00000001_HepG2. The number first: a level's MCIDs sort in their rows'
+    # the tissue): MCID_V1_C2_Chrom_counts_00000001_HepG2. The number first: a level's MCIDs sort in their rows'
     # order, as the MCID-indexed merges below need (combine_first and Index.union sort the index)
     mcid_numbers = pd.Series(mc_cluster.metadata.index.map('{:08d}'.format), index=mc_cluster.metadata.index)
     mc_cluster[MetadataCols.unique_id_col] = (unique_id_initial + configs.mcid_level(2, MetadataCols.atlas_type, head_type)
@@ -1862,7 +1867,7 @@ def run_procap_sequential(args):
     mc_cluster_removed = mc_cluster[mc_cluster[FilterArgs.filter_flag_col]]
     mc_cluster_filtered = mc_cluster[~mc_cluster[FilterArgs.filter_flag_col]]
 
-    ## Cluster label: {cell_type}_X{score}_{tf_core}::{tf_composite}
+    ## Cluster label: {tissue}_X{score}_{tf_core}::{tf_composite}
     # Boolean conditions
     ref_score_cols = [f"{ReferenceMatchCols.ref_col}_score{iter}" for iter in range(MotifMatchArgs.max_submotifs)]
     composite_score_cols = [f"{ReferenceMatchCols.ref_col}_score{iter}" for iter in range(1, MotifMatchArgs.max_submotifs)]
@@ -1888,7 +1893,7 @@ def run_procap_sequential(args):
     mc_cluster_filtered[MetadataCols.prename_col] = (
         label_initial
         + "-"
-        + mc_cluster_filtered[CellTypeCols.celltype_col]
+        + mc_cluster_filtered[TissueCols.tissue_col]
         + "_" + mc_cluster_filtered[DirectTypeArgs.direct_type_col]
         + (mc_cluster_filtered[ref_score_cols].fillna(0).max(axis=1) * 100).astype(int).astype(str)
         + "_"
@@ -1904,7 +1909,7 @@ def run_procap_sequential(args):
     mc_cluster_removed[MetadataCols.prename_col] = (
         label_initial
         + "-"
-        + mc_cluster_removed[CellTypeCols.celltype_col]
+        + mc_cluster_removed[TissueCols.tissue_col]
         + "_" 
         + mc_cluster_removed[LabelCols.label_col]
     )
@@ -3126,13 +3131,13 @@ def run_procap_sequential(args):
         "total_contrib_score_ratio_col": MetadataCols.total_contrib_score_ratio_col,
         "avgdist_summit_col": MetadataCols.avgdist_summit_col,
 
-        # Parameters: Cell type annotations
-        "celltype_col": CellTypeCols.celltype_col,
-        "organ_col": CellTypeCols.organ_col,
-        "slim_cell_col": CellTypeCols.slim_cell_col,
-        "slim_organ_col": CellTypeCols.slim_organ_col,
-        "slim_dev_col": CellTypeCols.slim_dev_col,
-        "slim_system_col": CellTypeCols.slim_system_col,
+        # Parameters: Tissue annotations
+        "tissue_col": TissueCols.tissue_col,
+        "organ_col": TissueCols.organ_col,
+        "slim_cell_col": TissueCols.slim_cell_col,
+        "slim_organ_col": TissueCols.slim_organ_col,
+        "slim_dev_col": TissueCols.slim_dev_col,
+        "slim_system_col": TissueCols.slim_system_col,
 
         # Parameters: Annotation / Reference
         "ref_tf_col": ReferenceMatchCols.ref_tf_col,
@@ -4574,13 +4579,13 @@ def run_procap_combine(args):
         "total_contrib_score_ratio_col": MetadataCols.total_contrib_score_ratio_col,
         "avgdist_summit_col": MetadataCols.avgdist_summit_col,
 
-        # Parameters: Cell type annotations
-        "celltype_col": CellTypeCols.celltype_col,
-        "organ_col": CellTypeCols.organ_col,
-        "slim_cell_col": CellTypeCols.slim_cell_col,
-        "slim_organ_col": CellTypeCols.slim_organ_col,
-        "slim_dev_col": CellTypeCols.slim_dev_col,
-        "slim_system_col": CellTypeCols.slim_system_col,
+        # Parameters: Tissue annotations
+        "tissue_col": TissueCols.tissue_col,
+        "organ_col": TissueCols.organ_col,
+        "slim_cell_col": TissueCols.slim_cell_col,
+        "slim_organ_col": TissueCols.slim_organ_col,
+        "slim_dev_col": TissueCols.slim_dev_col,
+        "slim_system_col": TissueCols.slim_system_col,
 
         # Annotation
         "label_initial": label_initial,

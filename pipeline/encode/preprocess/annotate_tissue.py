@@ -1,22 +1,25 @@
 #!/usr/bin/env python
-"""Curated celltype / organ and ENCODE slims of the ChromBPNet atlas (DNase / ATAC) experiments.
+"""Curated tissue / organ and ENCODE slims of the ChromBPNet atlas (DNase / ATAC) experiments.
 
 The script version of the chromatlas annotate_celltype.ipynb notebook (2025-10): it gives the ENCODE MotifCompendium
 runs' raw/modisco_metadata_chromatlas_{counts,profile}.tsv byte for byte (with --sanitize-commas), and the chromatlas
-runs' raw/modisco_metadata.tsv (v8, v19: no option; v20: --biosample-from-ontology --sanitize-commas biosample).
+runs' raw/modisco_metadata.tsv (v8, v19: no option; v20: --biosample-from-ontology --sanitize-commas biosample), but
+for the name of the tissue column: "tissue", which the notebook and those tables (before 2026-12-17) call "celltype".
+Input tables with the legacy name are read as "tissue".
 
 Steps (notebook cells in brackets):
-  1. Keyword map [3-6] (`keywords`): organ.tsv (one row per organ; its keywords in the columns celltype, celltype.1,
-     ...) as (organ, keyword) rows, sorted by organ with pandas' default sort, duplicates dropped. That sort is
-     quicksort, which is not stable: it alone decides the order of an organ's keywords, and so which keyword matches
-     first (e.g. "t-cell" vs "t-helper"). Store its output (organ_final_v6.tsv for the runs above; built with pandas
-     2.3.1, numpy 2.2.6) and pass that file to `annotate`; `keywords` on an existing file checks that it is unchanged.
+  1. Keyword map [3-6] (`keywords`): organ.tsv (one row per organ; its keywords in the columns tissue, tissue.1, ...,
+     or the legacy celltype, celltype.1, ...) as (organ, tissue) rows, sorted by organ with pandas' default sort,
+     duplicates dropped. That sort is quicksort, which is not stable: it alone decides the order of an organ's
+     keywords, and so which keyword matches first (e.g. "t-cell" vs "t-helper"). Store its output (organ_final_v6.tsv
+     for the runs above; built with pandas 2.3.1, numpy 2.2.6) and pass that file to `annotate`; `keywords` on an
+     existing file checks that it is unchanged (a legacy organ, celltype header counts as organ, tissue).
   2. Slims [10]: the experiment's ENCODE cell / organ / developmental / system slims (--slims-tsv: columns experiment,
      cell_slims, organ_slims, developmental_slims, system_slims as Python list strings, term_name), joined with ",",
      spaces as "-"; biosample_name from --biosample-tsv (columns experiment, biosample_name).
-  3. celltype [11, 14]: the first keyword, in map order, contained in the lower-cased biosample, else the biosample;
+  3. tissue [11, 14]: the first keyword, in map order, contained in the lower-cased biosample, else the biosample;
      organ: that keyword's organ, else the biosample.
-  4. --sanitize-commas: a "," inside biosample / celltype / organ replaced as the atlas pipelines do
+  4. --sanitize-commas: a "," inside biosample / tissue / organ replaced as the atlas pipelines do
      (r"\\s*,[\\s-]*" -> "-", e.g. "Jurkat,-Clone-E6-1" -> "Jurkat-Clone-E6-1"); "--sanitize-commas biosample": in
      biosample only, after annotation (the chromatlas v20 table: its pipeline sanitized that column when loading it).
 
@@ -27,8 +30,8 @@ manifest's two hand edits).
 annotate_biosamples.py (this directory) starts from these values and completes every atlas experiment's annotation.
 
 Usage:
-  python annotate_celltype.py keywords --organ-tsv <organ.tsv> --output <organ_final.tsv>
-  python annotate_celltype.py annotate --metadata <table.tsv> --organ-map <organ_final.tsv> --slims-tsv <tsv>
+  python annotate_tissue.py keywords --organ-tsv <organ.tsv> --output <organ_final.tsv>
+  python annotate_tissue.py annotate --metadata <table.tsv> --organ-map <organ_final.tsv> --slims-tsv <tsv>
       --biosample-tsv <tsv> [--output <out.tsv>] [--sanitize-commas [all|biosample]] [--biosample-from-ontology]
       [--compare <recorded.tsv> ...]
 """
@@ -42,8 +45,10 @@ from pathlib import Path
 import pandas as pd
 
 SLIMS = ("cell_slims", "organ_slims", "developmental_slims", "system_slims")
-ANNOTATION_COLS = SLIMS + ("biosample_name", "celltype", "organ")
-SANITIZED_COLS = ("biosample", "celltype", "organ")
+TISSUE = "tissue"
+LEGACY_TISSUE = "celltype"  # the tissue column's name in the notebook's tables and the runs before 2026-12-17
+ANNOTATION_COLS = SLIMS + ("biosample_name", TISSUE, "organ")
+SANITIZED_COLS = ("biosample", TISSUE, "organ")
 COMMA = r"\s*,[\s-]*"  # the atlas pipelines' rule for "," in single-valued annotations
 
 # The chromatlas manifest's biosample names that are not the term name with spaces as "-".
@@ -53,20 +58,32 @@ BIOSAMPLE_OVERRIDES = {
 }
 
 
+def with_tissue(df):
+    """The table with its legacy tissue column(s) ("celltype", "celltype.1", ...) named "tissue", "tissue.1", ..."""
+    if TISSUE in df.columns or LEGACY_TISSUE not in df.columns:
+        return df
+    return df.rename(columns=lambda c: TISSUE + c[len(LEGACY_TISSUE):] if re.fullmatch(r"celltype(\.\d+)?", c) else c)
+
+
 def build_keywords(organ_tsv):
-    """The notebook's organ_final table: (organ, celltype keyword) rows in matching order."""
-    organ_df = pd.read_csv(organ_tsv, sep="\t", header=0)
-    keywords = organ_df[["organ", "celltype"]]
+    """The notebook's organ_final table: (organ, tissue keyword) rows in matching order."""
+    organ_df = with_tissue(pd.read_csv(organ_tsv, sep="\t", header=0))
+    keywords = organ_df[["organ", TISSUE]]
     for i in range(1, len(organ_df.columns) - 1):
-        sub = organ_df[["organ", f"celltype.{i}"]].dropna().reset_index(drop=True)
-        keywords = pd.concat([keywords, sub.rename(columns={f"celltype.{i}": "celltype"})], axis=0, ignore_index=True)
+        sub = organ_df[["organ", f"{TISSUE}.{i}"]].dropna().reset_index(drop=True)
+        keywords = pd.concat([keywords, sub.rename(columns={f"{TISSUE}.{i}": TISSUE})], axis=0, ignore_index=True)
     keywords = keywords.sort_values(by=["organ"])  # default kind (quicksort), as the notebook; not stable
-    return keywords.drop_duplicates(subset=["organ", "celltype"], keep="first").reset_index(drop=True)
+    return keywords.drop_duplicates(subset=["organ", TISSUE], keep="first").reset_index(drop=True)
+
+
+def read_keywords(path):
+    """A stored keyword order (organ_final table: organ, tissue; or the legacy organ, celltype)."""
+    return with_tissue(pd.read_csv(path, sep="\t", header=0))
 
 
 def keyword_map(keywords):
     """An organ_final table as the notebook reads it: (keywords in matching order, keyword -> organ; last row wins)."""
-    return keywords["celltype"].unique().tolist(), keywords.set_index("celltype")["organ"].to_dict()
+    return keywords[TISSUE].unique().tolist(), keywords.set_index(TISSUE)["organ"].to_dict()
 
 
 def first_keyword(text, order):
@@ -81,14 +98,15 @@ def chromatlas_name(term_name):
 
 
 def keyword_annotation(biosamples, keywords):
-    """celltype, organ: the first keyword contained in the lower-cased biosample, else the biosample."""
+    """tissue, organ: the first keyword contained in the lower-cased biosample, else the biosample."""
     order, organ_of = keyword_map(keywords)
-    celltype = biosamples.apply(first_keyword, order=order)
-    return celltype.fillna(biosamples), celltype.map(organ_of).fillna(biosamples)
+    tissue = biosamples.apply(first_keyword, order=order)
+    return tissue.fillna(biosamples), tissue.map(organ_of).fillna(biosamples)
 
 
 def annotate(metadata, keywords, slims_df, biosample_df, sanitize_commas=None, from_ontology=False):
-    """metadata (ID, and biosample unless from_ontology) with the slims, biosample_name, celltype and organ."""
+    """metadata (ID, and biosample unless from_ontology) with the slims, biosample_name, tissue and organ."""
+    metadata = with_tissue(metadata)
     ids = set(metadata["ID"])
     missing = sorted(ids - set(slims_df["experiment"]) | ids - set(biosample_df["experiment"]))
     if missing:
@@ -102,7 +120,7 @@ def annotate(metadata, keywords, slims_df, biosample_df, sanitize_commas=None, f
         joined = out["ID"].map(lambda x, c=col: ",".join(ast.literal_eval(slims_by_id.at[x, c])))
         out[col] = joined.str.replace(" ", "-")
     out["biosample_name"] = out["ID"].map(biosample_df.set_index("experiment")["biosample_name"])
-    out["celltype"], out["organ"] = keyword_annotation(out["biosample"], keywords)
+    out[TISSUE], out["organ"] = keyword_annotation(out["biosample"], keywords)
     if sanitize_commas:
         for col in SANITIZED_COLS if sanitize_commas == "all" else ("biosample",):
             out[col] = out[col].str.replace(COMMA, "-", regex=True)
@@ -112,7 +130,7 @@ def annotate(metadata, keywords, slims_df, biosample_df, sanitize_commas=None, f
 
 def compare(table, recorded_path):
     """Number of differing annotation values against a recorded table (by file, else ID), with examples."""
-    recorded = pd.read_csv(recorded_path, sep="\t", dtype=str, keep_default_na=False)
+    recorded = with_tissue(pd.read_csv(recorded_path, sep="\t", dtype=str, keep_default_na=False))
     key = "file" if "file" in table.columns and "file" in recorded.columns else "ID"
     if set(table[key]) != set(recorded[key]) or not recorded[key].is_unique:
         print(f"{recorded_path}: other experiments ({key} values differ or repeat)", file=sys.stderr)
@@ -134,7 +152,7 @@ def compare(table, recorded_path):
 def cmd_keywords(args):
     keywords = build_keywords(args.organ_tsv)
     if args.output.exists():
-        stored = pd.read_csv(args.output, sep="\t", header=0)
+        stored = read_keywords(args.output)
         if not stored.equals(keywords):
             print(f"Error: {args.output} differs from the order rebuilt from {args.organ_tsv}; not overwritten",
                   file=sys.stderr)
@@ -147,7 +165,7 @@ def cmd_keywords(args):
 
 
 def cmd_annotate(args):
-    keywords = pd.read_csv(args.organ_map, sep="\t", header=0)
+    keywords = read_keywords(args.organ_map)
     slims_df = pd.read_csv(args.slims_tsv, sep="\t", header=0)
     biosample_df = pd.read_csv(args.biosample_tsv, sep="\t", header=0)
     metadata = pd.read_csv(args.metadata, sep="\t", dtype=str, keep_default_na=False)
@@ -165,17 +183,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("keywords", help="the keyword order from organ.tsv (written, or checked against a stored one)")
-    p.add_argument("--organ-tsv", type=Path, required=True, help="organ.tsv: organ, celltype, celltype.1, ...")
+    p.add_argument("--organ-tsv", type=Path, required=True,
+                   help="organ.tsv: organ, tissue, tissue.1, ... (or celltype, ...)")
     p.add_argument("--output", type=Path, required=True, help="organ_final.tsv (checked if it exists)")
     p.set_defaults(func=cmd_keywords)
-    p = sub.add_parser("annotate", help="add slims, biosample_name, celltype and organ to a metadata table")
+    p = sub.add_parser("annotate", help="add slims, biosample_name, tissue and organ to a metadata table")
     p.add_argument("--metadata", type=Path, required=True, help="TSV with ID (and biosample) per row")
     p.add_argument("--organ-map", type=Path, required=True, help="keyword order (`keywords` output)")
     p.add_argument("--slims-tsv", type=Path, required=True, help="ENCODE biosample-ontology export, per experiment")
     p.add_argument("--biosample-tsv", type=Path, required=True, help="ENCODE biosample export, per experiment")
     p.add_argument("--output", type=Path, help="annotated TSV (omit to only --compare)")
     p.add_argument("--sanitize-commas", nargs="?", const="all", choices=("all", "biosample"),
-                   help="all: biosample, celltype, organ (the ENCODE run tables); biosample: only it (chromatlas v20)")
+                   help="all: biosample, tissue, organ (the ENCODE run tables); biosample: only it (chromatlas v20)")
     p.add_argument("--biosample-from-ontology", action="store_true", help="biosample from the ENCODE term name")
     p.add_argument("--compare", type=Path, action="append", default=[], help="recorded table; exit 1 if it differs")
     p.set_defaults(func=cmd_annotate)

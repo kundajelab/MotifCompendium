@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""Motif x cell-type matrices of an ENCODE run: its ChromBPNet atlas, its ProCapNet atlas, and its final compendium.
+"""Motif x tissue matrices of an ENCODE run: its ChromBPNet atlas, its ProCapNet atlas, and its final compendium.
 
 From chromatlas/src/eval/eval_motif-celltype_matrix.ipynb, on the run's level names. A cell is filled when a per-head
-cluster (C2: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of that cell type belongs to the motif:
+cluster (C2: <atlas>/{counts,profile}/mc/motifcompendium_cluster_filtered.mc) of that tissue belongs to the motif:
   chrombpnet  columns: the ChromBPNet atlas's motifs (C4: <chrombpnet-all-heads-dir>/mc/
               motifcompendium_modelcluster_filtered.mc), via each cluster's modelcluster_name
   procapnet   the same for the ProCapNet atlas
   encode      columns: the final ENCODE motifs (--encode-mc) with a ChromBPNet or ProCapNet constituent, via each
               cluster's C4 and its encodecluster_name; each cell coloured by the models it comes from: red ChromBPNet,
-              blue ProCapNet, black both (BPNet's motifs left out: its models have no cell types)
-Rows: the cell types of --organ-tsv, by system, then organ, then cell type, each system's rows ordered by a
-clustering; all other cell types (cell lines and the cell types the table does not have) collapsed into one row,
+              blue ProCapNet, black both (BPNet's motifs left out: its clusters are not per tissue)
+Rows: the tissues of --organ-tsv, by system, then organ, then tissue, each system's rows ordered by a
+clustering; all other tissues (cell lines and the tissues the table does not have) collapsed into one row,
 "cell-line", at the end; labels at the column labels' font size, one per k rows (k the smallest at which they do not
 overlap), the systems' brackets left of them. Columns: the single motifs (left), then, past a gap, the composite ones
 (right: "::" in their name), each half by hierarchical clustering (weighted Euclidean, average linkage) into
 --n-col-clusters groups, ordered by their mean fill, then by a clustering within each group (encode: on whether any
-model has the motif in the cell type). Only the compendiums' metadata is read.
+model has the motif in the tissue). Only the compendiums' metadata is read.
 
 Outputs, per matrix (by default <chrombpnet-all-heads-dir>/eval, <procapnet-all-heads-dir>/eval and
 <--encode-mc's directory>/../eval):
-  motif-celltype_matrix.svg, motif-celltype_matrix.png
-  motif-celltype_matrix.tsv: the matrix as plotted, columns by name (0/1; encode: 1 ChromBPNet + 2 ProCapNet)
+  motif-tissue_matrix.svg, motif-tissue_matrix.png
+  motif-tissue_matrix.tsv: the matrix as plotted, columns by name (0/1; encode: 1 ChromBPNet + 2 ProCapNet)
 
-  python matrix_celltype.py --chrombpnet-all-heads-dir <run>/chrombpnet/all-heads \\
+  python matrix_tissue.py --chrombpnet-all-heads-dir <run>/chrombpnet/all-heads \\
       --procapnet-all-heads-dir <run>/procapnet/all-heads --encode-mc <run>/encode/mc/motifcompendium_encodecluster_filtered.mc
 """
 import argparse
@@ -50,7 +50,8 @@ DEFAULT_FONT = "/oak/stanford/groups/akundaje/cmyun/visualization/font/arial.ttf
 
 NAME_COL = "name"
 SIMPLE_NAME_COL = "simple_name"
-CELLTYPE_COL = "celltype"
+TISSUE_COL = "tissue"
+LEGACY_TISSUE_COL = "celltype"  # the tissue column's name in runs and organ tables before 2026-12-17
 MODELCLUSTER_NAME_COL = "modelcluster_name"  # C2 -> its C4 (the notebook's atlascluster_name)
 ENCODECLUSTER_NAME_COL = "encodecluster_name"  # C4 -> its final ENCODE motif (NaN: none)
 CELL_LINE = "cell-line"
@@ -64,7 +65,14 @@ SOURCE_COLORS = ["white", "red", "blue", "black"]
 def read_metadata(path: str) -> pd.DataFrame:
     """The metadata of a MotifCompendium file (without loading its motifs)."""
     logging.info(f"Reading {path}")
-    return pd.read_hdf(path, key="metadata")
+    return with_tissue_col(pd.read_hdf(path, key="metadata"))
+
+
+def with_tissue_col(df: pd.DataFrame) -> pd.DataFrame:
+    """The table with its legacy "celltype" column (older runs, organ tables) named "tissue"."""
+    if TISSUE_COL not in df.columns and LEGACY_TISSUE_COL in df.columns:
+        return df.rename(columns={LEGACY_TISSUE_COL: TISSUE_COL})
+    return df
 
 
 def read_atlas(all_heads_dir: str) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -96,22 +104,22 @@ def set_plot_style(font_path: str) -> None:
 
 #### ROWS ---------------------------------------------------------------------------------------------------------
 def read_organs(organ_tsv: str) -> pd.DataFrame:
-    """Cell type -> organ, system, sorted by system, organ, cell type."""
-    organ_df = pd.read_csv(organ_tsv, sep="\t")[[CELLTYPE_COL, "organ", "system"]]
-    return organ_df.sort_values(["system", "organ", CELLTYPE_COL]).reset_index(drop=True)
+    """Tissue -> organ, system, sorted by system, organ, tissue."""
+    organ_df = with_tissue_col(pd.read_csv(organ_tsv, sep="\t"))[[TISSUE_COL, "organ", "system"]]
+    return organ_df.sort_values(["system", "organ", TISSUE_COL]).reset_index(drop=True)
 
 
 def collapse_rows(binary: pd.DataFrame, organ_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """The cell types of the organ table, then one row, "cell-line", for all others (any of them filled).
+    """The tissues of the organ table, then one row, "cell-line", for all others (any of them filled).
 
-    Returns the rows (cell type, organ, system; in the table's order) and the matrix with those rows.
+    Returns the rows (tissue, organ, system; in the table's order) and the matrix with those rows.
     """
-    rows = organ_df[organ_df[CELLTYPE_COL].isin(binary.index)]
-    others = [c for c in binary.index if c not in set(rows[CELLTYPE_COL])]
-    rows = pd.concat([rows, pd.DataFrame({CELLTYPE_COL: [CELL_LINE], "organ": [CELL_LINE], "system": [CELL_LINE]})],
+    rows = organ_df[organ_df[TISSUE_COL].isin(binary.index)]
+    others = [c for c in binary.index if c not in set(rows[TISSUE_COL])]
+    rows = pd.concat([rows, pd.DataFrame({TISSUE_COL: [CELL_LINE], "organ": [CELL_LINE], "system": [CELL_LINE]})],
                      ignore_index=True)
-    logging.info(f"Rows: {len(rows) - 1} cell types of the organ table, {len(others)} others as {CELL_LINE}")
-    collapsed = binary.loc[rows[CELLTYPE_COL].iloc[:-1]].copy()
+    logging.info(f"Rows: {len(rows) - 1} tissues of the organ table, {len(others)} others as {CELL_LINE}")
+    collapsed = binary.loc[rows[TISSUE_COL].iloc[:-1]].copy()
     collapsed.loc[CELL_LINE] = binary.loc[others].max(axis=0) if others else 0
     return rows, collapsed
 
@@ -120,7 +128,7 @@ def order_rows(binary: pd.DataFrame, rows: pd.DataFrame) -> list:
     """Rows clustered (Euclidean, average linkage) within each system, systems in the table's order."""
     row_order = []
     for system in rows["system"].unique():
-        subset = binary.loc[rows.loc[rows["system"] == system, CELLTYPE_COL]]
+        subset = binary.loc[rows.loc[rows["system"] == system, TISSUE_COL]]
         if subset.shape[0] > 1:
             subset = subset.iloc[leaves_list(linkage(subset, method="average", metric="euclidean"))]
         row_order.extend(subset.index)
@@ -215,7 +223,7 @@ def plot_matrix(codes: pd.DataFrame, colors: list, rows: pd.DataFrame, column_la
     as their columns, a gap between), the systems bracketed left of the row labels (bracket_x: axes coordinates of the
     left half; None: just left of the longest label); saves the matrix and the figure."""
     os.makedirs(output_dir, exist_ok=True)
-    tsv_path = os.path.join(output_dir, "motif-celltype_matrix.tsv")
+    tsv_path = os.path.join(output_dir, "motif-tissue_matrix.tsv")
     codes.to_csv(tsv_path, sep="\t")
     logging.info(f"Saved {tsv_path}")
 
@@ -247,10 +255,10 @@ def plot_matrix(codes: pd.DataFrame, colors: list, rows: pd.DataFrame, column_la
         renderer = fig.canvas.get_renderer()
         left = min(t.get_window_extent(renderer).x0 for t in axes[0].get_yticklabels() if t.get_text())
         bracket_x = axes[0].transAxes.inverted().transform((left, 0))[0] - 0.004
-    systems = rows.set_index(CELLTYPE_COL).loc[codes.index, "system"].str.replace("-system", "").tolist()
+    systems = rows.set_index(TISSUE_COL).loc[codes.index, "system"].str.replace("-system", "").tolist()
     add_category_brackets(axes[0], systems, x_pos=bracket_x, font_size=size, line_width=1)
     for fmt in ("svg", "png"):
-        path = os.path.join(output_dir, f"motif-celltype_matrix.{fmt}")
+        path = os.path.join(output_dir, f"motif-tissue_matrix.{fmt}")
         fig.savefig(path, bbox_inches="tight", dpi=300, format=fmt)
         logging.info(f"Saved {path}")
     plt.close(fig)
@@ -263,11 +271,11 @@ def simplest_names(metadata: pd.DataFrame) -> dict:
 
 #### MATRICES -----------------------------------------------------------------------------------------------------
 def atlas_matrix(all_heads_dir: str, label: str, organ_df: pd.DataFrame, args, output_dir: str) -> None:
-    """Cell type x atlas motif (C4)."""
+    """Tissue x atlas motif (C4)."""
     logging.info(f"== {label}: {all_heads_dir}")
     c2, c4 = read_atlas(all_heads_dir)
-    binary = (pd.crosstab(c2[CELLTYPE_COL], c2[MODELCLUSTER_NAME_COL]) > 0).astype(int)
-    logging.info(f"{binary.shape[0]} cell types, {binary.shape[1]} of the {len(c4)} motifs")
+    binary = (pd.crosstab(c2[TISSUE_COL], c2[MODELCLUSTER_NAME_COL]) > 0).astype(int)
+    logging.info(f"{binary.shape[0]} tissues, {binary.shape[1]} of the {len(c4)} motifs")
     rows, binary = collapse_rows(binary, organ_df)
     binary = binary.loc[order_rows(binary, rows)]
     halves = ordered_halves(binary, composite_by_name(c4), args.n_col_clusters)
@@ -278,7 +286,7 @@ def atlas_matrix(all_heads_dir: str, label: str, organ_df: pd.DataFrame, args, o
 
 
 def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
-    """Cell type x final ENCODE motif, each cell the models (bits) it comes from."""
+    """Tissue x final ENCODE motif, each cell the models (bits) it comes from."""
     logging.info(f"== ENCODE: {args.encode_mc}")
     encode = read_metadata(args.encode_mc)
     all_heads_dirs = {"chrombpnet": args.chrombpnet_all_heads_dir, "procapnet": args.procapnet_all_heads_dir}
@@ -288,14 +296,14 @@ def encode_matrix(args, organ_df: pd.DataFrame, output_dir: str) -> None:
         c3_to_encode = c4.set_index(NAME_COL)[ENCODECLUSTER_NAME_COL]  # one name each (it may contain ",")
         c2 = c2.assign(encode_name=c2[MODELCLUSTER_NAME_COL].map(c3_to_encode))
         c2 = c2[c2["encode_name"].isin(encode[NAME_COL])]
-        binaries[source] = (pd.crosstab(c2[CELLTYPE_COL], c2["encode_name"]) > 0).astype(int)
-        logging.info(f"{label}: {binaries[source].shape[0]} cell types, {binaries[source].shape[1]} final motifs")
+        binaries[source] = (pd.crosstab(c2[TISSUE_COL], c2["encode_name"]) > 0).astype(int)
+        logging.info(f"{label}: {binaries[source].shape[0]} tissues, {binaries[source].shape[1]} final motifs")
 
-    # One frame: all cell types; the final motifs either model has, in the compendium's order
-    celltypes = sorted(set().union(*(b.index for b in binaries.values())))
+    # One frame: all tissues; the final motifs either model has, in the compendium's order
+    tissues = sorted(set().union(*(b.index for b in binaries.values())))
     motifs = [m for m in encode[NAME_COL] if any(m in b.columns for b in binaries.values())]
     logging.info(f"{len(motifs)} of the {len(encode)} final motifs have a ChromBPNet or ProCapNet constituent")
-    binaries = {s: b.reindex(index=celltypes, columns=motifs, fill_value=0) for s, b in binaries.items()}
+    binaries = {s: b.reindex(index=tissues, columns=motifs, fill_value=0) for s, b in binaries.items()}
 
     # Rows; orders from any model's presence
     collapsed = {}
@@ -322,7 +330,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--chrombpnet-all-heads-dir", "--chrombpnet-combined-dir", help="<run>/chrombpnet/all-heads (chrombpnet, encode)")
     parser.add_argument("--procapnet-all-heads-dir", "--procapnet-combined-dir", help="<run>/procapnet/all-heads (procapnet, encode)")
     parser.add_argument("--encode-mc", help="The final ENCODE compendium (encode)")
-    parser.add_argument("--organ-tsv", default=DEFAULT_ORGAN_TSV, help="Cell type -> organ, system")
+    parser.add_argument("--organ-tsv", default=DEFAULT_ORGAN_TSV, help="Tissue -> organ, system")
     parser.add_argument("--chrombpnet-output-dir", help="Default: <chrombpnet-all-heads-dir>/eval")
     parser.add_argument("--procapnet-output-dir", help="Default: <procapnet-all-heads-dir>/eval")
     parser.add_argument("--encode-output-dir", help="Default: <directory of --encode-mc>/../eval")

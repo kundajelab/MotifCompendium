@@ -37,10 +37,11 @@ class MotifCompendiumArgs:
     reserved_metadata_columns: List[str] = field(default_factory=lambda: [
         "name", "num_seqlets", "posneg", "avg_dist_from_summit",
     ])
-## CELL TYPE ANNOTATIONS ---------------------------------------------------------------------------------------------
+## TISSUE ANNOTATIONS ------------------------------------------------------------------------------------------------
 @dataclass
-class CellTypeCols:
-    celltype_col: str = 'celltype'
+class TissueCols:
+    tissue_col: str = 'tissue'
+    legacy_tissue_col: str = 'celltype'  # the tissue column's name in metadata tables before 2026-12-17
     organ_col: str = 'organ'
     slim_cell_col: str = 'cell_slims'
     slim_organ_col: str = 'organ_slims'
@@ -1465,7 +1466,7 @@ class Chrom_ClusterArgs:
     cluster_sim_threshold_force: float = 0.92
     cluster_force_density: float = 1.0
     cluster_sim_assignment_threshold_kmeans: float = 0.1
-    cluster_within: str = CellTypeCols.celltype_col
+    cluster_within: str = TissueCols.tissue_col
     metacluster_within: str = Chrom_MetadataCols.composite_col
     # combine_counts-profile: merge counts + profile meta-clusters into atlasclusters
     atlascluster_within: str = Chrom_MetadataCols.composite_col
@@ -1500,12 +1501,12 @@ class Chrom_ClusterArgs:
         (Chrom_ReferenceMatchCols.ref_name_constit_all_col, "concat", Chrom_ReferenceMatchCols.ref_name_constit_all_col),
         (Chrom_ReferenceMatchCols.ref_znf_name_col, "concat", Chrom_ReferenceMatchCols.ref_znf_name_constit_1_col),  # All unique direct reference motifs: Beta ZNF
         (Chrom_ReferenceMatchCols.ref_znf_name_constit_all_col, "concat", Chrom_ReferenceMatchCols.ref_znf_name_constit_all_col),
-        (CellTypeCols.celltype_col, "concat", CellTypeCols.celltype_col),
-        (CellTypeCols.organ_col, "concat", CellTypeCols.organ_col),
-        (CellTypeCols.slim_cell_col, "concat", CellTypeCols.slim_cell_col),
-        (CellTypeCols.slim_organ_col, "concat", CellTypeCols.slim_organ_col),
-        (CellTypeCols.slim_dev_col, "concat", CellTypeCols.slim_dev_col),
-        (CellTypeCols.slim_system_col, "concat", CellTypeCols.slim_system_col),
+        (TissueCols.tissue_col, "concat", TissueCols.tissue_col),
+        (TissueCols.organ_col, "concat", TissueCols.organ_col),
+        (TissueCols.slim_cell_col, "concat", TissueCols.slim_cell_col),
+        (TissueCols.slim_organ_col, "concat", TissueCols.slim_organ_col),
+        (TissueCols.slim_dev_col, "concat", TissueCols.slim_dev_col),
+        (TissueCols.slim_system_col, "concat", TissueCols.slim_system_col),
         (Chrom_MetadataCols.biosample_col, "concat", Chrom_MetadataCols.biosample_col),
     ] + [
         (f'{col}_name{submotif_i}', 'concat', f'{col}_name{submotif_i}_constit_prev')
@@ -1563,12 +1564,12 @@ class Chrom_VisualizeArgs:
         Chrom_MetadataCols.num_subunit_col,
         Chrom_VisualizeArgs.cluster_name_col,
         Chrom_VisualizeArgs.metacluster_name_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
     ])
 
     # Motif index export columns: combine_counts-profile (atlascluster level)
@@ -1578,12 +1579,12 @@ class Chrom_VisualizeArgs:
         Chrom_MetadataCols.model_col,
         Chrom_MetadataCols.head_col,
         Chrom_MetadataCols.file_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
         Chrom_MetadataCols.biosample_col,
         Chrom_VisualizeArgs.cluster_name_col,
         Chrom_VisualizeArgs.metacluster_name_col,
@@ -1604,8 +1605,8 @@ class Chrom_VisualizeArgs:
         Chrom_LabelCols.label_core_col, Chrom_LabelCols.label_flank_col,
         Chrom_VisualizeArgs.motif_string_col,
         Chrom_MetadataCols.avgdist_summit_col, Chrom_MetadataCols.avgcontrib_score_col,
-        CellTypeCols.celltype_col, CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col, CellTypeCols.slim_organ_col, CellTypeCols.slim_dev_col, CellTypeCols.slim_system_col,
+        TissueCols.tissue_col, TissueCols.organ_col,
+        TissueCols.slim_cell_col, TissueCols.slim_organ_col, TissueCols.slim_dev_col, TissueCols.slim_system_col,
     ])
 
 ## ENCODE ATLAS CONFIGS ------------------------------------------------------------------------
@@ -2363,8 +2364,8 @@ class Encode_VisualizeArgs:
         Encode_VisualizeArgs.motif_string_col,
         Encode_DirectTypeArgs.tf_direct_col, Encode_MetadataCols.tf_col, Encode_DirectTypeArgs.family_direct_col, Encode_TFAnnotationCols.family_col,
         Encode_TFAnnotationCols.tfclass_family_name_col, Encode_TFAnnotationCols.tfclass_family_id_col, Encode_TFAnnotationCols.humantf_dbd_col,
-        CellTypeCols.celltype_col, CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col, CellTypeCols.slim_organ_col, CellTypeCols.slim_dev_col, CellTypeCols.slim_system_col,
+        TissueCols.tissue_col, TissueCols.organ_col,
+        TissueCols.slim_cell_col, TissueCols.slim_organ_col, TissueCols.slim_dev_col, TissueCols.slim_system_col,
         Encode_MetadataCols.assay_col, Encode_MetadataCols.id_col, Encode_MetadataCols.head_col,
         Encode_MetadataCols.biosample_col,
     ])
@@ -2388,12 +2389,12 @@ class Encode_VisualizeArgs:
         Encode_TFAnnotationCols.tfclass_family_name_col,
         Encode_TFAnnotationCols.tfclass_family_id_col,
         Encode_TFAnnotationCols.humantf_dbd_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
         Encode_DirectTypeArgs.category_type_col,
         Encode_LabelCols.label_conf_col,
         Encode_FilterArgs.filter_flag_col,
@@ -2471,12 +2472,12 @@ class Encode_ClusterArgs:
         (Encode_TFAnnotationCols.tfclass_family_name_col, "concat", Encode_TFAnnotationCols.tfclass_family_name_col),
         (Encode_TFAnnotationCols.tfclass_family_id_col, "concat", Encode_TFAnnotationCols.tfclass_family_id_col),
         (Encode_TFAnnotationCols.humantf_dbd_col, "concat", Encode_TFAnnotationCols.humantf_dbd_col),
-        (CellTypeCols.celltype_col, "concat", CellTypeCols.celltype_col),
-        (CellTypeCols.organ_col, "concat", CellTypeCols.organ_col),
-        (CellTypeCols.slim_cell_col, "concat", CellTypeCols.slim_cell_col),
-        (CellTypeCols.slim_organ_col, "concat", CellTypeCols.slim_organ_col),
-        (CellTypeCols.slim_dev_col, "concat", CellTypeCols.slim_dev_col),
-        (CellTypeCols.slim_system_col, "concat", CellTypeCols.slim_system_col),
+        (TissueCols.tissue_col, "concat", TissueCols.tissue_col),
+        (TissueCols.organ_col, "concat", TissueCols.organ_col),
+        (TissueCols.slim_cell_col, "concat", TissueCols.slim_cell_col),
+        (TissueCols.slim_organ_col, "concat", TissueCols.slim_organ_col),
+        (TissueCols.slim_dev_col, "concat", TissueCols.slim_dev_col),
+        (TissueCols.slim_system_col, "concat", TissueCols.slim_system_col),
         (Encode_MetadataCols.biosample_col, "concat", Encode_MetadataCols.biosample_col),
     ] + [
         (f'{col}_name{submotif_i}', 'concat', f'{col}_name{submotif_i}_constit_prev')
@@ -2678,7 +2679,7 @@ PROFILES = {
         "TFMoDIScoCols": TF_TFMoDIScoCols,
         "MotifMatchArgs": MotifMatchArgs,
         "MotifCompendiumArgs": MotifCompendiumArgs,
-        "CellTypeCols": CellTypeCols,
+        "TissueCols": TissueCols,
     },
     "Chrom": {
         "ClusterArgs": Chrom_ClusterArgs,
@@ -2693,7 +2694,7 @@ PROFILES = {
         "VisualizeArgs": Chrom_VisualizeArgs,
         "MotifMatchArgs": MotifMatchArgs,
         "MotifCompendiumArgs": MotifCompendiumArgs,
-        "CellTypeCols": CellTypeCols,
+        "TissueCols": TissueCols,
     },
     "ENCODE": {
         "ClusterArgs": Encode_ClusterArgs,
@@ -2709,6 +2710,6 @@ PROFILES = {
         "EncodeCombineArgs": EncodeCombineArgs,
         "MotifMatchArgs": MotifMatchArgs,
         "MotifCompendiumArgs": MotifCompendiumArgs,
-        "CellTypeCols": CellTypeCols,
+        "TissueCols": TissueCols,
     },
 }

@@ -68,10 +68,11 @@ class MotifCompendiumArgs:
     reserved_metadata_columns: List[str] = field(default_factory=lambda: [
         "name", "num_seqlets", "posneg", "avg_dist_from_summit",
     ])
-## CELL TYPE ANNOTATIONS ---------------------------------------------------------------------------------------------
+## TISSUE ANNOTATIONS ------------------------------------------------------------------------------------------------
 @dataclass
-class CellTypeCols:
-    celltype_col: str = 'celltype'
+class TissueCols:
+    tissue_col: str = 'tissue'
+    legacy_tissue_col: str = 'celltype'  # the tissue column's name in metadata tables before 2026-12-17
     organ_col: str = 'organ'
     slim_cell_col: str = 'cell_slims'
     slim_organ_col: str = 'organ_slims'
@@ -898,8 +899,8 @@ class Encode_VisualizeArgs:
         Encode_VisualizeArgs.motif_string_col,
         Encode_DirectTypeArgs.tf_direct_col, Encode_MetadataCols.tf_col, Encode_DirectTypeArgs.family_direct_col, Encode_TFAnnotationCols.family_col,
         Encode_TFAnnotationCols.tfclass_family_name_col, Encode_TFAnnotationCols.tfclass_family_id_col, Encode_TFAnnotationCols.humantf_dbd_col,
-        CellTypeCols.celltype_col, CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col, CellTypeCols.slim_organ_col, CellTypeCols.slim_dev_col, CellTypeCols.slim_system_col,
+        TissueCols.tissue_col, TissueCols.organ_col,
+        TissueCols.slim_cell_col, TissueCols.slim_organ_col, TissueCols.slim_dev_col, TissueCols.slim_system_col,
         Encode_MetadataCols.assay_col, Encode_MetadataCols.id_col, Encode_MetadataCols.head_col,
         Encode_MetadataCols.biosample_col,
     ])
@@ -923,12 +924,12 @@ class Encode_VisualizeArgs:
         Encode_TFAnnotationCols.tfclass_family_name_col,
         Encode_TFAnnotationCols.tfclass_family_id_col,
         Encode_TFAnnotationCols.humantf_dbd_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
         Encode_DirectTypeArgs.category_type_col,
         Encode_LabelCols.label_conf_col,
         Encode_FilterArgs.filter_flag_col,
@@ -1008,12 +1009,12 @@ class Encode_ClusterArgs:
         (Encode_TFAnnotationCols.tfclass_family_name_col, "concat", Encode_TFAnnotationCols.tfclass_family_name_col),
         (Encode_TFAnnotationCols.tfclass_family_id_col, "concat", Encode_TFAnnotationCols.tfclass_family_id_col),
         (Encode_TFAnnotationCols.humantf_dbd_col, "concat", Encode_TFAnnotationCols.humantf_dbd_col),
-        (CellTypeCols.celltype_col, "concat", CellTypeCols.celltype_col),
-        (CellTypeCols.organ_col, "concat", CellTypeCols.organ_col),
-        (CellTypeCols.slim_cell_col, "concat", CellTypeCols.slim_cell_col),
-        (CellTypeCols.slim_organ_col, "concat", CellTypeCols.slim_organ_col),
-        (CellTypeCols.slim_dev_col, "concat", CellTypeCols.slim_dev_col),
-        (CellTypeCols.slim_system_col, "concat", CellTypeCols.slim_system_col),
+        (TissueCols.tissue_col, "concat", TissueCols.tissue_col),
+        (TissueCols.organ_col, "concat", TissueCols.organ_col),
+        (TissueCols.slim_cell_col, "concat", TissueCols.slim_cell_col),
+        (TissueCols.slim_organ_col, "concat", TissueCols.slim_organ_col),
+        (TissueCols.slim_dev_col, "concat", TissueCols.slim_dev_col),
+        (TissueCols.slim_system_col, "concat", TissueCols.slim_system_col),
         (Encode_MetadataCols.biosample_col, "concat", Encode_MetadataCols.biosample_col),
     ] + [
         (f'{col}_name{submotif_i}', 'concat', f'{col}_name{submotif_i}_constit_prev')
@@ -1341,6 +1342,6 @@ PROFILES = {
         "CompositeArgs": Encode_CompositeArgs,
         "MotifMatchArgs": MotifMatchArgs,
         "MotifCompendiumArgs": MotifCompendiumArgs,
-        "CellTypeCols": CellTypeCols,
+        "TissueCols": TissueCols,
     },
 }

@@ -2,25 +2,23 @@
 """Complete the biosample annotations of every experiment in the atlases' raw MoDISco metadata.
 
 Every ChromBPNet (chromatlas), ProCapNet (procapatlas) and BPNet (tfatlas) experiment gets all of:
-  celltype, organ                     curated labels (the chromatlas keyword rule; tissues: "tissue")
+  tissue, organ                       curated labels (the chromatlas keyword rule)
   cell_slims, organ_slims,            ENCODE biosample-ontology slims, comma-separated, spaces as dashes
   developmental_slims, system_slims
   biosample_classification            ENCODE classification (tissue, cell line, primary cell, ...)
 
 Each field is taken from the first source that has it:
-  1. the run's raw table (modisco_metadata_<atlas>_<head>.tsv; its ChromBPNet values from annotate_celltype.py); its
-     values are never changed, except a curated organ that is only the biosample name (the keyword rule's fallback for
+  1. the run's raw table (modisco_metadata_<atlas>_<head>.tsv; its ChromBPNet values from annotate_tissue.py; a
+     legacy "celltype" column, the tissue column's name before 2026-12-17, is read as "tissue"); its values are never
+     changed, except a curated organ that is only the biosample name (the keyword rule's fallback for
      biosamples without a keyword, e.g. "K562") and KEYWORD_FIXES;
   2. the ENCODE portal's biosample_ontology for the experiment (the TF atlas tables have no slims at all);
   3. TERM_RULES: values for ontology terms whose ENCODE slims are empty (cell lines, stem cells, metastases);
   4. ORGAN_RULES: the system and germ layer of the term's organ slims (ENCODE's dominant association);
   5. cell_slims of tissues and organoids: "tissue" / "organoid" (ENCODE gives them no cell slims);
-  6. celltype: the keyword rule of annotate_celltype.py (--organ-map, its `keywords` output) on the ENCODE term name,
+  6. tissue: the keyword rule of annotate_tissue.py (--organ-map, its `keywords` output) on the ENCODE term name,
      named as chromatlas names biosamples (spaces and "," as "-"): its first keyword, else that name;
-     organ: the keyword's organ, else the organ implied by the slims (ORGAN_LABELS);
-  7. celltype of tissues: "tissue" (the keyword it replaces is in celltype_source, and the organ column keeps the
-     tissue's organ). The ChromBPNet / ProCapNet pipelines cluster within celltype (ClusterArgs.cluster_within), so
-     a run reading these tables clusters all tissue experiments as one group.
+     organ: the keyword's organ, else the organ implied by the slims (ORGAN_LABELS).
 Values outside ENCODE's vocabulary: developmental_slims "pluripotent" (embryonic stem cells, embryonal carcinoma)
 and "trophectoderm" (trophoblast); system_slims "developmental-system" (embryonic stem cells and embryonic
 structures, as organ_final.tsv); organ_slims "fallopian-tube", "peritoneum" (no ENCODE organ slim fits).
@@ -60,13 +58,13 @@ def _load_sibling(name, file_name):
     return module
 
 
-annotate_celltype = _load_sibling("annotate_celltype", "annotate_celltype.py")
-from annotate_celltype import chromatlas_name, first_keyword, keyword_map  # noqa: E402
+annotate_tissue = _load_sibling("annotate_tissue", "annotate_tissue.py")
+from annotate_tissue import chromatlas_name, first_keyword, keyword_map, read_keywords, with_tissue  # noqa: E402
 
 ATLASES = ("chromatlas", "procapatlas", "tfatlas")
 HEADS = ("counts", "profile")
 SLIMS = ("cell_slims", "organ_slims", "developmental_slims", "system_slims")
-FIELDS = ("celltype", "organ") + SLIMS + ("biosample_classification",)
+FIELDS = ("tissue", "organ") + SLIMS + ("biosample_classification",)
 PORTAL = "https://www.encodeproject.org/search/"
 
 BLOOD = "blood,bodily-fluid"
@@ -226,7 +224,7 @@ ORGAN_LABELS = [
 ]
 IMMUNE_CELLS = {"B-cell", "T-cell", "CD4+-T-cell", "CD8+-T-cell", "NK-cell", "lymphoblast", "dendritic-cell",
                 "monocyte", "mononuclear-cell"}
-# organ_final.tsv keyword false positives (substring matches): term_name -> (celltype, organ, reason).
+# organ_final.tsv keyword false positives (substring matches): term_name -> (tissue, organ, reason).
 KEYWORD_FIXES = {
     "mucosa of gallbladder": ("gallbladder", "gallbladder", "'gallbladder' contains 'bladder'"),
     "Peyer's patch": ("peyer", "lymph", "'peyer' contains 'eye'"),
@@ -308,7 +306,8 @@ def annotate(raw_dir, records, organ_map):
     tables, rows = {}, {}
     for atlas in ATLASES:
         for head in HEADS:
-            tables[atlas, head] = pd.read_csv(raw_dir / f"modisco_metadata_{atlas}_{head}.tsv", sep="\t", dtype=str)
+            path = raw_dir / f"modisco_metadata_{atlas}_{head}.tsv"
+            tables[atlas, head] = with_tissue(pd.read_csv(path, sep="\t", dtype=str))
         counts = tables[atlas, "counts"]
         for _, r in counts.iterrows():
             if r.ID in rows:
@@ -347,19 +346,19 @@ def annotate(raw_dir, records, organ_map):
             if "cell_slims" not in values and values["biosample_classification"] in ("tissue", "organoid"):
                 values["cell_slims"] = values["biosample_classification"]
                 sources["cell_slims"] = "classification (ENCODE gives tissues no cell slims)"
-            for field in ("celltype", "organ"):
+            for field in ("tissue", "organ"):
                 if isinstance(r.get(field), str) and r[field]:
                     values[field], sources[field] = r[field], "raw"
-            if "celltype" not in values:
+            if "tissue" not in values:
                 name = chromatlas_name(onto["term_name"])
                 keyword = first_keyword(name, keyword_order)
-                values["celltype"] = keyword or name
-                sources["celltype"] = "organ_final keyword" if keyword else "term name"
+                values["tissue"] = keyword or name
+                sources["tissue"] = "organ_final keyword" if keyword else "term name"
                 if keyword:
                     values["organ"], sources["organ"] = organ_of[keyword], "organ_final keyword"
             fix = KEYWORD_FIXES.get(onto["term_name"])
             if fix:
-                for field, value in zip(("celltype", "organ"), fix[:2]):
+                for field, value in zip(("tissue", "organ"), fix[:2]):
                     if values.get(field) != value:
                         values[field] = value
                         sources[field] = f"keyword fix ({fix[2]})"
@@ -371,9 +370,6 @@ def annotate(raw_dir, records, organ_map):
                     else:
                         sources["organ"] = "slims"
                     values["organ"] = label
-            if values["biosample_classification"] == "tissue" and values["celltype"] != "tissue":
-                sources["celltype"] = f"classification: tissue (was {values['celltype']!r})"
-                values["celltype"] = "tissue"
             row.update({f: values.get(f) for f in FIELDS})
             row.update({f"{f}_source": sources.get(f) for f in FIELDS})
             rows[r.ID] = row
@@ -390,17 +386,16 @@ def check(tables, annotations, records):
             problems.append(f"{r.ID} ({r.biosample_term_name}): no {field}")
     by_id = annotations.set_index("ID")
     for (atlas, head), table in tables.items():
-        for field in SLIMS + ("celltype", "organ", "biosample_classification"):
+        for field in SLIMS + ("tissue", "organ", "biosample_classification"):
             if field not in table.columns:
                 continue
             given = table.set_index("ID")[field].dropna()
             given = given[given != ""]
             out = by_id.loc[given.index, field]
             changed = given[out != given]
-            if field in ("celltype", "organ"):
+            if field in ("tissue", "organ"):
                 source = by_id.loc[changed.index, f"{field}_source"]
-                changed = changed[~(source.str.startswith("slims") | source.str.startswith("keyword fix")
-                                    | source.str.startswith("classification: tissue"))]
+                changed = changed[~(source.str.startswith("slims") | source.str.startswith("keyword fix"))]
             for i in changed.index:
                 problems.append(f"{i} {atlas}/{head}: raw {field} {given[i]!r} changed to {out[i]!r}")
     for _, r in annotations.iterrows():
@@ -438,7 +433,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--raw-dir", required=True, type=Path, help="a run's raw/ (modisco_metadata_*.tsv)")
     parser.add_argument("--organ-map", required=True, type=Path,
-                        help="keyword order (annotate_celltype.py keywords; organ_final_v6.tsv for the ENCODE runs)")
+                        help="keyword order (annotate_tissue.py keywords; organ_final_v6.tsv for the ENCODE runs)")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--encode-json", type=Path,
                         help="cached portal pull (default: <output-dir>/encode_biosample_ontology.json)")
@@ -457,7 +452,7 @@ def main():
     missing = sorted(set(ids) - set(records))
     if missing:
         sys.exit(f"Error: {len(missing)} experiments are not in {cache} (e.g. {missing[:5]}); rerun with --fetch")
-    organ_map = pd.read_csv(args.organ_map, sep="\t")
+    organ_map = read_keywords(args.organ_map)
 
     tables, annotations = annotate(args.raw_dir, records, organ_map)
     problems = check(tables, annotations, records)

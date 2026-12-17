@@ -195,7 +195,7 @@ def setup_parser():
 #### DEFAULT OPTIONS ---------------------------------------------------------
 def set_default_configs(atlas):
     """Bind the config classes for `atlas` ('TF' | 'Chrom' | 'ENCODE') to module globals."""
-    global MetadataCols, TFAnnotationCols, CellTypeCols, ReferenceMatchCols, LabelCols
+    global MetadataCols, TFAnnotationCols, TissueCols, ReferenceMatchCols, LabelCols
     global MotifMatchArgs, DirectTypeArgs, BellmanFordArgs, FilterArgs, MotifFilterArgs
     global ClusterArgs, VisualizeArgs, HitsCols, EncodeCombineArgs, MotifCompendiumArgs
     global AtlasFilterArgs, TFMoDIScoCols
@@ -7459,7 +7459,7 @@ def run_chrom_sequential(args):
             )
 
         # Guard: a mis-keyed merge leaves the clustering boundary column all-NaN,
-        # which silently collapses the within-cell-type clustering groups.
+        # which silently collapses the within-tissue clustering groups.
         if ClusterArgs.cluster_within in mc.metadata.columns:
             n_missing_within = int(mc.metadata[ClusterArgs.cluster_within].isna().sum())
             if n_missing_within:
@@ -7473,10 +7473,10 @@ def run_chrom_sequential(args):
         if args.verbose:
             logging.info(f"Metadata columns: {mc.columns()}")
 
-    # Guard: every motif needs its experiment ID (group_total_contrib_score is summed per ID) and its cell type
+    # Guard: every motif needs its experiment ID (group_total_contrib_score is summed per ID) and its tissue
     # (the clustering boundary). A model missing from the metadata file leaves both NaN, which would silently
-    # corrupt the contribution ratios and pool the motif into a NaN cell-type group.
-    for required_col in (MetadataCols.id_col, CellTypeCols.celltype_col):
+    # corrupt the contribution ratios and pool the motif into a NaN tissue group.
+    for required_col in (MetadataCols.id_col, TissueCols.tissue_col):
         if required_col not in mc.metadata.columns:
             logging.critical(f"Motif metadata has no '{required_col}' column (missing or mis-keyed --chrom-{head_type}-metadata?).")
             raise ValueError(f"Motif metadata has no '{required_col}' column.")
@@ -7705,9 +7705,9 @@ def run_chrom_sequential(args):
     mc_filtered[DirectTypeArgs.direct_type_col] = DirectTypeArgs.direct_types[4]  # Indirect: X (including unvalidated)
 
     # ## Clustering: Motifs
-    logging.info("Clustering motifs, within cell type...")
+    logging.info("Clustering motifs, within tissue...")
     # - Process:
-    #     - Cluster within boundary: `celltype`
+    #     - Cluster within boundary: `tissue`
     #     - Initial clustering
     #     - Recursive clustering
     #     - Force clustering
@@ -8053,7 +8053,7 @@ def run_chrom_sequential(args):
     mc_cluster_removed = mc_cluster[mc_cluster[FilterArgs.filter_flag_col]]
     mc_cluster_filtered = mc_cluster[~mc_cluster[FilterArgs.filter_flag_col]]
 
-    ## Cluster label: {cell_type}_X{score}_{tf_core}::{tf_composite}
+    ## Cluster label: {tissue}_X{score}_{tf_core}::{tf_composite}
     # Boolean conditions
     ref_score_cols = [f"{ReferenceMatchCols.ref_col}_score{iter}" for iter in range(MotifMatchArgs.max_submotifs)]
     composite_score_cols = [f"{ReferenceMatchCols.ref_col}_score{iter}" for iter in range(1, MotifMatchArgs.max_submotifs)]
@@ -8079,7 +8079,7 @@ def run_chrom_sequential(args):
     mc_cluster_filtered[MetadataCols.prename_col] = (
         label_initial
         + "-"
-        + mc_cluster_filtered[CellTypeCols.celltype_col]
+        + mc_cluster_filtered[TissueCols.tissue_col]
         + "_" + mc_cluster_filtered[DirectTypeArgs.direct_type_col]
         + (mc_cluster_filtered[ref_score_cols].fillna(0).max(axis=1) * 100).astype(int).astype(str)
         + "_"
@@ -8095,7 +8095,7 @@ def run_chrom_sequential(args):
     mc_cluster_removed[MetadataCols.prename_col] = (
         label_initial
         + "-"
-        + mc_cluster_removed[CellTypeCols.celltype_col]
+        + mc_cluster_removed[TissueCols.tissue_col]
         + "_" 
         + mc_cluster_removed[LabelCols.label_col]
     )
@@ -9389,13 +9389,13 @@ def run_chrom_sequential(args):
         "total_contrib_score_ratio_col": MetadataCols.total_contrib_score_ratio_col,
         "avgdist_summit_col": MetadataCols.avgdist_summit_col,
 
-        # Parameters: Cell type annotations
-        "celltype_col": CellTypeCols.celltype_col,
-        "organ_col": CellTypeCols.organ_col,
-        "slim_cell_col": CellTypeCols.slim_cell_col,
-        "slim_organ_col": CellTypeCols.slim_organ_col,
-        "slim_dev_col": CellTypeCols.slim_dev_col,
-        "slim_system_col": CellTypeCols.slim_system_col,
+        # Parameters: Tissue annotations
+        "tissue_col": TissueCols.tissue_col,
+        "organ_col": TissueCols.organ_col,
+        "slim_cell_col": TissueCols.slim_cell_col,
+        "slim_organ_col": TissueCols.slim_organ_col,
+        "slim_dev_col": TissueCols.slim_dev_col,
+        "slim_system_col": TissueCols.slim_system_col,
 
         # Parameters: Annotation / Reference
         "ref_tf_col": ReferenceMatchCols.ref_tf_col,
@@ -10735,13 +10735,13 @@ def run_chrom_combine(args):
         "total_contrib_score_ratio_col": MetadataCols.total_contrib_score_ratio_col,
         "avgdist_summit_col": MetadataCols.avgdist_summit_col,
 
-        # Parameters: Cell type annotations
-        "celltype_col": CellTypeCols.celltype_col,
-        "organ_col": CellTypeCols.organ_col,
-        "slim_cell_col": CellTypeCols.slim_cell_col,
-        "slim_organ_col": CellTypeCols.slim_organ_col,
-        "slim_dev_col": CellTypeCols.slim_dev_col,
-        "slim_system_col": CellTypeCols.slim_system_col,
+        # Parameters: Tissue annotations
+        "tissue_col": TissueCols.tissue_col,
+        "organ_col": TissueCols.organ_col,
+        "slim_cell_col": TissueCols.slim_cell_col,
+        "slim_organ_col": TissueCols.slim_organ_col,
+        "slim_dev_col": TissueCols.slim_dev_col,
+        "slim_system_col": TissueCols.slim_system_col,
 
         # Annotation
         "label_initial": label_initial,
@@ -10910,8 +10910,8 @@ def run_encode_combine(args):
     missing_init_metadata_cols = [
         col for col in (
             MetadataCols.id_col, MetadataCols.head_col, MetadataCols.biosample_col,
-            CellTypeCols.celltype_col, CellTypeCols.organ_col, CellTypeCols.slim_cell_col,
-            CellTypeCols.slim_organ_col, CellTypeCols.slim_dev_col, CellTypeCols.slim_system_col, "finemo",
+            TissueCols.tissue_col, TissueCols.organ_col, TissueCols.slim_cell_col,
+            TissueCols.slim_organ_col, TissueCols.slim_dev_col, TissueCols.slim_system_col, "finemo",
         )
         if col not in init_metadata_cols
     ]
@@ -13082,12 +13082,12 @@ def run_encode_combine(args):
     # Metadata: Recompile
     metadata_recompile_cols = [
         MetadataCols.biosample_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
     ]
     required_metadata_cols = [MetadataCols.id_col, *metadata_recompile_cols]
     missing_metadata_cols = [
@@ -13831,13 +13831,13 @@ def run_encode_combine(args):
         "tfclass_family_id_col": TFAnnotationCols.tfclass_family_id_col,
         "humantf_dbd_col": TFAnnotationCols.humantf_dbd_col,
 
-        # Parameters: Cell type annotation
-        "celltype_col": CellTypeCols.celltype_col,
-        "organ_col": CellTypeCols.organ_col,
-        "slim_cell_col": CellTypeCols.slim_cell_col,
-        "slim_organ_col": CellTypeCols.slim_organ_col,
-        "slim_dev_col": CellTypeCols.slim_dev_col,
-        "slim_system_col": CellTypeCols.slim_system_col,
+        # Parameters: Tissue annotation
+        "tissue_col": TissueCols.tissue_col,
+        "organ_col": TissueCols.organ_col,
+        "slim_cell_col": TissueCols.slim_cell_col,
+        "slim_organ_col": TissueCols.slim_organ_col,
+        "slim_dev_col": TissueCols.slim_dev_col,
+        "slim_system_col": TissueCols.slim_system_col,
 
         # Annotation
         # "label_initial": label_initial,
