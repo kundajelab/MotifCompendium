@@ -96,7 +96,7 @@ def setup_parser():
                              "always redone.")
     parser.add_argument("--keep-hits-shards", action="store_true",
                         help="Keep the hits' shards (<export>/hits_overlap_shards: every hit of the level's clusters, "
-                             "for their genomic overlap) for analysis/hits_overlap.py, instead of removing them.")
+                             "for their genomic overlap) for analysis/encode/hits_overlap.py, instead of removing them.")
 
     # Compute
     parser.add_argument("-cp", "--max-cpus", type=int, default=1, help="Maximum number of CPUs to use.")
@@ -1044,7 +1044,7 @@ def run_encode_hits(args):
             len(overlap_chroms), len(overlap_cluster_names), max_workers=min(4, n_workers),
         )
         overlap_summary = hits_overlap.overlap_table(overlap_histogram, overlap_cluster_names)
-        if getattr(args, "keep_hits_shards", False):  # For analysis/hits_overlap.py: what the numbers in the shards mean
+        if getattr(args, "keep_hits_shards", False):  # For analysis/encode/hits_overlap.py: what the numbers in the shards mean
             pd.DataFrame({"experiment": range(len(hits_tsv_annotated_paths)), "hits_annotated": hits_tsv_annotated_paths,
                           "shard": [shard_path_of[p] if p in shards_written else "" for p in hits_tsv_annotated_paths]}
                          ).to_csv(os.path.join(shard_dir, "experiments.tsv"), sep="\t", index=False)

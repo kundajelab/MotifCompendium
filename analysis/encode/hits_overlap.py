@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PIPELINE_ENCODE = os.path.normpath(os.path.join(HERE, "..", "pipeline", "encode"))
+PIPELINE_ENCODE = os.path.normpath(os.path.join(HERE, "..", "..", "pipeline", "encode"))
 TRACKS = ("all_hits", "overlapping_hits", "nonoverlapping_hits", "distinct_clusters")
 
 
@@ -231,7 +231,7 @@ def cluster_pairs(hits, names, labels, n_regions):
 
 #### PRELIMINARY HTML ----------------------------------------------------------
 def write_html(run_dir, c6_mc_path, overlap, out_path, column_desc_tsv):
-    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..")))
+    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..")))  # the repository: MotifCompendium
     import MotifCompendium
     import MotifCompendium.utils.plotting as utils_plotting
     pipeline_encode = load_module("pipeline_encode", os.path.join(PIPELINE_ENCODE, "pipeline_encode.py"))

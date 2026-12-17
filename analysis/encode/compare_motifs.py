@@ -8,20 +8,25 @@ assign_label_from_other_compendium, one submotif, unsigned), and A's motifs are 
 the BPNet, ChromBPNet and ProCapNet atlases (their modelclusters, C4); motifs flagged in --filter-flag-col are left
 out. The databases: JASPAR 2026 Core, HOCOMOCO V14 Core, CIS-BP V3, Codebook Top20, CAP-SELEX (Taipale 2025),
 IC-scaled, padded to one length, and in one compendium (--ref-all; built from them and saved there if it does not
-exist, or with --rebuild-ref-all).
+exist, or with --rebuild-ref-all). After them, when given, the AlphaGenome Atlas's motifs (v1, their CWMs; the
+MotifCompendium objects of analysis/encode/alphagenome_reference.py, reference/AlphaGenome): every
+per-track TF-MoDISco motif (--ag-all: AlphaGenome_all.mc, 443,253; saved without the similarities among its own
+motifs), then its compendium (--ag-compendium: AlphaGenome_MotifCompendium.mc, 2,601 clusters), compared as the
+ENCODE sets (no IC scaling).
 
 Outputs (--output-dir):
   mc_figure_<set>.{svg,png}  per ENCODE set (ENCODEMotifCompendium, ENCODEBPNet, ENCODEChromBPNet, ENCODEProCapNet),
                              against every set: left, each set's motifs by their best match in it (red); right, its
-                             motifs by their best match in each set (green); then the final compendium's motifs by
-                             model (a Venn diagram: BPNet, ChromBPNet, ProCapNet)
+                             motifs by their best match in each set (green); in ENCODEMotifCompendium's, then its
+                             motifs by model (a Venn diagram: BPNet, ChromBPNet, ProCapNet)
   mc_figure_<set>.tsv        their counts: panel (left: sets_in_<set>, right: <set>_in_sets), set (the motifs
                              counted), against (the set of their best matches), bin, count, fraction
   mc_figure_stacked.{svg,png}
                              the four stacked, one row per ENCODE set, on a 4:5 (width:height) page-sized canvas,
                              with the final compendium's motifs by model (a Venn diagram) and the two legends
-  mc_summary_matched.tsv     per ENCODE set, the fraction of each database's motifs (and of all databases in one)
-                             with a match > 0.75 in it, and their mean over the databases
+  mc_summary_matched.tsv     per ENCODE set, the fraction of each database's motifs (and of all databases in one;
+                             and of the AlphaGenome sets, not in the mean) with a match > 0.75 in it, and their mean
+                             over the databases
 """
 import argparse
 import logging
@@ -65,6 +70,10 @@ REFERENCES = [  # (name, argument)
     ("Codebook\nTop20", "ref_codebook"),
     ("CAP-SELEX\nTaipale-2025", "ref_capselex"),
 ]
+ALPHAGENOME = [  # (name, argument): after the databases
+    ("AlphaGenome\n(all)", "ag_all"),
+    ("AlphaGenome\n(MotifCompendium)", "ag_compendium"),
+]
 ALL_NAME = "ALL"
 VENN_SOURCES = [("TF", "BPNet"), ("Chrom", "ChromBPNet"), ("ProCap", "ProCapNet")]  # the final compendium's atlas
 
@@ -91,6 +100,16 @@ def load_reference(path: str) -> "MotifCompendium.MotifCompendium":
     mc = MotifCompendium.load(path, safe=SAFE)
     mc.motifs = utils_motif.ic_scale(mc.motifs)
     logging.info(f"  {len(mc)} motifs (IC-scaled)")
+    return mc
+
+
+def load_alphagenome(path: str) -> "MotifCompendium.MotifCompendium":
+    """An AlphaGenome set (reference/AlphaGenome): loaded unvalidated, as AlphaGenome_all.mc must be (its similarity
+    and alignment matrices are empty: the analyses here only compare it with other sets)."""
+    logging.info(f"Loading {path}")
+    mc = MotifCompendium.load(path, safe=False)
+    n = len(mc)
+    logging.info(f"  {n} motifs ({'with' if mc.similarity.shape == (n, n) else 'without'} their pairwise similarities)")
     return mc
 
 
@@ -330,6 +349,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ref-capselex", required=True)
     parser.add_argument("--ref-all", required=True, help="All databases in one compendium (built if missing)")
     parser.add_argument("--rebuild-ref-all", action="store_true", help="Build --ref-all again (overwrites it)")
+    parser.add_argument("--ag-compendium", help="The AlphaGenome Atlas's compendium motifs: reference/AlphaGenome/"
+                                                "AlphaGenome_MotifCompendium.mc")
+    parser.add_argument("--ag-all", help="Its source motifs (every per-track motif): reference/AlphaGenome/"
+                                         "AlphaGenome_all.mc")
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--filter-flag-col", default="flag_remove")
     parser.add_argument("--max-submotifs", type=int, default=1)
@@ -352,7 +375,8 @@ def main() -> None:
     encodes = [(name, load_compendium(getattr(args, arg), args.filter_flag_col)) for name, arg in ENCODE_SETS]
     refs = [(name, load_reference(getattr(args, arg))) for name, arg in REFERENCES]
     mc_all = reference_all(refs, args.ref_all, args.rebuild_ref_all)
-    alls = encodes + refs
+    alphagenomes = [(name, load_alphagenome(getattr(args, arg))) for name, arg in ALPHAGENOME if getattr(args, arg)]
+    alls = encodes + refs + alphagenomes
     encode_name, mc_encode = encodes[0]
 
     # Best matches: the final compendium and all databases in one; each ENCODE set and every set
@@ -373,6 +397,10 @@ def main() -> None:
                          "n_matched": n_matched, "fraction": fractions[-1]})
         rows.append({"set": flat(name_i), "database": "mean", "n_motifs": np.nan, "n_matched": np.nan,
                      "fraction": np.mean(fractions)})
+        for name_j, mc_j in alphagenomes:  # not in the mean
+            n_matched = int((mc_j[f"{name_i}_score0"] > SIM_THRESHOLDS[0]).sum())
+            rows.append({"set": flat(name_i), "database": flat(name_j), "n_motifs": len(mc_j),
+                         "n_matched": n_matched, "fraction": n_matched / len(mc_j)})
     n_matched = int((mc_all[f"{encode_name}_score0"] > SIM_THRESHOLDS[0]).sum())
     rows.append({"set": flat(encode_name), "database": ALL_NAME, "n_motifs": len(mc_all), "n_matched": n_matched,
                  "fraction": n_matched / len(mc_all)})
@@ -405,13 +433,22 @@ def main() -> None:
         n_i = pd.Series(len(mc_i), index=counts_i.columns)
         n_j = pd.Series({name_j: len(mc_j) for name_j, mc_j in alls})
         stacked.append({"name": name_i, "counts_j": counts_j, "n_j": n_j, "counts_i": counts_i, "n_i": n_i})
-        fig = plt.figure(figsize=(21, 8))
-        grid = fig.add_gridspec(1, 3, width_ratios=[1, 1, 0.42])
-        axes = [fig.add_subplot(grid[0, c]) for c in range(3)]
+        with_venn = name_i == encode_name  # the final compendium's figure: its motifs by model as well
+        width = 16 * len(alls) / 9  # 16 in for the 9 sets of the ENCODE sets and the databases
+        fig = plt.figure(figsize=(width + 4, 8) if with_venn else (width, 8))
+        grid = fig.add_gridspec(1, 3 if with_venn else 2, width_ratios=[1, 1, 0.42] if with_venn else [1, 1])
+        axes = [fig.add_subplot(grid[0, c]) for c in range(3 if with_venn else 2)]
         plot_panel(axes[0], counts_j, n_j, red_cmap)
         plot_panel(axes[1], counts_i, n_i, green_cmap)
-        draw_venn3(axes[2], venn["counts"], venn["labels"], venn["title"], fontsize=14)
+        if with_venn:
+            draw_venn3(axes[2], venn["counts"], venn["labels"], venn["title"], fontsize=14)
         plt.tight_layout()
+        if with_venn:  # the Venn diagram just right of the green panel's legend
+            fig.canvas.draw()
+            legend_right = axes[1].get_legend().get_window_extent().transformed(fig.transFigure.inverted()).x1
+            box = axes[2].get_position()
+            axes[2].set_anchor("W")
+            axes[2].set_position([legend_right + 0.01, box.y0, box.width, box.height])
         stem = os.path.join(args.output_dir, f"mc_figure_{name_i.replace(chr(10), '')}")
         for fmt in ("svg", "png"):
             fig.savefig(f"{stem}.{fmt}", format=fmt, bbox_inches="tight", dpi=300, transparent=True)

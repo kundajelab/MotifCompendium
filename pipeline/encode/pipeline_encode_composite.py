@@ -321,7 +321,7 @@ def rename_relabeled_singles(mc_single):
 def check_composite_names(metadata):
     """
     C6's names against its composites: a composite's name and label have "::" (core::flank), a single's neither
-    (e.g. analysis/matrix_tf.py and matrix_celltype.py tell composites by "::" in the name). Raises ValueError if not.
+    (e.g. analysis/encode/matrix_tf.py and matrix_tissue.py tell composites by "::" in the name). Raises ValueError if not.
     """
     is_composite = _is_true(metadata[MetadataCols.composite_col])
     for col in (MetadataCols.name_col, LabelCols.label_col):

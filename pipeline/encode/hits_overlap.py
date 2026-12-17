@@ -1,5 +1,5 @@
 """
-Genomic overlap of the FiNeMo hits of each cluster (the hits stage's per-cluster columns; analysis/hits_overlap.py's
+Genomic overlap of the FiNeMo hits of each cluster (the hits stage's per-cluster columns; analysis/encode/hits_overlap.py's
 tracks): every hit mapped to a cluster of the level, against the other hits of the same cluster, over all experiments.
 
 A hit's overlaps: the other hits of its cluster that share at least 1 bp with it (BED half-open intervals, either
