@@ -955,8 +955,8 @@ def run_encode_composite(args):
         raise RuntimeError(
             f"{len(unadjusted_runs)} ISM runs have the earlier Wilcoxon p-value, not adjusted for the choice of the best "
             f"arrangement (no joint_vs_sum_p_value_method in results.tsv), e.g. {unadjusted_runs[0]}. Recompute them "
-            f"from their saved predictions first: python pipeline/encode/pipeline_encode_composite_ism_pvalues.py "
-            f"--ism-dir {os.path.dirname(os.path.dirname(unadjusted_runs[0]))}"
+            f"from their saved predictions first: python pipeline/encode/pipeline_encode_composite_ism.py "
+            f"--recompute-pvalues --ism-dir {os.path.dirname(os.path.dirname(unadjusted_runs[0]))}"
         )
 
     # Coverage: each composite's (composite, model) runs with ISM results (its di runs)

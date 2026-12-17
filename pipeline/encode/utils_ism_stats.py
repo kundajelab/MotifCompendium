@@ -17,7 +17,7 @@ the remaining single for every split (AB+C, AC+B, BC+A): an intersection-union t
 the three.
 
 Lightweight (numpy, scipy). Two identical copies: software pipeline/encode/utils_ism_stats.py (used by
-pipeline_encode_composite_ism.py and by the recomputation of finished runs, pipeline_encode_composite_ism_pvalues.py)
+pipeline_encode_composite_ism.py, also by its recomputation of finished runs, --recompute-pvalues)
 and motifcompendium/encode/src/composite/ism_stats.py (used by ism_composite_models.py, ism_composite_motifs.py, the
 ISM scripts run on Sherlock). Change both together.
 """
