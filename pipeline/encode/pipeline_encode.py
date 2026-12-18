@@ -2855,6 +2855,8 @@ def export_encodecluster_constituents(args, cpaths, mc_encodecluster, membership
     motif_index_encodecluster_df[DirectTypeArgs.category_type_col] = motif_category_types(
         motif_index_encodecluster_df, encodecluster_name_col, flag_col, mc_encodecluster[name_col])
     index_cols = list(VisualizeArgs.motif_index_cols)
+    if TissueCols.tissue_col not in motif_index_encodecluster_df.columns and TissueCols.legacy_tissue_col in motif_index_encodecluster_df.columns:
+        index_cols = [TissueCols.legacy_tissue_col if col == TissueCols.tissue_col else col for col in index_cols]
     index_cols.insert(index_cols.index(VisualizeArgs.allmodelcluster_name_col) + 1, encodecluster_name_col)
     motif_index_encodecluster_df[index_cols].to_csv(cpaths.metadata_encodecluster_motif_index_path, sep="\t", index=False)
     logging.info(f"Motif index (encodecluster): {cpaths.metadata_encodecluster_motif_index_path}")

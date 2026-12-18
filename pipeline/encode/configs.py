@@ -901,7 +901,7 @@ class Encode_VisualizeArgs:
         Encode_VisualizeArgs.motif_string_col,
         Encode_DirectTypeArgs.tf_direct_col, Encode_MetadataCols.tf_col, Encode_DirectTypeArgs.family_direct_col, Encode_TFAnnotationCols.family_col,
         Encode_TFAnnotationCols.tfclass_family_name_col, Encode_TFAnnotationCols.tfclass_family_id_col, Encode_TFAnnotationCols.humantf_dbd_col,
-        TissueCols.tissue_col, TissueCols.organ_col,
+        TissueCols.tissue_col, TissueCols.legacy_tissue_col, TissueCols.organ_col,
         TissueCols.slim_cell_col, TissueCols.slim_organ_col, TissueCols.slim_dev_col, TissueCols.slim_system_col,
         Encode_MetadataCols.assay_col, Encode_MetadataCols.id_col, Encode_MetadataCols.head_col,
         Encode_MetadataCols.biosample_col,
