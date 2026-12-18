@@ -8,11 +8,11 @@ Runs the full atlas hierarchy from a single CLI, in order:
   1. TF atlas       - counts head    : motif -> cluster -> contribcluster
   2. TF atlas       - profile head   : motif -> cluster -> contribcluster
   3. TF atlas       - combine        : counts + profile contribclusters -> modelcluster
-  4. Chromatin atlas- counts head    : motif -> cell-type cluster -> contribcluster
-  5. Chromatin atlas- profile head   : motif -> cell-type cluster -> contribcluster
+  4. Chromatin atlas- counts head    : motif -> tissue cluster -> contribcluster
+  5. Chromatin atlas- profile head   : motif -> tissue cluster -> contribcluster
   6. Chromatin atlas- combine        : counts + profile contribclusters -> modelcluster
-  7. ProCap atlas   - counts head    : motif -> cell-type cluster -> contribcluster
-  8. ProCap atlas   - profile head   : motif -> cell-type cluster -> contribcluster
+  7. ProCap atlas   - counts head    : motif -> tissue cluster -> contribcluster
+  8. ProCap atlas   - profile head   : motif -> tissue cluster -> contribcluster
   9. ProCap atlas   - combine        : counts + profile contribclusters -> modelcluster
  10. ENCODE         - combine        : TF + Chromatin + ProCap modelclusters -> allmodelcluster, and its composites
  11. ENCODE         - composite ISM  : ISM cooperativity of each composite, per model

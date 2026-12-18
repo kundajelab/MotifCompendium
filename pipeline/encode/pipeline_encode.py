@@ -149,7 +149,7 @@ def setup_parser():
 #### DEFAULT OPTIONS ---------------------------------------------------------
 def set_default_configs():
     """Bind the ENCODE config classes (configs.PROFILES["ENCODE"]) to module globals."""
-    global MetadataCols, TFAnnotationCols, CellTypeCols, ReferenceMatchCols, LabelCols
+    global MetadataCols, TFAnnotationCols, TissueCols, ReferenceMatchCols, LabelCols
     global MotifMatchArgs, DirectTypeArgs, FilterArgs, MotifFilterArgs
     global ClusterArgs, VisualizeArgs, HitsCols, EncodeCombineArgs, MotifCompendiumArgs, CompositeArgs
 
@@ -1670,7 +1670,7 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
 
 def recompile_allmodelcluster_metadata(args, mc_allmodelcluster):
     """
-    The biosample and cell type annotations of the allmodelclusters (mc_allmodelcluster, in place), recompiled from the
+    The biosample and tissue annotations of the allmodelclusters (mc_allmodelcluster, in place), recompiled from the
     atlases' initial metadata (--{tf,chrom,procap}-init-metadata) by their experiments (ID): the sanitized values, each
     once, sorted. Before the composites are taken from the allmodelclusters (export_composites()) and the ENCODE compendia
     written (export_allmodelcluster_level()).
@@ -1692,6 +1692,10 @@ def recompile_allmodelcluster_metadata(args, mc_allmodelcluster):
             "Initial metadata must be a CSV or TSV file: "
             f"{metadata_path}"
             )
+        # Tissue annotations: the column was named "celltype" in metadata tables before 2026-12-17
+        if TissueCols.tissue_col not in metadata_df.columns and TissueCols.legacy_tissue_col in metadata_df.columns:
+            logging.warning(f"{metadata_path}: legacy column {TissueCols.legacy_tissue_col!r} renamed {TissueCols.tissue_col!r}")
+            metadata_df = metadata_df.rename(columns={TissueCols.legacy_tissue_col: TissueCols.tissue_col})
         metadata_df[VisualizeArgs.atlas_col] = atlas_name
         return metadata_df
 
@@ -1708,12 +1712,12 @@ def recompile_allmodelcluster_metadata(args, mc_allmodelcluster):
     # Metadata: Recompile
     metadata_recompile_cols = [
         MetadataCols.biosample_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
     ]
     required_metadata_cols = [MetadataCols.id_col, *metadata_recompile_cols]
     missing_metadata_cols = [
@@ -4698,7 +4702,7 @@ def run_encode_combine(args):
     # The last step of the filtered allmodelclusters, before they are exported to every level below: decompose each into
     # direct reference monomers. Below medium confidence, the decomposition decides whether it is a composite, with
     # its core and flank labels (composite/identify_composite_motifs.ipynb). Written back into mc_allmodelcluster as is.
-    # The annotations recompiled first (biosamples, cell types: sanitized, each once), as the composites take them
+    # The annotations recompiled first (biosamples, tissues: sanitized, each once), as the composites take them
     recompile_allmodelcluster_metadata(args, mc_allmodelcluster)
     logging.info("Composites: decomposing the filtered allmodelclusters into reference monomers (modified Bellman-Ford)...")
     mc_ref_composite, mc_ref_qc_cluster_name_dict, _ = prepare_composite_reference(mc_ref_direct, args.ref_clustered_hr_metadata)
@@ -4824,13 +4828,13 @@ def run_encode_combine(args):
         "tfclass_family_id_col": TFAnnotationCols.tfclass_family_id_col,
         "humantf_dbd_col": TFAnnotationCols.humantf_dbd_col,
 
-        # Parameters: Cell type annotation
-        "celltype_col": CellTypeCols.celltype_col,
-        "organ_col": CellTypeCols.organ_col,
-        "slim_cell_col": CellTypeCols.slim_cell_col,
-        "slim_organ_col": CellTypeCols.slim_organ_col,
-        "slim_dev_col": CellTypeCols.slim_dev_col,
-        "slim_system_col": CellTypeCols.slim_system_col,
+        # Parameters: Tissue annotation
+        "tissue_col": TissueCols.tissue_col,
+        "organ_col": TissueCols.organ_col,
+        "slim_cell_col": TissueCols.slim_cell_col,
+        "slim_organ_col": TissueCols.slim_organ_col,
+        "slim_dev_col": TissueCols.slim_dev_col,
+        "slim_system_col": TissueCols.slim_system_col,
 
         # Annotation
         # "label_initial": label_initial,

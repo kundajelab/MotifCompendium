@@ -86,10 +86,11 @@ class MetadataCols:
     avgdist_summit_col: str = "avg_dist_from_summit"
 
 
-## CELL TYPE ANNOTATIONS ---------------------------------------------------------------------------------------------
+## TISSUE ANNOTATIONS ------------------------------------------------------------------------------------------------
 @dataclass
-class CellTypeCols:
-    celltype_col: str = 'celltype'
+class TissueCols:
+    tissue_col: str = 'tissue'
+    legacy_tissue_col: str = 'celltype'  # the tissue column's name in metadata tables before 2026-12-17
     organ_col: str = 'organ'
     slim_cell_col: str = 'cell_slims'
     slim_organ_col: str = 'organ_slims'
@@ -668,7 +669,7 @@ class ClusterArgs:
     cluster_sim_threshold_force: float = 0.92
     cluster_force_density: float = 1.0
     cluster_sim_assignment_threshold_kmeans: float = 0.1
-    cluster_within: str = CellTypeCols.celltype_col
+    cluster_within: str = TissueCols.tissue_col
     contribcluster_within: str = MetadataCols.composite_col
     # combine_counts-profile: merge counts + profile contribclusters into modelclusters
     modelcluster_within: str = MetadataCols.composite_col
@@ -704,12 +705,12 @@ class ClusterArgs:
         (ReferenceMatchCols.ref_name_constit_all_col, "concat", ReferenceMatchCols.ref_name_constit_all_col),
         (ReferenceMatchCols.ref_znf_name_col, "concat", ReferenceMatchCols.ref_znf_name_constit_1_col),  # All unique direct reference motifs: Beta ZNF
         (ReferenceMatchCols.ref_znf_name_constit_all_col, "concat", ReferenceMatchCols.ref_znf_name_constit_all_col),
-        (CellTypeCols.celltype_col, "concat", CellTypeCols.celltype_col),
-        (CellTypeCols.organ_col, "concat", CellTypeCols.organ_col),
-        (CellTypeCols.slim_cell_col, "concat", CellTypeCols.slim_cell_col),
-        (CellTypeCols.slim_organ_col, "concat", CellTypeCols.slim_organ_col),
-        (CellTypeCols.slim_dev_col, "concat", CellTypeCols.slim_dev_col),
-        (CellTypeCols.slim_system_col, "concat", CellTypeCols.slim_system_col),
+        (TissueCols.tissue_col, "concat", TissueCols.tissue_col),
+        (TissueCols.organ_col, "concat", TissueCols.organ_col),
+        (TissueCols.slim_cell_col, "concat", TissueCols.slim_cell_col),
+        (TissueCols.slim_organ_col, "concat", TissueCols.slim_organ_col),
+        (TissueCols.slim_dev_col, "concat", TissueCols.slim_dev_col),
+        (TissueCols.slim_system_col, "concat", TissueCols.slim_system_col),
         (MetadataCols.biosample_col, "concat", MetadataCols.biosample_col),
     ] + [
         (f'{col}_name{submotif_i}', 'concat', f'{col}_name{submotif_i}_constit_prev')
@@ -770,12 +771,12 @@ class VisualizeArgs:
         MetadataCols.num_subunit_col,
         VisualizeArgs.cluster_name_col,
         VisualizeArgs.contribcluster_name_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
     ])
 
     # Motif index export columns: combine_counts-profile (modelcluster level)
@@ -785,12 +786,12 @@ class VisualizeArgs:
         MetadataCols.model_col,
         MetadataCols.head_col,
         MetadataCols.file_col,
-        CellTypeCols.celltype_col,
-        CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col,
-        CellTypeCols.slim_organ_col,
-        CellTypeCols.slim_dev_col,
-        CellTypeCols.slim_system_col,
+        TissueCols.tissue_col,
+        TissueCols.organ_col,
+        TissueCols.slim_cell_col,
+        TissueCols.slim_organ_col,
+        TissueCols.slim_dev_col,
+        TissueCols.slim_system_col,
         MetadataCols.biosample_col,
         VisualizeArgs.cluster_name_col,
         VisualizeArgs.contribcluster_name_col,
@@ -811,8 +812,8 @@ class VisualizeArgs:
         LabelCols.label_core_col, LabelCols.label_flank_col,
         VisualizeArgs.motif_string_col,
         MetadataCols.avgdist_summit_col, MetadataCols.avgcontrib_score_col,
-        CellTypeCols.celltype_col, CellTypeCols.organ_col,
-        CellTypeCols.slim_cell_col, CellTypeCols.slim_organ_col, CellTypeCols.slim_dev_col, CellTypeCols.slim_system_col,
+        TissueCols.tissue_col, TissueCols.organ_col,
+        TissueCols.slim_cell_col, TissueCols.slim_organ_col, TissueCols.slim_dev_col, TissueCols.slim_system_col,
     ])
 
 
