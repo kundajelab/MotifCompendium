@@ -15,22 +15,44 @@ import MotifCompendium.utils.motif as utils_motif
 import MotifCompendium.utils.similarity as utils_similarity
 import MotifCompendium.utils.config as utils_config
 
-try:  # GPU is optional: without CuPy or a GPU, NumPy runs the same code on the CPU
-    import cupy as cp
-    if cp.cuda.runtime.getDeviceCount() < 1:
-        raise RuntimeError("no CUDA device")
-except (ImportError, RuntimeError):  # (CUDARuntimeError is a RuntimeError)
-    cp = np
+class _LazyArrayModule:
+    """This module's array module (cp): CuPy when it imports and sees a GPU, else NumPy.
+
+    Chosen on first use, so that importing this module neither imports CuPy nor initializes CUDA (a process that has
+    initialized CUDA cannot hand the GPU to forked workers). Attribute access is forwarded to the chosen module.
+    """
+
+    def __init__(self):
+        self._module = None
+
+    def module(self):
+        """The chosen array module: cupy or numpy."""
+        if self._module is None:
+            try:  # GPU is optional: without CuPy or a GPU, NumPy runs the same code on the CPU
+                import cupy
+
+                if cupy.cuda.runtime.getDeviceCount() < 1:
+                    raise RuntimeError("no CUDA device")
+                self._module = cupy
+            except (ImportError, RuntimeError):  # (CUDARuntimeError is a RuntimeError)
+                self._module = np
+        return self._module
+
+    def __getattr__(self, name):
+        return getattr(self.module(), name)
+
+
+cp = _LazyArrayModule()
 
 
 def _to_numpy(x):
     """x as a NumPy array (copied from the GPU when CuPy is in use)."""
-    return np.asarray(x) if cp is np else cp.asnumpy(x)
+    return np.asarray(x) if cp.module() is np else cp.asnumpy(x)
 
 
 def _device_id():
     """The current GPU (prepared candidates are cached per device), or -1 on the CPU."""
-    return -1 if cp is np else cp.cuda.Device().id
+    return -1 if cp.module() is np else cp.cuda.Device().id
 
 
 def _warn_deprecated(old, new):

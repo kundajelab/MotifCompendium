@@ -729,8 +729,8 @@ def realign_b1h(c1: pd.DataFrame, b1h: pd.DataFrame, b1h_path: str, processes: i
         logging.info(f"B1H alignments: {len(tasks)} motifs, {sum(len(t[2]) for t in tasks)} alignments "
                      f"({processes} processes; {penalties})")
         rows = []
-        # spawn, not fork: a forked worker cannot use CUDA once the parent has initialized it, which importing
-        # MotifCompendium.utils.composite does (cp.cuda.runtime.getDeviceCount())
+        # spawn, not fork: a forked worker cannot use CUDA once the parent has initialized it, which the parent's own
+        # MotifCompendium.utils.composite calls do (CuPy and the GPU are chosen on first use)
         with ProcessPoolExecutor(processes, mp_context=multiprocessing.get_context("spawn")) as pool:
             for i, chunk_out in enumerate(pool.map(_realign_chunk, chunks), start=1):
                 rows += chunk_out
