@@ -234,11 +234,13 @@ class Encode_DirectTypeArgs:
 class Encode_FilterArgs:
     filter_flag_col: str = 'flag_remove'
     filter_flag_type_col: str = 'flag_type'
+    flag_type_low_evidence: str = 'low-evidence'
+    min_unmatched_seqlets: int = 250
     filter_trim_importance: float = 0
     filter_trim_length: Union[int, None] = None
     filter_ic_scale: bool = False
     filter_flag_types: List[str] = field(default_factory=lambda: [
-        'CpG', 'tandem-repeats', 'high-GC_AT', 'low-complexity', Encode_MetadataCols.name_unknown,
+        'CpG', 'tandem-repeats', 'high-GC_AT', 'low-complexity', 'low-evidence', Encode_MetadataCols.name_unknown,
     ])
     qc_min_score_removed: float = 0.99
     qc_min_score_filtered: float = 0.99
@@ -271,8 +273,8 @@ class Encode_MotifFilterArgs:
             invert=False,
             override=False,
             apply_motif=True,
-            apply_cluster=True,
-            flag_type="unvalidated",
+            apply_cluster=False,
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="1_minhits",
@@ -283,7 +285,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="2_truncated",
@@ -294,7 +296,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_inverted",
@@ -305,7 +307,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_1",
@@ -316,7 +318,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_2",
@@ -327,7 +329,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="4_singlepeak",
@@ -451,7 +453,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=False,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="1_minhits",
@@ -462,7 +464,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="2_truncated",
@@ -473,7 +475,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_inverted",
@@ -484,7 +486,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_1",
@@ -495,7 +497,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_2",
@@ -506,7 +508,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="5_noisemix",
@@ -619,7 +621,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=False,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="1_minhits",
@@ -630,7 +632,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="2_truncated",
@@ -641,7 +643,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_inverted",
@@ -652,7 +654,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_1",
@@ -663,7 +665,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_2",
@@ -674,7 +676,7 @@ class Encode_MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="2_noisemix",

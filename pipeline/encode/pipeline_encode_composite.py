@@ -249,6 +249,64 @@ def ism_tri_config_mismatch(config_path, composite_row, name, encid):
     return None
 
 
+def check_corrupted_ism_run(results_row):
+    """
+    Why an ISM run's predictions fail the sanity check (a GPU that corrupted them silently, with no CUDA error),
+    or "" when they pass. max_abs_log_counts and baseline_spread are written by the ISM run and by
+    pipeline_encode_composite_ism.py --recompute-pvalues; a run from before them (neither field) is checked by
+    its effects, which are differences of log counts (ism_max_abs_effect). Non-finite values (including NaN) in
+    saved sanity fields or required summary statistics are flagged as corrupted; joint_vs_ind_med_distance may
+    legitimately be NaN (tri runs or sweeps without 20-150 bp spacings).
+    """
+    reasons = []
+    checked = False
+    for field_i, bound_i, what_i in (
+        ("max_abs_log_counts", CompositeArgs.ism_max_abs_log_counts, "|log counts|"),
+        ("baseline_spread", CompositeArgs.ism_max_baseline_spread, "backgrounds predicted differently by"),
+    ):
+        if field_i not in results_row:
+            continue
+        checked = True
+        value_i = results_row[field_i]
+        try:
+            fval = float(value_i)
+        except (TypeError, ValueError):
+            reasons.append(f"{field_i} not finite")
+            continue
+        if pd.isna(value_i) or not np.isfinite(fval):
+            reasons.append(f"{field_i} not finite")
+        elif fval > bound_i:
+            reasons.append(f"{what_i} {fval:.3g} (> {bound_i:g})")
+    for field_i in ("joint_vs_ind_max", "joint_effect", "joint_vs_sum_p_value"):
+        if field_i not in results_row:
+            continue
+        value_i = results_row[field_i]
+        try:
+            fval = float(value_i)
+        except (TypeError, ValueError):
+            reasons.append(f"{field_i} not finite")
+            continue
+        if pd.isna(value_i) or not np.isfinite(fval):
+            reasons.append(f"{field_i} not finite")
+        elif field_i != "joint_vs_sum_p_value" and not checked and abs(fval) > CompositeArgs.ism_max_abs_effect:
+            reasons.append(f"{field_i} {fval:.3g} (> {CompositeArgs.ism_max_abs_effect:g}, "
+                           f"no sanity check saved with this run)")
+    if "joint_vs_ind_med_distance" in results_row:
+        value_i = results_row["joint_vs_ind_med_distance"]
+        if value_i is not None and not pd.isna(value_i):
+            try:
+                fval = float(value_i)
+            except (TypeError, ValueError):
+                reasons.append("joint_vs_ind_med_distance not finite")
+            else:
+                if not np.isfinite(fval):
+                    reasons.append("joint_vs_ind_med_distance not finite")
+                elif not checked and abs(fval) > CompositeArgs.ism_max_abs_effect:
+                    reasons.append(f"joint_vs_ind_med_distance {fval:.3g} (> {CompositeArgs.ism_max_abs_effect:g}, "
+                                   f"no sanity check saved with this run)")
+    return "; ".join(reasons)
+
+
 def is_tri_composite(row):
     """A tri-composite (identify_composites(): a third subunit placed; the ISM stage runs its tri test)."""
     value = row.get(f"{CompositeArgs.composite_ref_col}_{VisualizeArgs.motif_string_col}2")
@@ -869,28 +927,7 @@ def run_encode_composite(args):
         pipeline_encode_composite_ism.py --recompute-pvalues; a run from before them (neither field) is checked by
         its effects, which are differences of log counts (ism_max_abs_effect).
         """
-        reasons = []
-        checked = False
-        for field_i, bound_i, what_i in (
-            ("max_abs_log_counts", CompositeArgs.ism_max_abs_log_counts, "|log counts|"),
-            ("baseline_spread", CompositeArgs.ism_max_baseline_spread, "backgrounds predicted differently by"),
-        ):
-            value_i = results_row.get(field_i)
-            if value_i is None or pd.isna(value_i):
-                continue
-            checked = True
-            if float(value_i) > bound_i:
-                reasons.append(f"{what_i} {float(value_i):.3g} (> {bound_i:g})")
-        for field_i in ("joint_vs_ind_max", "joint_vs_ind_med_distance", "joint_effect"):
-            value_i = results_row.get(field_i)
-            if value_i is None or pd.isna(value_i):
-                continue
-            if not np.isfinite(float(value_i)):
-                reasons.append(f"{field_i} not finite")
-            elif not checked and abs(float(value_i)) > CompositeArgs.ism_max_abs_effect:
-                reasons.append(f"{field_i} {float(value_i):.3g} (> {CompositeArgs.ism_max_abs_effect:g}, "
-                               f"no sanity check saved with this run)")
-        return "; ".join(reasons)
+        return check_corrupted_ism_run(results_row)
 
     unadjusted_runs = []  # ISM runs whose p-value predates the selection-adjusted test
     missing_runs, mismatched_runs = [], []  # Left out: runs without results; runs of another composite (config.tsv)

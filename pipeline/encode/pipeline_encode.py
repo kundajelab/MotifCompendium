@@ -1070,10 +1070,12 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
         [_mbf_target(mc_allmodelcluster.motifs[i], ref_len) for i in range(len(mc_allmodelcluster.metadata))],
         mc_ref_composite_motifs, _mbf_composite_kwargs(ic_scale), int(processes or 1))
     for i, row_allmodelcluster in mc_allmodelcluster.metadata.iterrows():
-        name_i = row_allmodelcluster[MetadataCols.name_col]
+        name_i = row_allmodelcluster.get(MetadataCols.name_col, row_allmodelcluster[MetadataCols.unique_id_col])
         unique_id_i = row_allmodelcluster[MetadataCols.unique_id_col]
         composite_i = row_allmodelcluster[MetadataCols.composite_col]
         label_conf_i = row_allmodelcluster[LabelCols.label_conf_col]
+        direct_type_i = row_allmodelcluster.get(DirectTypeArgs.direct_type_col)
+        is_direct_i = pd.notna(direct_type_i) and any(dt in str(direct_type_i) for dt in DirectTypeArgs.direct_types[:4])
 
         if verbose:
             logging.info(f"Processing: {name_i}")
@@ -1118,8 +1120,12 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
 
             # Update metadata: Composite
             if label_conf_i not in LabelCols.label_confs[0:2] and not bellman_composite and bellman_sim_score < MotifMatchArgs.min_single_score:
-                # Low confidence, a single that fits below min_single_score: unvalidated (user, 2026-11-24)
-                set_unvalidated(mc_allmodelcluster.metadata, org_idx)
+                # Low confidence, fitting below min_single_score: Direct C keeps its own core label; non-direct is unvalidated
+                if is_direct_i:
+                    if composite_i:
+                        demote_to_own_core(mc_allmodelcluster.metadata, org_idx)
+                else:
+                    set_unvalidated(mc_allmodelcluster.metadata, org_idx)
             elif label_conf_i not in LabelCols.label_confs[0:2]:  # Low confidence (not high, medium): the decomposition decides
                 # Composite or single, and its labels, whatever the motif was (user, 2026-11-19; before, only a flip of
                 # the composite flag relabeled a motif)
@@ -1139,8 +1145,14 @@ def assign_mbf_composites(mc_allmodelcluster, mc_ref_composite, ic_scale, verbos
                 demote_to_own_core(mc_allmodelcluster.metadata, org_idx)
 
             aligned_motifs[org_idx] = bellman_aligned_ref_collapse # Save aligned motif
-        elif label_conf_i not in LabelCols.label_confs[0:2]:  # No decomposition (score <= 0): a low-confidence motif is unvalidated
-            set_unvalidated(mc_allmodelcluster.metadata, org_idx)
+        elif label_conf_i not in LabelCols.label_confs[0:2]:  # No decomposition (score <= 0): Direct C keeps its own core label; non-direct is unvalidated
+            if is_direct_i:
+                if composite_i:
+                    demote_to_own_core(mc_allmodelcluster.metadata, org_idx)
+            else:
+                set_unvalidated(mc_allmodelcluster.metadata, org_idx)
+        elif composite_i:  # High, medium: a composite with no decomposition stops being one and keeps its own core label
+            demote_to_own_core(mc_allmodelcluster.metadata, org_idx)
 
     # Visualize aligned motifs, in original MotifCompendium
     mc_allmodelcluster.add_logos(
@@ -1169,8 +1181,8 @@ def set_unvalidated(metadata_df, idx):
 
 def demote_to_own_core(metadata_df, idx):
     """
-    A composite made a single of its own core label (assign_mbf_composites(): a high or medium confidence composite the
-    decomposition does not support): composite False, one subunit, no flank or subflank; its label and direct label
+    A composite made a single of its own core label (assign_mbf_composites(): a Direct composite the decomposition does
+    not support): composite False, one subunit, no flank or subflank; its label, readable label and direct label
     "core::flank" -> core (the label: its core label, label_core, else its label's part before "::"; the direct label:
     its part before "::"). In place, row idx (label).
     """
@@ -1184,6 +1196,12 @@ def demote_to_own_core(metadata_df, idx):
     if LabelCols.label_subflank_col in metadata_df.columns:
         metadata_df.loc[idx, LabelCols.label_subflank_col] = None
     metadata_df.loc[idx, LabelCols.label_col] = core
+    if LabelCols.label_readable_col in metadata_df.columns:
+        readable = metadata_df.loc[idx, LabelCols.label_readable_col]
+        if pd.isna(readable) or str(readable) == "":
+            metadata_df.loc[idx, LabelCols.label_readable_col] = core
+        elif "::" in str(readable):
+            metadata_df.loc[idx, LabelCols.label_readable_col] = str(readable).split("::")[0]
     if LabelCols.direct_label_col in metadata_df.columns:
         direct = metadata_df.loc[idx, LabelCols.direct_label_col]
         if not pd.isna(direct) and "::" in str(direct):
@@ -1204,6 +1222,129 @@ def write_back_rows(mc, mc_rows, rows, columns, image_names):
         for row, image in zip(rows, mc_rows.get_images(image_name)):
             images[row] = image
         mc.set_images(image_name, images)
+
+
+def apply_post_mbf_low_evidence_filter(mc_allmodelcluster):
+    """
+    Stage #5 post-Bellman-Ford low-evidence filter: among kept allmodelclusters, remove any cluster that (1) was not
+    matched by the modified Bellman-Ford decomposition (score <= 0 or similarity < MotifMatchArgs.min_single_score),
+    (2) has no Direct TF support (none of A, B-NZ, B-Z, C), and (3) has fewer than FilterArgs.min_unmatched_seqlets
+    (250) seqlets (regardless of how many models it came from). Flagged rows are annotated as FilterArgs.flag_type_low_evidence
+    ("low-evidence") so MetadataCols.name_unknown ("unvalidated") is reserved strictly for kept unannotated motifs.
+
+    Returns:
+        int: Number of newly flagged clusters.
+    """
+    metadata = mc_allmodelcluster.metadata
+    flagged = metadata[FilterArgs.filter_flag_col].to_numpy(dtype=bool)
+    bellman_score = pd.to_numeric(metadata[CompositeArgs.bellman_score_col], errors="coerce").fillna(0.0).to_numpy()
+    bellman_sim = pd.to_numeric(metadata[CompositeArgs.bellman_sim_col], errors="coerce").fillna(0.0).to_numpy()
+    bellman_matched = (bellman_score > 0) & (bellman_sim >= MotifMatchArgs.min_single_score)
+    direct_mask = metadata[DirectTypeArgs.direct_type_col].str.contains(
+        "|".join(DirectTypeArgs.direct_types[:4]), na=False
+    ).to_numpy()
+    low_seqlets = pd.to_numeric(metadata[MetadataCols.num_seqlet_col], errors="coerce").fillna(0.0).to_numpy() < FilterArgs.min_unmatched_seqlets
+    mask_remove = (~flagged) & (~bellman_matched) & (~direct_mask) & low_seqlets
+    n_removed = int(mask_remove.sum())
+    if n_removed == 0:
+        return 0
+
+    low_ev = FilterArgs.flag_type_low_evidence
+    if FilterArgs.filter_flag_type_col not in metadata.columns:
+        metadata[FilterArgs.filter_flag_type_col] = None
+    metadata[FilterArgs.filter_flag_type_col] = metadata[FilterArgs.filter_flag_type_col].astype(object)
+    metadata.loc[mask_remove, FilterArgs.filter_flag_col] = True
+    metadata.loc[mask_remove, FilterArgs.filter_flag_type_col] = low_ev
+    metadata.loc[mask_remove, LabelCols.label_conf_col] = LabelCols.label_confs[-1]
+    for col in (LabelCols.label_col, LabelCols.label_readable_col, MetadataCols.prename_col):
+        if col in metadata.columns:
+            metadata[col] = metadata[col].astype(object)
+            metadata.loc[mask_remove, col] = low_ev
+    for col in (LabelCols.direct_label_core_col, LabelCols.label_core_col, LabelCols.label_core_readable_col,
+                LabelCols.label_flank_col, LabelCols.label_subflank_col):
+        if col in metadata.columns:
+            metadata[col] = metadata[col].astype(object)
+            metadata.loc[mask_remove, col] = None
+    if MetadataCols.composite_col in metadata.columns:
+        metadata.loc[mask_remove, MetadataCols.composite_col] = False
+    if MetadataCols.num_subunit_col in metadata.columns:
+        metadata.loc[mask_remove, MetadataCols.num_subunit_col] = 1
+    return n_removed
+
+
+def assign_allmodelcluster_prenames(mc_allmodelcluster):
+    """
+    Compute MetadataCols.prename_col (and removed rows' LabelCols.label_readable_col) on mc_allmodelcluster from each
+    row's final flag_remove, flag_type, label_readable, posneg, and label_confidence. Kept rows whose readable label is
+    not in FilterArgs.filter_flag_types get "{label_readable}_{pos|neg}_{conf}"; flag types and unvalidated stay bare.
+    Removed rows take their flag_type as both label_readable and prename.
+    """
+    metadata = mc_allmodelcluster.metadata
+    flagged = metadata[FilterArgs.filter_flag_col].to_numpy(dtype=bool)
+    kept = ~flagged
+
+    sign = np.where(metadata[MetadataCols.posneg_col].to_numpy() == "pos", "pos", "neg")
+    label_conf = metadata[LabelCols.label_conf_col].to_numpy()
+    conf = np.select(
+        [
+            label_conf == LabelCols.label_confs[0],
+            label_conf == LabelCols.label_confs[1],
+            label_conf == LabelCols.label_confs[2],
+        ],
+        LabelCols.label_confs_simple[:-1],
+        default=LabelCols.label_confs_simple[2],
+    )
+
+    metadata[LabelCols.label_readable_col] = metadata[LabelCols.label_readable_col].astype(object)
+    metadata[MetadataCols.prename_col] = pd.Series(None, index=metadata.index, dtype=object)
+
+    if kept.any():
+        kept_readable = metadata.loc[kept, LabelCols.label_readable_col]
+        kept_missing = kept_readable.isna()
+        kept_prename = np.where(
+            kept_missing,
+            None,
+            np.where(
+                ~kept_readable.isin(FilterArgs.filter_flag_types),
+                kept_readable.astype(str) + "_" + sign[kept] + "_" + conf[kept],
+                kept_readable,
+            ),
+        )
+        metadata.loc[kept, MetadataCols.prename_col] = kept_prename
+
+    if flagged.any():
+        removed_flag = metadata.loc[flagged, FilterArgs.filter_flag_type_col]
+        metadata.loc[flagged, LabelCols.label_readable_col] = removed_flag
+        metadata.loc[flagged, MetadataCols.prename_col] = removed_flag
+
+
+def assign_allmodelcluster_names(mc_allmodelcluster, mc_modelcluster_combined, allmodelcluster_cluster_col):
+    """
+    Assign prename, unique {prename}_{counter} name, and simple_name on mc_allmodelcluster, then map allmodelcluster
+    names and simple names onto mc_modelcluster_combined. Returns (name_map, simple_name_map).
+    """
+    assign_allmodelcluster_prenames(mc_allmodelcluster)
+
+    n_no_prename = int(mc_allmodelcluster[MetadataCols.prename_col].isna().sum())
+    if n_no_prename:
+        logging.warning(f"{n_no_prename} allmodelclusters without a prename (no label or flag type): no name")
+    mc_allmodelcluster.metadata[MetadataCols.counter_col] = (
+        mc_allmodelcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
+        .reindex(mc_allmodelcluster.metadata.index).fillna(0).astype(int))
+    mc_allmodelcluster.metadata[MetadataCols.name_new_col] = mc_allmodelcluster.metadata[MetadataCols.prename_col] + "_" + mc_allmodelcluster.metadata[MetadataCols.counter_col].astype(str)
+    mc_allmodelcluster.metadata[MetadataCols.name_col] = mc_allmodelcluster.metadata[MetadataCols.name_new_col]
+    mc_allmodelcluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
+
+    # Simple name = Prename
+    mc_allmodelcluster[MetadataCols.simple_name_col] = mc_allmodelcluster[MetadataCols.prename_col]
+
+    # Map: Modelcluster to allmodelcluster
+    modelcluster2allmodelcluster_name_map = dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.name_col]))
+    modelcluster2allmodelcluster_simple_map = dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.simple_name_col]))
+
+    mc_modelcluster_combined[VisualizeArgs.allmodelcluster_name_col] = mc_modelcluster_combined[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_name_map)
+    mc_modelcluster_combined[MetadataCols.simple_name_col] = mc_modelcluster_combined[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_simple_map).fillna(mc_modelcluster_combined[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
+    return modelcluster2allmodelcluster_name_map, modelcluster2allmodelcluster_simple_map
 
 
 def assign_rows(metadata_df, rows_df):
@@ -1607,54 +1748,49 @@ def motif_category_types(motif_index_df, name_col, flag_col, filtered_names):
     # Unvalidated: a cluster named name_unknown. As strings: a level whose kept rows have no cluster name (all NaN,
     # read back from its TSV as float) has no .str
     unvalidated = motif_index_df[name_col].astype("string").str.contains(MetadataCols.name_unknown, na=False).to_numpy()
+    in_filtered = motif_index_df[name_col].isin(filtered_names).to_numpy()
+    kept = (motif_index_df[flag_col] == False).to_numpy() & in_filtered
     return np.select(
         [
-            # TF Atlas: Direct
+            # TF Atlas: Direct (any kept Direct A/B-NZ/B-Z/C motif stays Direct)
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & (motif_index_df[DirectTypeArgs.direct_type_col].isin(DirectTypeArgs.direct_types[:4]))
-             & (motif_index_df[flag_col] == False)
-             & (~unvalidated)),
+             & kept),
             # TF Atlas: Indirect
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & (~motif_index_df[DirectTypeArgs.direct_type_col].isin(DirectTypeArgs.direct_types[:4]))
-             & (motif_index_df[flag_col] == False)
+             & kept
              & (~unvalidated)),
             # TF Atlas: Unvalidated
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
              & (~motif_index_df[DirectTypeArgs.direct_type_col].isin(DirectTypeArgs.direct_types[:4]))
-             & (motif_index_df[flag_col] == False)
+             & kept
              & (unvalidated)),
             # TF Atlas: Non-canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.tfatlas_id)
-             & ((motif_index_df[flag_col] == True)
-             | (~motif_index_df[name_col].isin(filtered_names)
-               ))),
+             & (~kept)),
             # Chromatin Atlas: Canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.chromatlas_id)
-             & (motif_index_df[flag_col] == False)
+             & kept
              & (~unvalidated)),
-            # TF Atlas: Unvalidated
+            # Chromatin Atlas: Unvalidated
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.chromatlas_id)
-             & (motif_index_df[flag_col] == False)
+             & kept
              & (unvalidated)),
             # Chromatin Atlas: Non-canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.chromatlas_id)
-             & ((motif_index_df[flag_col] == True)
-             | (~motif_index_df[name_col].isin(filtered_names)
-               ))),
+             & (~kept)),
             # ProCap Atlas: Canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.procapatlas_id)
-             & (motif_index_df[flag_col] == False)
+             & kept
              & (~unvalidated)),
             # ProCap Atlas: Unvalidated
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.procapatlas_id)
-             & (motif_index_df[flag_col] == False)
+             & kept
              & (unvalidated)),
             # ProCap Atlas: Non-canonical
             ((motif_index_df[VisualizeArgs.atlas_col] == EncodeCombineArgs.procapatlas_id)
-             & ((motif_index_df[flag_col] == True)
-             | (~motif_index_df[name_col].isin(filtered_names)
-               ))),
+             & (~kept)),
         ],
         [
             DirectTypeArgs.category_types[0],
@@ -3634,35 +3770,16 @@ def run_encode_combine(args):
         trim_length=FilterArgs.filter_trim_length,
     )
 
-    # Apply filters
+    # Apply filters (low-seqlet unmatched filtering runs after modified Bellman-Ford below, via
+    # apply_post_mbf_low_evidence_filter(), so it uses exact Bellman-Ford matches and protects Direct A, B-NZ, B-Z, C)
+    if FilterArgs.filter_flag_type_col not in mc_allmodelcluster.columns():
+        mc_allmodelcluster[FilterArgs.filter_flag_type_col] = None
     apply_filter_clusters(
         mc=mc_allmodelcluster,
         motif_filter_args=MotifFilterArgs,
         filter_flag_col=FilterArgs.filter_flag_col,
         filter_flag_type_col=FilterArgs.filter_flag_type_col,
     )
-
-    # ENCODE filter: Unvalidated (the centroid matches no QC reference, by the centroid annotation's thresholds above:
-    # one submotif over min_single_score, or two or more over min_composite_score), Indirect, from only one experiment
-    # with under 250 seqlets
-    mask_matched_allmodelcluster = (
-        (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_single_score)
-        | ((mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score0'] > MotifMatchArgs.min_composite_score)
-           & (mc_allmodelcluster[f'{ReferenceMatchCols.ref_col}_score1'] > MotifMatchArgs.min_composite_score))
-    )
-    allmodelcluster_filter_mask = (
-        ~mask_matched_allmodelcluster  # Unvalidated
-        & ~(mc_allmodelcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False))  # Keep all Direct TFs A, B-NZ, regardless of QC score
-        & ~(mc_allmodelcluster[MetadataCols.model_col].str.contains(","))  # From only one model
-        & (mc_allmodelcluster[MetadataCols.num_seqlet_col] < 250)
-    )
-    # Flag type: unvalidated, unless an earlier filter removed it with its own
-    if FilterArgs.filter_flag_type_col not in mc_allmodelcluster.columns():
-        mc_allmodelcluster[FilterArgs.filter_flag_type_col] = None
-    mask_flag_type = allmodelcluster_filter_mask & (
-        ~mc_allmodelcluster[FilterArgs.filter_flag_col] | mc_allmodelcluster[FilterArgs.filter_flag_type_col].isna())
-    mc_allmodelcluster.metadata.loc[allmodelcluster_filter_mask, FilterArgs.filter_flag_col] = True
-    mc_allmodelcluster.metadata.loc[mask_flag_type, FilterArgs.filter_flag_type_col] = MetadataCols.name_unknown
 
 
     # #### Filter: QC - Remove
@@ -3684,9 +3801,11 @@ def run_encode_combine(args):
         utils_analysis.assign_label_from_other_compendium(
             assign_to_mc=mc_allmodelcluster,
             assign_from_mc=mc_qc_removed[~(
-                (mc_qc_removed[LabelCols.label_readable_col] == FilterArgs.filter_flag_types[-1])
-                & (mc_qc_removed[MetadataCols.num_seqlet_col] < 250)
-            )],  # Do not use: Unvalidated, less than 250 seqlets
+                mc_qc_removed[LabelCols.label_readable_col].isin(
+                    (FilterArgs.flag_type_low_evidence, FilterArgs.filter_flag_types[-1])
+                )
+                & (mc_qc_removed[MetadataCols.num_seqlet_col] < FilterArgs.min_unmatched_seqlets)
+            )],  # Do not use: low-evidence / legacy unvalidated, less than 250 seqlets
             from_label_col=LabelCols.label_readable_col,  # After v21: Change to prename_col to label_readable_col,
             save_col_prefix=MetadataCols.qc_col,
             min_score=FilterArgs.qc_min_score_removed,
@@ -3705,24 +3824,28 @@ def run_encode_combine(args):
             fast_plotting=args.fast_plot,
         )
 
-        # Assign QC name: simple name, readable label, filter type
+        # Assign QC name: simple name, readable label, filter type (keep all Direct TFs A, B-NZ, B-Z, C regardless of QC score;
+        # normalize legacy "unvalidated" flag labels from older reference_removed.mc to "low-evidence")
         mask_qc = (mc_allmodelcluster[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_removed)
-        mc_allmodelcluster.metadata.loc[mask_qc, LabelCols.label_readable_col] = mc_allmodelcluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_allmodelcluster.metadata.loc[mask_qc, LabelCols.label_col] = mc_allmodelcluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_allmodelcluster.metadata.loc[mask_qc, FilterArgs.filter_flag_type_col] = mc_allmodelcluster.metadata.loc[mask_qc, f'{MetadataCols.qc_col}_name0']
-        mc_allmodelcluster.metadata.loc[mask_qc, MetadataCols.checked_col] = True
+        mask_qc_direct = mc_allmodelcluster[DirectTypeArgs.direct_type_col].str.contains(
+            "|".join(DirectTypeArgs.direct_types[:4]), na=False
+        )
+        mask_qc_remove = mask_qc & (~mask_qc_direct)
+        qc_flag_labels = mc_allmodelcluster.metadata.loc[mask_qc_remove, f'{MetadataCols.qc_col}_name0'].replace(
+            {MetadataCols.name_unknown: FilterArgs.flag_type_low_evidence}
+        )
+        mc_allmodelcluster.metadata.loc[mask_qc_remove, LabelCols.label_readable_col] = qc_flag_labels
+        mc_allmodelcluster.metadata.loc[mask_qc_remove, LabelCols.label_col] = qc_flag_labels
+        mc_allmodelcluster.metadata.loc[mask_qc_remove, FilterArgs.filter_flag_type_col] = qc_flag_labels
+        mc_allmodelcluster.metadata.loc[mask_qc_remove, MetadataCols.checked_col] = True
 
         # Filter:
-        mask_filter = (
-            mc_allmodelcluster[FilterArgs.filter_flag_col] | 
-            ((mc_allmodelcluster[f'{MetadataCols.qc_col}_score0'] > FilterArgs.qc_min_score_removed) &  # Flag if matches to removed motifs
-            ~(mc_allmodelcluster[DirectTypeArgs.direct_type_col].str.contains("|".join(DirectTypeArgs.direct_types[:2]), na=False)))  # Keep all Direct TFs A, B-NZ, regardless of QC score
-        )
+        mask_filter = mc_allmodelcluster[FilterArgs.filter_flag_col] | mask_qc_remove
         mc_allmodelcluster.metadata.loc[mask_filter, FilterArgs.filter_flag_col] = True
 
-        # Update: Filter type (the QC match's; else the label, the placeholder, unless an earlier filter gave one), Core
+        # Update: Filter type (the QC match's; else the label, unless an earlier filter gave one), Core
         # (Direct), Core, Flank, Label confidence
-        mask_filter_type = mask_filter & (mask_qc | mc_allmodelcluster[FilterArgs.filter_flag_type_col].isna())
+        mask_filter_type = mask_filter & (mask_qc_remove | mc_allmodelcluster[FilterArgs.filter_flag_type_col].isna())
         mc_allmodelcluster.metadata.loc[mask_filter_type, FilterArgs.filter_flag_type_col] = mc_allmodelcluster.metadata.loc[mask_filter_type, LabelCols.label_col]
         mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.direct_label_core_col] = None
         mc_allmodelcluster.metadata.loc[mask_filter, LabelCols.label_core_col] = None
@@ -4587,28 +4710,8 @@ def run_encode_combine(args):
 
 
 
-    # #### Naming
-    ## Simple name: ({+_-})_{prename}_{H_M_L}
-    sign = np.where(mc_allmodelcluster_filtered[MetadataCols.posneg_col] == "pos", "pos", "neg")
-    conf = np.select([
-        mc_allmodelcluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[0],
-        mc_allmodelcluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[1],
-        mc_allmodelcluster_filtered[LabelCols.label_conf_col] == LabelCols.label_confs[2],
-        ],
-        LabelCols.label_confs_simple[:-1],
-        default=LabelCols.label_confs_simple[2],
-    )
-
-    mc_allmodelcluster_filtered[MetadataCols.prename_col] = np.where(
-        ~mc_allmodelcluster_filtered[LabelCols.label_readable_col].isin(FilterArgs.filter_flag_types),
-        (mc_allmodelcluster_filtered[LabelCols.label_readable_col]
-            + "_" + sign
-            + "_" + conf),
-        mc_allmodelcluster_filtered[LabelCols.label_readable_col],
-    )
-
+    # #### Naming (initial prename before Bellman-Ford; finalized after Bellman-Ford and post-MBF filtering below)
     mc_allmodelcluster_removed[LabelCols.label_readable_col] = mc_allmodelcluster_removed[FilterArgs.filter_flag_type_col]
-    mc_allmodelcluster_removed[MetadataCols.prename_col] = mc_allmodelcluster_removed[FilterArgs.filter_flag_type_col]
 
     #### Update original MotifCompendium
     logging.info("Propagating allmodelcluster labels to all levels...")
@@ -4649,64 +4752,10 @@ def run_encode_combine(args):
         )
     del mc_allmodelcluster_images_updated, mc_allmodelcluster_images_existing
 
-    # # Share columns
-    # metadata_cols = []
-    # image_cols = []
-    # for mc_allmodelcluster_i in mc_allmodelclusters:
-    #     metadata_cols = list(set(metadata_cols + mc_allmodelcluster_i.columns()))
-    #     image_cols = list(set(image_cols + mc_allmodelcluster_i.images()))
-    # for mc_allmodelcluster_i in mc_allmodelclusters:
-    #     for metadata_col in metadata_cols:
-    #         if metadata_col not in mc_allmodelcluster_i.columns():
-    #             mc_allmodelcluster_i.metadata[metadata_col] = None
-    #     for logo_i in ['logo (fwd)', 'logo (rev)']:
-    #         mc_allmodelcluster_i.add_logos(
-    #             motifs=mc_allmodelcluster_i.motifs,
-    #             image_name=logo_i,
-    #             trim=0,
-    #         )
-    #     for image_col in image_cols:
-    #         if image_col not in mc_allmodelcluster_i.images():
-    #             mc_allmodelcluster_i.add_logos(
-    #                 motifs=np.zeros_like(mc_allmodelcluster_i.get_standard_motif_stack()),
-    #                 image_name=image_col,
-    #                 trim=False,
-    #             )
-
-    # # Update original MotifCompendium: Contribcluster
-    # mc_allmodelcluster = MotifCompendium.combine(mc_allmodelclusters, safe=safe)
-
-
-    # #### Assign name
-    ## Rename: {prename_col}_{counter}
-    # Counter: an int; a row without a prename (none expected: no label, no flag type) gets no name, and 0, not NaN,
-    # which would make every counter a float ("_0.0")
-    n_no_prename = int(mc_allmodelcluster[MetadataCols.prename_col].isna().sum())
-    if n_no_prename:
-        logging.warning(f"{n_no_prename} allmodelclusters without a prename (no label or flag type): no name")
-    mc_allmodelcluster.metadata[MetadataCols.counter_col] = (
-        mc_allmodelcluster.metadata.dropna(subset=[MetadataCols.prename_col]).groupby(MetadataCols.prename_col).cumcount()
-        .reindex(mc_allmodelcluster.metadata.index).fillna(0).astype(int))
-    mc_allmodelcluster.metadata[MetadataCols.name_new_col] = mc_allmodelcluster.metadata[MetadataCols.prename_col] + "_" + mc_allmodelcluster.metadata[MetadataCols.counter_col].astype(str)
-    mc_allmodelcluster.metadata[MetadataCols.name_col] = mc_allmodelcluster.metadata[MetadataCols.name_new_col]
-    mc_allmodelcluster.metadata.drop(columns=[MetadataCols.name_new_col, MetadataCols.counter_col], axis=1, inplace=True)
-
-    # Simple name = Prename
-    mc_allmodelcluster[MetadataCols.simple_name_col] = mc_allmodelcluster[MetadataCols.prename_col]
-
-    # Map: Modelcluster to allmodelcluster
-    modelcluster2allmodelcluster_name_map = dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.name_col]))
-    modelcluster2allmodelcluster_simple_map = dict(zip(mc_allmodelcluster[ClusterArgs.source_cluster_col], mc_allmodelcluster[MetadataCols.simple_name_col]))
-
-    mc_modelcluster_combined[VisualizeArgs.allmodelcluster_name_col] = mc_modelcluster_combined[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_name_map)
-    mc_modelcluster_combined[MetadataCols.simple_name_col] = mc_modelcluster_combined[allmodelcluster_cluster_col].map(modelcluster2allmodelcluster_simple_map).fillna(mc_modelcluster_combined[MetadataCols.simple_name_col]).fillna(MetadataCols.name_unknown)
-
-
     # #### Composites: Modified Bellman-Ford
-    # The last step of the filtered allmodelclusters, before they are exported to every level below: decompose each into
-    # direct reference monomers. Below medium confidence, the decomposition decides whether it is a composite, with
-    # its core and flank labels (composite/identify_composite_motifs.ipynb). Written back into mc_allmodelcluster as is.
-    # The annotations recompiled first (biosamples, tissues: sanitized, each once), as the composites take them
+    # Decompose each kept allmodelcluster into direct reference monomers, then apply the post-Bellman-Ford low-evidence
+    # filter (unmatched by Bellman-Ford, non-Direct, < 250 seqlets) and finalize names before identifying composites
+    # and exporting every level below.
     recompile_allmodelcluster_metadata(args, mc_allmodelcluster)
     logging.info("Composites: decomposing the filtered allmodelclusters into reference monomers (modified Bellman-Ford)...")
     mc_ref_composite, mc_ref_qc_cluster_name_dict, _ = prepare_composite_reference(mc_ref_direct, args.ref_clustered_hr_metadata)
@@ -4727,6 +4776,20 @@ def run_encode_combine(args):
         ] + ([LabelCols.direct_label_col] if LabelCols.direct_label_col in mc_allmodelcluster_filtered.columns() else []),  # demote_to_own_core()
         image_names=[CompositeArgs.bellman_logo_col],
     )
+
+    # #### Filter: Post-Bellman-Ford low-evidence (< 250 seqlets, unmatched by Bellman-Ford, non-Direct)
+    n_post_mbf_removed = apply_post_mbf_low_evidence_filter(mc_allmodelcluster)
+    logging.info(f"Post-Bellman-Ford low-evidence filter removed {n_post_mbf_removed} allmodelclusters "
+                 f"(unmatched by Bellman-Ford, non-Direct, < {FilterArgs.min_unmatched_seqlets} seqlets)")
+
+    # #### Assign final names (after Bellman-Ford decomposition and post-Bellman-Ford filtering)
+    modelcluster2allmodelcluster_name_map, modelcluster2allmodelcluster_simple_map = assign_allmodelcluster_names(
+        mc_allmodelcluster, mc_modelcluster_combined, allmodelcluster_cluster_col
+    )
+
+    # Re-slice kept allmodelclusters with final filter flags and names before composite identification & export
+    filtered_mask = ~mc_allmodelcluster[FilterArgs.filter_flag_col].to_numpy(dtype=bool)
+    mc_allmodelcluster_filtered = mc_allmodelcluster[filtered_mask.tolist()]
 
     # #### Composites: Identify
     # The composites of the filtered allmodelclusters, with their reference subunits: the inputs of the ISM
@@ -4906,6 +4969,8 @@ def run_encode_combine(args):
         # Parameters: Filtering
         "filter_flag_col": FilterArgs.filter_flag_col,
         "filter_flag_type_col": FilterArgs.filter_flag_type_col,
+        "flag_type_low_evidence": FilterArgs.flag_type_low_evidence,
+        "min_unmatched_seqlets": FilterArgs.min_unmatched_seqlets,
         "filter_trim_importance": FilterArgs.filter_trim_importance,
         "filter_trim_length": FilterArgs.filter_trim_length,
         "filter_ic_scale": FilterArgs.filter_ic_scale,

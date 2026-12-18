@@ -127,7 +127,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=False,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="2_truncated",
@@ -138,7 +138,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_inverted",
@@ -149,7 +149,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_1",
@@ -160,7 +160,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="3_posneg_ratio_2",
@@ -171,7 +171,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="4_singlepeak",
@@ -295,7 +295,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="1_minhits",
@@ -306,7 +306,7 @@ class MotifFilterArgs:
             override=False,
             apply_motif=True,
             apply_cluster=True,
-            flag_type="unvalidated",
+            flag_type="low-evidence",
         ),
         _FilterArgs(
             name="jasp_match",

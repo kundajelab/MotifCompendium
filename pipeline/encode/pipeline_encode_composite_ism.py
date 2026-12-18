@@ -807,14 +807,14 @@ def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_s
                         + f"; inserted at [{frame_start}, {frame_end})")
 
         # Every subset inserted -------------------------------------------
-        tri_reduced = None
+        tri_reduced, tri_check = None, None
         if not overwrite and os.path.exists(path_predictions_hdf5) and os.path.exists(path_effects_df):
             ism_logger.info("\tLoading precomputed tri ISM...")
             tri_reduced = load_nested_h5(path_predictions_hdf5)
-            problems, _ = check_predictions(tri_reduced)
+            problems, tri_check = check_predictions(tri_reduced)
             if problems:
                 ism_logger.info(f"\tThe saved tri ISM fails the sanity check ({problems[0]}), rerunning it")
-                tri_reduced = None
+                tri_reduced, tri_check = None, None
         if tri_reduced is None:
             ism_logger.info("\tRunning tri ISM...")
             y_before_list, y_after_lists = [], {subset: [] for subset in TRI_SUBSETS}
@@ -846,7 +846,7 @@ def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_s
                     "effect_mean": y_effect_mean.squeeze().item(),
                     "effect_sd": y_effect_sd.squeeze().item(),
                 })
-            check_or_raise("tri ISM", tri_reduced)  # before it is saved
+            tri_check = check_or_raise("tri ISM", tri_reduced)  # before it is saved
             save_nested_h5(path_predictions_hdf5, tri_reduced)
             write_tsv(pd.DataFrame(effects_rows), path_effects_df)
 
@@ -908,6 +908,9 @@ def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_s
             "joint_vs_sum_p_value_naive": test["p_value_naive"],
             "joint_vs_sum_p_value_method": TRI_P_VALUE_METHOD,
             "joint_vs_sum_n_flips": test["n_flips"],
+            # sanity check of the predictions (check_predictions): recorded as in di results.tsv
+            "max_abs_log_counts": tri_check["max_abs_log_counts"],
+            "baseline_spread": tri_check["baseline_spread"],
             # where the subunits were inserted, 0-based [start, end) in the input window (the contributions' footprint)
             "frame_start": frame_start,
             "frame_end": frame_end,
@@ -1510,6 +1513,10 @@ if __name__ == "__main__":
         try:
             run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc_encode_composite_metadata_model_df,
                                     encid_metadata_df, genome_fa)
+        except PredictionCheckError as e:
+            ism_logger.error(f"Stopping on {HOST} after {e.__class__.__name__} in model index {model_idx}; "
+                             "remaining models are left unfinished for a rerun elsewhere")
+            sys.exit(4)
         except Exception:
             ism_logger.exception(f"Error processing model index {model_idx}, continuing with the next model")
             failed_model_idxs.append(model_idx)

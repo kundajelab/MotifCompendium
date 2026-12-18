@@ -611,7 +611,12 @@ def check_predictions(*reduced_dicts, max_abs_log_counts=ISM_MAX_ABS_LOG_COUNTS,
     if len(baselines) > 1 and len({len(b) for b in baselines}) == 1:
         stack = np.stack(baselines)
         with np.errstate(invalid="ignore"):
-            spread = float(np.nanmax(stack.max(axis=0) - stack.min(axis=0)))
+            diffs = stack.max(axis=0) - stack.min(axis=0)
+        finite_diffs = diffs[np.isfinite(diffs)]
+        if finite_diffs.size:
+            spread = float(finite_diffs.max())
+        elif not np.isfinite(stack).all():
+            spread = np.inf
         if spread > max_baseline_spread:
             problems.append(f"background log counts differ between repeats by up to {spread:.3g} (> {max_baseline_spread})")
     return problems, {"max_abs_log_counts": largest, "baseline_spread": spread}

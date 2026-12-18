@@ -180,13 +180,13 @@ MOTIF_METRICS = (
     "copair_entropy_score", "copair_composition", "dinuc_entropy_score", "dinuc_composition", "dinuc_score",
     "posneg_inverted", "possum_negsum_ratio", "posmax_negmax_ratio", "maxmean_ratio", "truncated",
 )
-UNVALIDATED, LOW_COMPLEXITY, GC_AT, REPEATS = "unvalidated", "low-complexity", "high-GC/AT", "tandem-repeats"
+LOW_EVIDENCE, LOW_COMPLEXITY, GC_AT, REPEATS = "low-evidence", "low-complexity", "high-GC/AT", "tandem-repeats"
 SOFT_FILTERS = (
-    ("1_minseqlets", NUM_SEQLETS, "<", 100, UNVALIDATED),
-    ("2_truncated", "truncated", "==", True, UNVALIDATED),
-    ("3_posneg_inverted", "posneg_inverted", "==", True, UNVALIDATED),
-    ("3_posneg_ratio_1", "possum_negsum_ratio", "<", 2.0, UNVALIDATED),
-    ("3_posneg_ratio_2", "posmax_negmax_ratio", "<", 2.5, UNVALIDATED),
+    ("1_minseqlets", NUM_SEQLETS, "<", 100, LOW_EVIDENCE),
+    ("2_truncated", "truncated", "==", True, LOW_EVIDENCE),
+    ("3_posneg_inverted", "posneg_inverted", "==", True, LOW_EVIDENCE),
+    ("3_posneg_ratio_1", "possum_negsum_ratio", "<", 2.0, LOW_EVIDENCE),
+    ("3_posneg_ratio_2", "posmax_negmax_ratio", "<", 2.5, LOW_EVIDENCE),
     ("4_singlepeak", "motif_entropy", "<", 0.35, LOW_COMPLEXITY),
     ("5_noisemix", "motif_entropy", ">", 0.85, LOW_COMPLEXITY),
     ("6_noisypeaks", "weighted_base_entropy", ">", 0.7, LOW_COMPLEXITY),
@@ -199,11 +199,11 @@ SOFT_FILTERS = (
     ("9_dinucrepeat_3", "dinuc_score", ">", 0.4, REPEATS),
 )
 MODERATE_FILTERS = (
-    ("1_minseqlets", NUM_SEQLETS, "<", 100, UNVALIDATED),
-    ("2_truncated", "truncated", "==", True, UNVALIDATED),
-    ("3_posneg_inverted", "posneg_inverted", "==", True, UNVALIDATED),
-    ("3_posneg_ratio_1", "possum_negsum_ratio", "<", 2.0, UNVALIDATED),
-    ("3_posneg_ratio_2", "posmax_negmax_ratio", "<", 2.5, UNVALIDATED),
+    ("1_minseqlets", NUM_SEQLETS, "<", 100, LOW_EVIDENCE),
+    ("2_truncated", "truncated", "==", True, LOW_EVIDENCE),
+    ("3_posneg_inverted", "posneg_inverted", "==", True, LOW_EVIDENCE),
+    ("3_posneg_ratio_1", "possum_negsum_ratio", "<", 2.0, LOW_EVIDENCE),
+    ("3_posneg_ratio_2", "posmax_negmax_ratio", "<", 2.5, LOW_EVIDENCE),
     ("5_noisemix", "motif_entropy", ">", 0.9, LOW_COMPLEXITY),
     ("6_noisypeaks", "weighted_base_entropy", ">", 0.75, LOW_COMPLEXITY),
     ("7_gcbias_1", "copair_entropy_score", ">", 0.4, GC_AT),
@@ -215,11 +215,11 @@ MODERATE_FILTERS = (
     ("9_dinucrepeat_3", "dinuc_score", ">", 0.425, REPEATS),
 )
 HARD_FILTERS = (
-    ("1_minseqlets", NUM_SEQLETS, "<", 100, UNVALIDATED),
-    ("2_truncated", "truncated", "==", True, UNVALIDATED),
-    ("3_posneg_inverted", "posneg_inverted", "==", True, UNVALIDATED),
-    ("3_posneg_ratio_1", "possum_negsum_ratio", "<", 1.5, UNVALIDATED),
-    ("3_posneg_ratio_2", "posmax_negmax_ratio", "<", 2.0, UNVALIDATED),
+    ("1_minseqlets", NUM_SEQLETS, "<", 100, LOW_EVIDENCE),
+    ("2_truncated", "truncated", "==", True, LOW_EVIDENCE),
+    ("3_posneg_inverted", "posneg_inverted", "==", True, LOW_EVIDENCE),
+    ("3_posneg_ratio_1", "possum_negsum_ratio", "<", 1.5, LOW_EVIDENCE),
+    ("3_posneg_ratio_2", "posmax_negmax_ratio", "<", 2.0, LOW_EVIDENCE),
     ("2_noisemix", "motif_entropy", ">", 0.925, LOW_COMPLEXITY),
     ("3_noisypeaks", "weighted_base_entropy", ">", 0.8, LOW_COMPLEXITY),
     ("7_gcbias_1", "copair_entropy_score", ">", 0.45, GC_AT),
