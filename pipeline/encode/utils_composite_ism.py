@@ -8,7 +8,7 @@ Based on HDMA (https://github.com/GreenleafLab/HDMA/), code/03-chrombpnet/tanger
 ENCODE-MotifCompendium branch; BPNetWrapper's joint softmax over both strands, files written by rename, effect plots
 scaled to their data). Its modules are copied here, in this order, so that the pipeline does not import from an
 HDMA checkout: constants, utils, wrappers, eval, hdf5_io, syntax_helpers. Each module's code is unchanged; its imports
-are merged below.
+are merged below. Added here: check_predictions (sanity bounds on the predicted log counts, after reduce_pred_dict).
 """
 
 import contextlib
@@ -569,6 +569,52 @@ def reduce_pred_dict(preds):
                 "counts_foldmean": counts.mean(dim=0),
             }
     return reduced
+
+# Sanity bounds on the predicted log counts. Some Sherlock GPUs corrupted predictions silently (no CUDA error;
+# 2026-11/12): log counts up to 1e34, and backgrounds whose log counts differ between repeats of the same prediction.
+# In the 27,554 finished v34 runs, the healthy ones had |log counts| <= 10.7 and repeats within 0.002. The
+# corrupted ones (45 runs) all had |log counts| > 265, and 39 of them also had repeats differing by 0.2 to 1e7.
+ISM_MAX_ABS_LOG_COUNTS = 15.0
+ISM_MAX_BASELINE_SPREAD = 0.01
+
+
+def check_predictions(*reduced_dicts, max_abs_log_counts=ISM_MAX_ABS_LOG_COUNTS, max_baseline_spread=ISM_MAX_BASELINE_SPREAD):
+    """
+    Sanity check of reduced predictions ({key: {"y_before"|"y_after": {"counts_foldmean": ...}}}, as reduce_pred_dict
+    and predictions*_mean.h5; keys starting with "_" are skipped). Problems: log counts that are not finite or exceed
+    max_abs_log_counts in absolute value, and backgrounds (y_before) whose log counts differ between keys or dicts by
+    more than max_baseline_spread. Every key predicts the same backgrounds with the same models, so their y_before
+    must agree.
+
+    Returns (problems, stats): a list of messages (empty: passed) and {"max_abs_log_counts", "baseline_spread"}.
+    """
+    problems, largest, baselines = [], 0.0, []
+    for reduced in reduced_dicts:
+        for key, stages in reduced.items():
+            if key.startswith("_"):
+                continue
+            for stage in ("y_before", "y_after"):
+                if stage not in stages or "counts_foldmean" not in stages[stage]:
+                    continue
+                counts = np.asarray(_to_numpy(stages[stage]["counts_foldmean"]), dtype=np.float64)
+                finite = np.isfinite(counts)
+                if not finite.all():
+                    problems.append(f"{key} {stage}: {int((~finite).sum())} log counts not finite")
+                if finite.any():
+                    key_max = float(np.abs(counts[finite]).max())
+                    largest = max(largest, key_max)
+                    if key_max > max_abs_log_counts:
+                        problems.append(f"{key} {stage}: |log counts| up to {key_max:.3g} (> {max_abs_log_counts})")
+                if stage == "y_before":
+                    baselines.append(counts.reshape(-1))
+    spread = 0.0
+    if len(baselines) > 1 and len({len(b) for b in baselines}) == 1:
+        stack = np.stack(baselines)
+        with np.errstate(invalid="ignore"):
+            spread = float(np.nanmax(stack.max(axis=0) - stack.min(axis=0)))
+        if spread > max_baseline_spread:
+            problems.append(f"background log counts differ between repeats by up to {spread:.3g} (> {max_baseline_spread})")
+    return problems, {"max_abs_log_counts": largest, "baseline_spread": spread}
 
 
 def save_nested_h5(path, data, dtype=None):

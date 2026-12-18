@@ -1223,7 +1223,7 @@ class Encode_CompositeArgs:
     ism_effect_max_col: str = 'ism_effect_max'
     ism_effect_medium_col: str = 'ism_effect_medium'
     ism_identity_col: str = 'ism_identity'
-    ism_class_col: str = 'ism_class'  # "hard & soft", "hard", "soft", "no synergy"
+    ism_class_col: str = 'ism_class'  # "hard", "soft", "no synergy" (exclusive)
     ism_class_rank_col: str = 'ism_class_rank'
     # C6 (encodecluster level): a composite's type, its final ism_class (of its mode's runs, the strongest over its
     # models; a merge keeps the strongest), none for a single. The C6 HTML shows it with the composite flag
@@ -1247,14 +1247,24 @@ class Encode_CompositeArgs:
     # Classification thresholds, matching HDMA's 04c-plot_cooperativity_results.Rmd:
     # "hard" = synergy is sharply spacing-dependent (peaked at one spacing/orientation);
     # "soft" = synergy persists broadly across a medium-distance (20-150bp) spacing window;
-    # a pair can be both, or neither ("no synergy"). A tri run (one arrangement: no z-score, no spacing window) is
-    # "hard" when its adjusted p-value is below p_val_thresh and its effect above delta_thresh (user, 2026-11-19).
+    # the two are exclusive: a run that meets both is "hard" (user, 2026-12-18), one that meets neither is
+    # "no synergy". A tri run (one arrangement: no z-score, no spacing window) is "hard" when its adjusted p-value
+    # is below p_val_thresh and its effect above delta_thresh (user, 2026-11-19).
     p_val_thresh: float = 0.001
     z_thresh: float = 4
     delta_thresh: float = 0.15
-    result_priority: Tuple[str, ...] = ("hard & soft", "hard", "soft", "no synergy")
+
+    # Sanity bounds on an ISM run's saved predictions (results.tsv max_abs_log_counts, baseline_spread, written by
+    # the ISM run and by pipeline_encode_composite_ism.py --recompute-pvalues): a run above either was computed on a
+    # GPU that corrupted it silently (no CUDA error) and is left out of C6, as a run without results. The same values
+    # as utils_composite_ism.py's ISM_MAX_ABS_LOG_COUNTS and ISM_MAX_BASELINE_SPREAD, which stop such a run. Runs
+    # from before those fields are checked by ism_max_abs_effect instead (their effects, in log counts).
+    ism_max_abs_log_counts: float = 15.0
+    ism_max_baseline_spread: float = 0.01
+    ism_max_abs_effect: float = 20.0
+    result_priority: Tuple[str, ...] = ("hard", "soft", "no synergy")
     result_col_suffix: dict = field(default_factory=lambda: {
-        "hard & soft": "hard_and_soft", "hard": "hard", "soft": "soft", "no synergy": "no_synergy",
+        "hard": "hard", "soft": "soft", "no synergy": "no_synergy",
     })
 
     # Merge: duplicate motifs, then soft + no-synergy composites of the same reference clusters

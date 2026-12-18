@@ -33,10 +33,12 @@ bpnetlite / tangermeme imports.
         [--n-flips 10000] [--overwrite] [--dry-run] [--limit N] [--summary <tsv>]
 
 Each run's results.tsv gets joint_vs_sum_p_value = the adjusted p-value, joint_vs_sum_p_value_naive = the earlier one
-(the field as it was), joint_vs_sum_p_value_method and joint_vs_sum_n_flips; every other field is kept as written. The
+(the field as it was), joint_vs_sum_p_value_method and joint_vs_sum_n_flips, and the sanity check of its saved
+predictions (prediction_stats): max_abs_log_counts and baseline_spread, which pipeline_encode_composite.py reads to
+leave out the runs a faulty GPU corrupted; every other field is kept as written. The
 new results.tsv is written to a temporary file and renamed over the old one, so a hard link it shares with another
 run directory (reused ISM runs) is split and only this --ism-dir's copy changes. Runs already recomputed
-(joint_vs_sum_p_value_method present) are skipped unless --overwrite. A tri-composite's tri test (<motif>/<ID>/tri/,
+(joint_vs_sum_p_value_method and the sanity check's fields present) are skipped unless --overwrite. A tri-composite's tri test (<motif>/<ID>/tri/,
 run_tri_ism) is never read: it is written with its final p-value (joint_vs_sum_p_value_method signflip_fixed_iut) and
 has no sweep to recompute it from. --summary (default
 <ism-dir>/../export/motifcompendium_encodecluster_composite_ism_pvalues.tsv): per run the earlier and the adjusted
@@ -54,6 +56,7 @@ import datetime
 import gc
 import logging
 import importlib.util
+import socket
 
 RECOMPUTE_PVALUES_FLAG = "--recompute-pvalues"
 if RECOMPUTE_PVALUES_FLAG in sys.argv[1:]:
@@ -78,6 +81,10 @@ def _load_sibling(name, file_name):
 utils_ism_stats = _load_sibling("utils_ism_stats", "utils_ism_stats.py")
 from utils_ism_stats import P_VALUE_METHOD, N_FLIPS, excess_matrix, wilcoxon_selection_adjusted
 from utils_ism_stats import TRI_P_VALUE_METHOD, TRI_SPLITS, tri_test
+
+# The ENCODE configs: a light module (no torch), so --recompute-pvalues reads its thresholds too
+configs = _load_sibling("configs_encode", "configs.py")
+CompositeArgs = configs.Encode_CompositeArgs
 
 
 #### P-VALUE RECOMPUTATION (--recompute-pvalues) ----------------------------------------------------------------
@@ -109,6 +116,38 @@ def load_reduced(run):
     return spacing, solo, keys, spacings
 
 
+def prediction_stats(spacing, solo):
+    """
+    The sanity check of a run's saved predictions ({key: {stage: {"counts_foldmean": array}}}, as load_reduced reads
+    them), without torch: the largest |log count| saved, and how much the repeated predictions of the backgrounds
+    (y_before: the same backgrounds and models in every orientation and solo key) differ. A faulty GPU that corrupts
+    predictions silently (no CUDA error) blows up one or both; check_predictions (utils_composite_ism.py) is the same
+    check inside the ISM run, against ISM_MAX_ABS_LOG_COUNTS and ISM_MAX_BASELINE_SPREAD.
+    """
+    largest, baselines = 0.0, []
+    for reduced in (spacing, solo):
+        for key, stages in reduced.items():
+            if key.startswith("_"):
+                continue
+            for stage in ("y_before", "y_after"):
+                counts = np.asarray(stages.get(stage, {}).get("counts_foldmean"), dtype=np.float64)
+                if counts.size == 0:
+                    continue
+                if not np.isfinite(counts).all():
+                    return np.inf, np.inf
+                largest = max(largest, float(np.abs(counts).max()))
+                if stage == "y_before":
+                    baselines.append(counts.reshape(-1))
+    spread = 0.0
+    if len(baselines) > 1 and len({len(b) for b in baselines}) == 1:
+        stack = np.stack(baselines)
+        spread = float((stack.max(axis=0) - stack.min(axis=0)).max())
+    return largest, spread
+
+
+PREDICTION_STAT_COLS = ("max_abs_log_counts", "baseline_spread")  # results.tsv: prediction_stats
+
+
 def recompute(task):
     """One run's selection-adjusted p-value from its saved predictions; results.tsv rewritten unless dry_run."""
     run, n_flips, overwrite, dry_run = task
@@ -121,7 +160,8 @@ def recompute(task):
         if "mode" in results.columns and results.iloc[0]["mode"] == "tri":  # a tri test's results.tsv: its final p-value
             out["status"] = "skipped (tri test)"
             return out
-        if "joint_vs_sum_p_value_method" in results.columns and not overwrite:
+        if (("joint_vs_sum_p_value_method" in results.columns and all(c in results.columns for c in PREDICTION_STAT_COLS))
+                and not overwrite):
             out["status"] = "skipped (already recomputed)"
             return out
         row = results.iloc[0]
@@ -130,17 +170,21 @@ def recompute(task):
         best_key, best_spacing = row["best_orientation"], int(row["best_spacing"])
         best = columns.index((best_key, spacings[best_key].index(best_spacing)))
         test = wilcoxon_selection_adjusted(excess, best, n_flips=n_flips)
+        max_abs_log_counts, baseline_spread = prediction_stats(spacing, solo)
         naive = row["joint_vs_sum_p_value_naive"] if "joint_vs_sum_p_value_naive" in results.columns else row["joint_vs_sum_p_value"]
         out.update({
             "motif_name": row["motif_name"], "ENCID": row["ENCID"],
             "p_value_naive": float(naive), "p_value_naive_recomputed": test["p_value_naive"], "p_value": test["p_value"],
             "best_is_column_max": bool(np.argmax(excess.mean(axis=0)) == best),
+            "max_abs_log_counts": max_abs_log_counts, "baseline_spread": baseline_spread,
         })
         new = results.copy()
         new["joint_vs_sum_p_value"] = repr(float(test["p_value"]))
         new["joint_vs_sum_p_value_naive"] = naive
         new["joint_vs_sum_p_value_method"] = P_VALUE_METHOD
         new["joint_vs_sum_n_flips"] = str(test["n_flips"])
+        new["max_abs_log_counts"] = repr(max_abs_log_counts)
+        new["baseline_spread"] = repr(baseline_spread)
         if not dry_run:
             tmp = path + ".tmp"
             new.to_csv(tmp, sep="\t", index=False)
@@ -198,6 +242,12 @@ def recompute_pvalues_main(argv=None):
         for threshold in (1e-3, 1e-2, 5e-2):
             print(f"  p < {threshold:g}: earlier {int((done['p_value_naive'] < threshold).sum())}, "
                   f"adjusted {int((done['p_value'] < threshold).sum())}")
+        corrupted = ((done["max_abs_log_counts"] > CompositeArgs.ism_max_abs_log_counts)
+                     | (done["baseline_spread"] > CompositeArgs.ism_max_baseline_spread))
+        print(f"predictions failing the sanity check (|log counts| > {CompositeArgs.ism_max_abs_log_counts:g} or "
+              f"backgrounds differing by > {CompositeArgs.ism_max_baseline_spread:g}, a faulty GPU: "
+              f"pipeline_encode_composite.py leaves them out): {int(corrupted.sum())} of {len(done)}"
+              + (f", e.g. {done.loc[corrupted, 'run'].iloc[0]}" if corrupted.any() else ""))
     print(f"summary: {summary_path}")
     return 0
 
@@ -232,6 +282,7 @@ from utils_composite_ism import summarize_across_folds, mean_across_sequences
 from utils_composite_ism import (
     save_pred_dict_h5, save_array_h5, load_array_h5, load_h5_attrs,
     reduce_pred_dict, save_nested_h5, load_nested_h5, replacing,
+    check_predictions,
 )
 from utils_composite_ism import (
     is_palindrome, calc_effect_Z_score, calc_effect_entropy,
@@ -241,8 +292,7 @@ from utils_composite_ism import (
     plot_effect_boxplot, plot_effect_boxplot_tri,
 )
 
-# Column names: the ENCODE configs (configs.py)
-configs = _load_sibling("configs_encode", "configs.py")
+# Column names: the ENCODE configs (configs.py, loaded above)
 name_col = configs.Encode_MetadataCols.name_col
 id_col = configs.Encode_MetadataCols.id_col
 composite_ref_col = configs.Encode_CompositeArgs.composite_ref_col
@@ -665,6 +715,25 @@ def tri_config_matches(path_config, config_df):
         return False
 
 
+HOST = socket.gethostname().split(".")[0]
+
+
+class PredictionCheckError(RuntimeError):
+    """Predictions that fail check_predictions (utils_composite_ism.py): not finite, |log counts| above
+    ISM_MAX_ABS_LOG_COUNTS, or repeats of the backgrounds' predictions that disagree. Some GPUs corrupt predictions
+    silently (no CUDA error), so nothing of the run is saved and this model stops: its motifs stay unfinished for a
+    rerun elsewhere."""
+
+
+def check_or_raise(label, *reduced_dicts, **bounds):
+    """check_predictions of reduced_dicts; PredictionCheckError naming the host if they fail, else the stats."""
+    problems, stats = check_predictions(*reduced_dicts, **bounds)
+    if problems:
+        raise PredictionCheckError(f"ISM predictions failed the sanity check on {HOST} (a faulty GPU?): {label}: "
+                                   + "; ".join(problems[:4]))
+    return stats
+
+
 def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_seq_pairs):
     """
     The tri test of one tri-composite (metadata_row: its composite metadata row, read by tri_subunits) and model, in
@@ -738,10 +807,15 @@ def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_s
                         + f"; inserted at [{frame_start}, {frame_end})")
 
         # Every subset inserted -------------------------------------------
+        tri_reduced = None
         if not overwrite and os.path.exists(path_predictions_hdf5) and os.path.exists(path_effects_df):
             ism_logger.info("\tLoading precomputed tri ISM...")
             tri_reduced = load_nested_h5(path_predictions_hdf5)
-        else:
+            problems, _ = check_predictions(tri_reduced)
+            if problems:
+                ism_logger.info(f"\tThe saved tri ISM fails the sanity check ({problems[0]}), rerunning it")
+                tri_reduced = None
+        if tri_reduced is None:
             ism_logger.info("\tRunning tri ISM...")
             y_before_list, y_after_lists = [], {subset: [] for subset in TRI_SUBSETS}
             with torch.no_grad():
@@ -772,6 +846,7 @@ def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_s
                     "effect_mean": y_effect_mean.squeeze().item(),
                     "effect_sd": y_effect_sd.squeeze().item(),
                 })
+            check_or_raise("tri ISM", tri_reduced)  # before it is saved
             save_nested_h5(path_predictions_hdf5, tri_reduced)
             write_tsv(pd.DataFrame(effects_rows), path_effects_df)
 
@@ -858,6 +933,10 @@ def run_tri_ism(args, name_i, encid_j, metadata_row, out_dir, folds, get_model_s
         open(path_done, 'a').close()
         ism_logger.info(f"\tDone with the tri test of {name_i} in {encid_j}.")
 
+    except PredictionCheckError as e:
+        ism_logger.error(f"Error processing {name_i} in {encid_j}: tri test: {e}")
+        raise
+
     except Exception as e:
         ism_logger.error(f"Error processing {name_i} in {encid_j}: tri test: {e}")
 
@@ -892,6 +971,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
 
     model_j = encid_metadata_j['model'].values[0]
     ism_logger.info(f"{encid_j}: {model_j} model, folds {model_folds_for(encid_metadata_j)}")
+    ism_logger.info(f"{encid_j}: host {HOST}, GPU {torch.cuda.get_device_name() if torch.cuda.is_available() else 'none'}")
 
     # Perform forward pass through each fold once for this model: load the fold's
     # bias-free model and its own held-out background (negative) sequences. Every
@@ -1014,7 +1094,11 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 ism_logger.info("\tLoading precomputed spacing ISM...")
                 spacing_reduced = fold_summarize_profiles(load_nested_h5(path_spacing_mean_hdf5))
                 spacing_preds = None
-            else:
+                problems, _ = check_predictions(spacing_reduced)
+                if problems:
+                    ism_logger.info(f"\tThe saved spacing ISM fails the sanity check ({problems[0]}), rerunning it")
+                    spacing_recomputed = True
+            if spacing_recomputed:
                 ism_logger.info("\tRunning spacing ISM...")
                 spacing_dfs, spacing_preds = [], {}
                 for key, motifs in input_motifs.items():
@@ -1030,6 +1114,7 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 # saving is deferred until best_position is known below, since the
                 # per-sequence profile is only kept at the winning spacing
                 spacing_reduced = fold_summarize_profiles(reduce_pred_dict(spacing_preds))
+                check_or_raise("spacing ISM", spacing_reduced)  # before anything is saved
 
             # profiles averaged across sequences, then summarized across folds
             profile_preds_summarized = {}
@@ -1069,11 +1154,16 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             # Solo motif ISM ---------------------------------------------------
             input_motifs_solo = {"A": seqA, "B": seqB}
 
+            solo_loaded = False
             if not overwrite and os.path.exists(path_solo_mean_hdf5) and os.path.exists(path_solo_df):
                 ism_logger.info("\tLoading precomputed solo ISM...")
                 solo_reduced = fold_summarize_profiles(load_nested_h5(path_solo_mean_hdf5))
                 solo_dfs = pd.read_csv(path_solo_df, sep="\t")
-            else:
+                problems, _ = check_predictions(solo_reduced)
+                solo_loaded = not problems
+                if problems:
+                    ism_logger.info(f"\tThe saved solo ISM fails the sanity check ({problems[0]}), rerunning it")
+            if not solo_loaded:
                 ism_logger.info("\tRunning solo motif ISM...")
                 solo_dfs, solo_preds = [], {}
 
@@ -1138,11 +1228,22 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 solo_dfs = pd.concat(solo_dfs, ignore_index=True)
 
                 solo_reduced = fold_summarize_profiles(reduce_pred_dict(solo_preds))
+                check_or_raise("solo ISM", solo_reduced)  # before it is saved
 
                 save_nested_h5(path_solo_mean_hdf5, solo_reduced)
                 write_tsv(solo_dfs, path_solo_df)
                 if args.save_all:
                     save_pred_dict_h5(path_solo_hdf5, solo_preds)
+
+            # The spacing and solo ISM predicted the same backgrounds (y_before): they must agree. If not, their
+            # saved files go too (one of them is wrong), so a rerun predicts both again
+            try:
+                prediction_check = check_or_raise("spacing vs solo ISM", spacing_reduced, solo_reduced)
+            except PredictionCheckError:
+                for path in (path_spacing_mean_hdf5, path_spacing_df, path_solo_mean_hdf5, path_solo_df):
+                    if os.path.exists(path):
+                        os.remove(path)
+                raise
 
             # solo profiles averaged across sequences, then summarized across folds
             solo_profile_preds_summarized = {}
@@ -1263,6 +1364,10 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
                 "joint_vs_sum_n_flips": cooperativity_test["n_flips"],
                 "max_Z": Z.max(),
                 "entropy": S,
+                # the sanity check of the predictions (check_predictions): largest |log counts|, and how much the
+                # repeated predictions of the backgrounds differ (spacing ISM orientations and solo ISM)
+                "max_abs_log_counts": prediction_check["max_abs_log_counts"],
+                "baseline_spread": prediction_check["baseline_spread"],
             }
             results_dict["dist_centers"] = len(input_motifs[best_orientation][0]) / 2 + best_spacing + len(input_motifs[best_orientation][1]) / 2
 
@@ -1357,6 +1462,12 @@ def run_composite_ism_model(args, model_idx, mc_encode_composite_metadata_df, mc
             open(path_done, 'a').close()
             ism_logger.info(f"\tDone with {name_i} in {encid_j}.")
             ism_logger.removeHandler(ism_ch2)
+
+        except PredictionCheckError as e:
+            # this GPU may corrupt every prediction: the model's remaining motifs are left for a rerun elsewhere
+            ism_logger.error(f"Error processing {name_i} in {encid_j}: {e}")
+            ism_logger.removeHandler(ism_ch2)
+            raise
 
         except Exception as e:
             ism_logger.error(f"Error processing {name_i} in {encid_j}: {e}")

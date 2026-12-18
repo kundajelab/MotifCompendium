@@ -8,8 +8,8 @@ pipeline_encode_composite_ism.py (ISM cooperativity per composite and model, in 
 composite/validate_composite_motifs.ipynb (after the ISM runs):
 
   1. ISM: each composite's ISM contributions and results, per model, compared with the composite (similarity,
-     spacing); each (composite, model) classified as hard, soft, hard & soft or no synergy, and each composite by its
-     strongest evidence across models. <composite-dir>/html/motifcompendium_encodecluster_composite_ism*.html; with
+     spacing); each (composite, model) classified as hard, soft or no synergy (a run that meets both the hard and
+     the soft criteria is hard), and each composite by its strongest evidence across models. <composite-dir>/html/motifcompendium_encodecluster_composite_ism*.html; with
      --save-all also the ISM evidence (mc/motifcompendium_encodecluster_composite_ism_motifs{_init,}.mc, its metadata TSVs in
      export/) and the classified composites (mc/motifcompendium_encodecluster_composite_ism.mc)
   2. Merge: duplicate composites (centroids, until no pair is similar enough), then the soft and no-synergy composites
@@ -862,8 +862,39 @@ def run_encode_composite(args):
         CompositeArgs.ism_effect_medium_col: [],
     }
 
+    def corrupted_run(results_row):
+        """
+        Why an ISM run's predictions fail the sanity check (a GPU that corrupted them silently, with no CUDA error),
+        or "" when they pass. max_abs_log_counts and baseline_spread are written by the ISM run and by
+        pipeline_encode_composite_ism.py --recompute-pvalues; a run from before them (neither field) is checked by
+        its effects, which are differences of log counts (ism_max_abs_effect).
+        """
+        reasons = []
+        checked = False
+        for field_i, bound_i, what_i in (
+            ("max_abs_log_counts", CompositeArgs.ism_max_abs_log_counts, "|log counts|"),
+            ("baseline_spread", CompositeArgs.ism_max_baseline_spread, "backgrounds predicted differently by"),
+        ):
+            value_i = results_row.get(field_i)
+            if value_i is None or pd.isna(value_i):
+                continue
+            checked = True
+            if float(value_i) > bound_i:
+                reasons.append(f"{what_i} {float(value_i):.3g} (> {bound_i:g})")
+        for field_i in ("joint_vs_ind_max", "joint_vs_ind_med_distance", "joint_effect"):
+            value_i = results_row.get(field_i)
+            if value_i is None or pd.isna(value_i):
+                continue
+            if not np.isfinite(float(value_i)):
+                reasons.append(f"{field_i} not finite")
+            elif not checked and abs(float(value_i)) > CompositeArgs.ism_max_abs_effect:
+                reasons.append(f"{field_i} {float(value_i):.3g} (> {CompositeArgs.ism_max_abs_effect:g}, "
+                               f"no sanity check saved with this run)")
+        return "; ".join(reasons)
+
     unadjusted_runs = []  # ISM runs whose p-value predates the selection-adjusted test
     missing_runs, mismatched_runs = [], []  # Left out: runs without results; runs of another composite (config.tsv)
+    corrupted_runs = []  # Left out: runs whose predictions fail the sanity check (a faulty GPU: corrupted_run())
     missing_tri_runs = []  # Tri-composites' tri runs without results (the composite: classed by its di runs)
     run_rows = [
         (row, mode)
@@ -900,6 +931,11 @@ def run_encode_composite(args):
 
             ## Results
             results_df = pd.read_csv(results_path_i, sep="\t").iloc[0]
+            # Predictions a GPU corrupted silently (no CUDA error): left out, as a run without results
+            corrupted_i = corrupted_run(results_df)
+            if corrupted_i:
+                corrupted_runs.append(f"{os.path.dirname(results_path_i)}: {corrupted_i}")
+                continue
             if "joint_vs_sum_p_value_method" not in results_df.index:
                 unadjusted_runs.append(os.path.dirname(results_path_i))
             p_value = results_df["joint_vs_sum_p_value"]
@@ -972,6 +1008,12 @@ def run_encode_composite(args):
         logging.warning(f"{len(missing_runs)} ISM runs without results (contribs_mean.h5, results.tsv), left out: e.g. {missing_runs[:3]}")
     if mismatched_runs:
         logging.warning(f"{len(mismatched_runs)} ISM runs not of their composite and model (config.tsv), left out: e.g. {mismatched_runs[:3]}")
+    if corrupted_runs:
+        corrupted_path = os.path.join(cpaths.export_dir, "motifcompendium_encodecluster_composite_ism_corrupted.tsv")
+        pd.DataFrame({"run": [r.split(": ", 1)[0] for r in corrupted_runs],
+                      "reason": [r.split(": ", 1)[1] for r in corrupted_runs]}).to_csv(corrupted_path, sep="\t", index=False)
+        logging.warning(f"{len(corrupted_runs)} ISM runs whose predictions fail the sanity check (a GPU corrupted them "
+                        f"silently), left out as runs without results -> {corrupted_path}: e.g. {corrupted_runs[:3]}")
     if missing_tri_runs:
         logging.warning(f"{len(missing_tri_runs)} tri ISM runs without results (the tri-composite is classed by its di runs): "
                         f"e.g. {missing_tri_runs[:3]}")
@@ -1127,14 +1169,10 @@ def run_encode_composite(args):
             return "hard" if is_hard else "no synergy"
         is_synergistic = row[CompositeArgs.ism_p_value_adj_col] < CompositeArgs.p_val_thresh
         is_hard = is_synergistic and row[CompositeArgs.ism_effect_max_col] > CompositeArgs.delta_thresh and row[CompositeArgs.ism_z_score_col] > CompositeArgs.z_thresh
-        is_soft = is_synergistic and row[CompositeArgs.ism_effect_medium_col] > CompositeArgs.delta_thresh
-        if is_hard and is_soft:
-            return "hard & soft"
-        elif is_hard:
+        if is_hard:  # hard and soft are exclusive: a run that meets both is hard (user, 2026-12-18)
             return "hard"
-        elif is_soft:
-            return "soft"
-        return "no synergy"
+        is_soft = is_synergistic and row[CompositeArgs.ism_effect_medium_col] > CompositeArgs.delta_thresh
+        return "soft" if is_soft else "no synergy"
 
     # Roll up the per-(motif, ENCID) classification into one call per motif: a
     # composite motif is tested against every ENCID/biosample where both TFs are
