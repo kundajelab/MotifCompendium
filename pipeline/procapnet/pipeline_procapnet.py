@@ -3365,7 +3365,10 @@ def update_constituents(args, mc_contribcluster_combined, contribcluster2modelcl
         mc_profile.metadata,
     ], axis=0)
     # Export: Motif index
-    mc_motif_index[VisualizeArgs.motif_index_cols_modelcluster].to_csv(metadata_motif_index_path, sep="\t", index=False)
+    index_cols = list(VisualizeArgs.motif_index_cols_modelcluster)
+    if TissueCols.tissue_col not in mc_motif_index.columns and TissueCols.legacy_tissue_col in mc_motif_index.columns:
+        index_cols = [TissueCols.legacy_tissue_col if col == TissueCols.tissue_col else col for col in index_cols]
+    mc_motif_index[index_cols].to_csv(metadata_motif_index_path, sep="\t", index=False)
 
 
 def run_procap_constituents(args):

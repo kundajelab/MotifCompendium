@@ -2410,7 +2410,10 @@ def export_allmodelcluster_constituents(args, mc_allmodelcluster, mc_modelcluste
         mc_motif_index, VisualizeArgs.allmodelcluster_name_col, FilterArgs.filter_flag_col, mc_allmodelcluster_filtered[MetadataCols.name_col])
 
     # Export: Motif index
-    mc_motif_index[VisualizeArgs.motif_index_cols].to_csv(paths.metadata_motif_index_path, sep="\t", index=False)
+    motif_index_cols = list(VisualizeArgs.motif_index_cols)
+    if TissueCols.tissue_col not in mc_motif_index.columns and TissueCols.legacy_tissue_col in mc_motif_index.columns:
+        motif_index_cols = [TissueCols.legacy_tissue_col if col == TissueCols.tissue_col else col for col in motif_index_cols]
+    mc_motif_index[motif_index_cols].to_csv(paths.metadata_motif_index_path, sep="\t", index=False)
     # mc_motif_index[motif_cateogory_cols].to_csv(mc_motif_cateogory_tsv, sep="\t", index=False)
 
     # Export: the atlas pipelines' motif indexes (each head's motifs: <head>/metadata/motifcompendium_motif_index.tsv;
@@ -2422,7 +2425,7 @@ def export_allmodelcluster_constituents(args, mc_allmodelcluster, mc_modelcluste
         if missing_cols:
             logging.warning(f"Motif index {path}: columns no longer in the metadata, not written: {missing_cols}")
         cols = [col for col in own_cols if col in motif_index_df.columns]
-        cols += [col for col in VisualizeArgs.motif_index_cols if col not in cols]
+        cols += [col for col in motif_index_cols if col not in cols and col in motif_index_df.columns]
         os.makedirs(os.path.dirname(path), exist_ok=True)
         motif_index_df[cols].to_csv(path, sep="\t", index=False)
         if args.verbose:
