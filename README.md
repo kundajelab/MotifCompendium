@@ -2,12 +2,12 @@
 
 ![MotifCompendium](motifcompendium.png)
 
-MotifCompendium is a GPU-accelerated package that provides a framework for comparing, clustering, annotating, filtering, analyzing sequence motifs efficiently, at large scales.
+__MotifCompendium__ is a __GPU-accelerated__ package that provides a framework for comparing, clustering, annotating, filtering, and analyzing sequence motifs efficiently, at large scales.
 
-We describe MotifCompendium, along with ENCODE GRAMMAR (Genomic Regulatory Atlas of sequence Models, Motifs, Annotations and Rules), and ENCODE MotifCompendium (a unified collection of predictive sequence motifs from ENCODE GRAMMAR), in our technical note: 
+We describe MotifCompendium, along with ENCODE GRAMMAR (Genomic Regulatory Atlas of sequence Models, Motifs, Annotations and Rules), and ENCODE MotifCompendium (a unified collection of predictive sequence motifs from ENCODE GRAMMAR), in our Technical Report: 
 ["A unified lexicon of predictive DNA sequence motifs from ENCODE transcription factor binding and chromatin accessibility assays"](https://doi.org/10.5281/zenodo.17123347).
 
-> ![NOTE]
+> [!NOTE]
 > **Version V1.0 [1/21/2026]** The main branch of MotifCompendium has been updated! It is highly recommended to upgrade to the current version of the package. Please only work off of the main branch, which will contain the most stable build of MotifCompendium.
 
 ## Contents
@@ -75,7 +75,7 @@ If you run into an issue with MotifCompendium, please file a GitHub issue. And c
 
 ## Developers
 
-Developed by Salil Deshpande and Chang Yun.
+Developed by Salil Deshpande & Chang M. Yun.
 
 ## License
 

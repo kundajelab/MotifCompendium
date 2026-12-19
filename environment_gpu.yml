@@ -9,6 +9,7 @@ dependencies:
 - numpy
 - pandas
 - pytables
+- pytest
 - seaborn
 - scikit-learn
 - tqdm
